@@ -996,6 +996,13 @@ const FLAT_ZONES=[
   [525.5,160.5,557,203],[628.5,212.5,671.5,255.5],[628.5,368.5,671.5,411.5],[525.5,371.5,562.5,411.5],
   [580,126,600,168],[558,244,584,266],[232,624,252,656],[550,576,574,624],[591,211,607,274],[590,310,606,397],[594,370,612,430],
   [524,212,568,256],
+  // ФБ33: STARHAVEN — плоский коридор ПОДХОДА: шоссе z=156 → v676 → h104 → L-след
+  // (712,104)→(729,104)→(729,75) → КПП (729,75) → рампа (731..746 × z70..80). Дюны гасятся
+  // (w=0 в маске волн); зона 2 РАСШИРЕНА до z97/x706 (ревью-фикс low-1: прежний диапазон
+  // НЕ накрывал стыки v676 (z110.4..132) и h104 (x682.4..706) — там дюны до ~1.7 м).
+  // Старая зона ФБ32 [500,118,530,156] СНЯТА — старый участок снова пустыня.
+  [706,64,752,112],
+  [656,97,706,152],
   ['c',654,312,35],
   [630,526,670,566],[590.5,593,605.5,608],[476,632,512,668],[484,487.5,650,500.5],[535.5,471.5,556.5,513.5],
   [524,524,568,568],
@@ -1084,6 +1091,13 @@ function talusH(x,z){
 }
 
 function terrainH(x,z){
+  // ФБ33: плато космопорта STARHAVEN — жёсткое выравнивание 2.0 (x 745..778 × z 8..95).
+  // ПОВТОРНЫЙ ПЕРЕНОС сайта ФБ32 (OX=+218, OZ=-52) на дальний восток карты; СТАРЫЙ участок
+  // x527..560 × z60..147 СНЯТ — вернулся в пустыню (бугр MOUNDS[0] (546,130) снова обычная
+  // дюна). Подход/КПП/рампа держат FLAT_ZONES [706,64,752,112] и [656,97,706,152] (там
+  // terrainH=0 — terrainGroundY null — RAMPS-скан groundY работает). Каньон X0=580 и
+  // шоссе/мост x=572 — ЗА ПАТОЙ на ~130/170 м (изолиция по фидбеку «заправка близко»).
+  if(x>=745&&x<=778&&z>=8&&z<=95) return 2.0;   // ФБ33: новое плато 33×87 (дальневосточная полоса edgeSites)
   // Задание Б: лента серпантина — СОБСТВЕННЫЙ bbox-гейт ДО общего rect-гейта (ось x>=728,
   // фалофф от x>=715.5 — грунтовки пустыни x<=712 не задеты). Внутри footprint мес
   // лента ВЫКЛЮЧЕНА (комментарий к SERP выше).
@@ -1189,9 +1203,14 @@ const DIST_CTR={};
 })();
 // чистые зоны вокруг трамплинов (полоса разгона + посадка): в них не спавним
 // камни/кактусы/деревья с коллизиями — иначе машина молотит камень на склоне
-const RAMP_CLEAR=[[582,128,598,166],[560,246,582,264],[234,626,250,654],[552,578,572,622],[593,213,605,272],[592,312,604,395],[596,372,610,428]];   // + три каньонных рампы (шаг 3a: разгон и посадка прыжков)
+const RAMP_CLEAR=[[582,128,598,166],[560,246,582,264],[234,626,250,654],[552,578,572,622],[593,213,605,272],[592,312,604,395],[596,372,610,428],[706,64,752,112],[656,97,706,152]];   // + три каньонных рампы (шаг 3a) + ФБ33: подход/КПП/рампа/знак STARHAVEN — флора не растёт (запись ФБ32 [500,118,530,156] ЗАМЕНЕНА)
 const inRampClear=(x,z)=>{ for(let k=0;k<RAMP_CLEAR.length;k++){ const r=RAMP_CLEAR[k];
   if(x>r[0]&&x<r[2]&&z>r[1]&&z<r[3]) return true; } return false; };
+// ФБ33: STARHAVEN — footprint плато + след + знаки; флора (кактусы/кусты/мёртвые деревья/
+// камни) внутрь НЕ растёт. Старый footprint ФБ32 [527,60,560,147] СНЯТ (участок — пустыня).
+// Объявление ДО первого использования (buildBiome/genCity исполняются в конце файла).
+const STH_FP=[[745,8,778,95],[706,64,752,112],[656,97,706,152]];
+function inRectList(list,x,z){ for(const r of list){ if(x>=r[0]&&x<=r[2]&&z>=r[1]&&z<=r[3]) return true; } return false; }
 // =====================================================================
 // КАНЬОН (фидбек «каньон убогий — нужен каньон, а не стенки»): скальная масса,
 // высеченная вокруг коридора z 215..409. Вместо 16 коробок — сплошной массив
@@ -3178,7 +3197,7 @@ function buildBiome(kind,i,j,bx0,bx1,bz0,bz1,dc){
     // кактусы: тело + боковая рука; коллайдер у каждого (шаг 3a: «кактусы и крупные камни — с коллайдерами»)
     for(let k=0;k<RI(4,8);k++){
       const x=R(bx0+3.5,bx1-3.5), z=R(bz0+3.5,bz1-3.5), s=R(0.7,1.5);
-      if(inRampClear(x,z)||inDesertSite(x,z)) continue;   // полоса трамплина и зоны шага 3a свободны
+      if(inRampClear(x,z)||inDesertSite(x,z)||inRectList(STH_FP,x,z)) continue;   // ФБ32: плюс плато STARHAVEN
       const by=terrainBaseY(x,z);   // Задание А: рельеф (в плоских зонах и вне прямоугольников — PLAT_H, как было)
       const body=CYL(0.26*s,0.36*s,2.4*s,7).clone(); body.translate(x,by+1.2*s,z); cactusBucket.push(body);
       if(Math.random()<0.75){
@@ -3190,20 +3209,20 @@ function buildBiome(kind,i,j,bx0,bx1,bz0,bz1,dc){
     }
     for(let k=0;k<RI(2,5);k++){   // сухие кусты
       const bx2=R(bx0+2,bx1-2), bz2=R(bz0+2,bz1-2);
-      if(inRampClear(bx2,bz2)||inDesertSite(bx2,bz2)) continue;
+      if(inRampClear(bx2,bz2)||inDesertSite(bx2,bz2)||inRectList(STH_FP,bx2,bz2)) continue;   // ФБ32
       const b=new THREE.IcosahedronGeometry(R(0.4,0.9),0); b.scale(1,0.55,1);
       b.translate(bx2,terrainBaseY(bx2,bz2)+0.22,bz2); leafB.push(b);
     }
     for(let k=0;k<RI(1,4);k++){   // мёртвое дерево: ствол + сук, листвы нет
       const x=R(bx0+4,bx1-4), z=R(bz0+4,bz1-4), s=R(0.8,1.3);
-      if(inRampClear(x,z)||inDesertSite(x,z)) continue;
+      if(inRampClear(x,z)||inDesertSite(x,z)||inRectList(STH_FP,x,z)) continue;   // ФБ32
       const by=terrainBaseY(x,z);   // Задание А: рельеф
       const t=CYL(0.07*s,0.24*s,3.0*s,6).clone(); t.rotateX(R(-0.16,0.16)); t.translate(x,by+1.5*s,z); deadWoodBucket.push(t);
       const br=CYL(0.04*s,0.07*s,1.3*s,5).clone(); br.rotateZ(R(0.6,1.2)*(Math.random()<0.5?1:-1)); br.translate(x+0.3*s,by+2.2*s,z); deadWoodBucket.push(br);
     }
     for(let k=0;k<RI(1,3);k++){   // камни: крупные — с коллайдером
       const s=R(0.7,2.0), x=R(bx0+3,bx1-3), z=R(bz0+3,bz1-3);
-      if(inRampClear(x,z)||inDesertSite(x,z)) continue;
+      if(inRampClear(x,z)||inDesertSite(x,z)||inRectList(STH_FP,x,z)) continue;   // ФБ32
       const by=terrainBaseY(x,z);   // Задание А: рельеф
       const rk=new THREE.IcosahedronGeometry(s,0); rk.scale(1.25,0.62,1); rk.translate(x,by+s*0.34,z); stoneBucket.push(rk);
       if(s>1.3) colliderRects.push({x0:x-s,z0:z-s*0.8,x1:x+s,z1:z+s*0.8,h:by+s*0.7,_c3ar:1});
@@ -5266,7 +5285,7 @@ const edgeHillMat=new THREE.MeshStandardMaterial({color:0x54684a,roughness:1,fla
     // Задание Б: восточный ряд — пропуск в полосе мес A/B/C и ленты серпантина
     // (контент z 196..436, поле 190..438): конус r 26..44 вставал БЫ в ленту/месу.
     // На этой широте восточную ограду держат сами месы; холмы севера/юга полосы — как были.
-    const r4=R(26,44); if(!(z+r4>190&&z-r4<438)) hill(700+r4+R(0,10),z,r4,R(20,52),Math.random()<0.22);
+    const r4=R(26,44); if(!(z+r4>190&&z-r4<438)&&!(z+r4>-8&&z-r4<120)) hill(700+r4+R(0,10),z,r4,R(20,52),Math.random()<0.22);   // ФБ33: второй пропуск — новый сайт STARHAVEN (след/плато x700..800 × z-8..120): консольные холмы туда НЕ ставим
   }
   // перевал: два массивных склона по бокам шоссе + отроги в щели + дальние пики
   // замыкают вид из пролома (за мостом не «пустота», а хребет)
@@ -8774,6 +8793,7 @@ function updateFireflies(now){
 // ТЮРЬМА остаётся только за АРЕСТ копами. Рукотворное здание (фидбек: не офис).
 // ============================================================
 const HOSP={x:276.5,z:177};
+const AMB={bar:null};   // ФБ29: мигалка скорой — два меши; поочерёдность крутит updateCash (05)
 (function buildHospital(){
   const X0=273,X1=299,Z0=169,Z1=185, H=7.2, W=0.5, Y=PLAT_H;
   const whiteMat=new THREE.MeshStandardMaterial({color:0xdde3e8,roughness:0.85,map:detailTex,normalMap:detailNrm});   // ФБ21: стены больницы — mkBox world-UV (1м тайл)
@@ -8903,6 +8923,114 @@ const HOSP={x:276.5,z:177};
   const mBM=new THREE.Mesh(mergeGeos(bedsM),bedMat); mBM.castShadow=true; mBM.receiveShadow=true; scene.add(mBM);
   const mB0=new THREE.Mesh(mergeGeos(blanks[0]),blA); mB0.castShadow=true; scene.add(mB0);
   const mB1=new THREE.Mesh(mergeGeos(blanks[1]),blB); mB1.castShadow=true; scene.add(mB1);
+  // ФБ29: «живее» зал и крыльцо. СВЕТОВ НЕ добавлено: панели/постеры эмиссивные
+  // (toneMapped:false), мигалка скорой — MeshBasic. Образец idle-педа — медик выше.
+  {
+    // стойки капельниц (запад от койки) и прикроватные тумбы с флаконом (восток)
+    const ivB=[], ivBagB=[], tbB=[], flaskB=[];
+    for(const bx2 of [277.5,283.5,289.5]){
+      const ix=bx2-0.78;
+      ivB.push(CYL(0.03,0.03,1.5,6).translate(ix,Y+0.75,170.9));
+      ivB.push(CYL(0.02,0.02,0.42,6).rotateZ(Math.PI/2).translate(ix,Y+1.48,170.9));
+      ivB.push(mkBox(0.32,0.04,0.32,ix,Y+0.02,170.9,1,1,false));
+      ivBagB.push(mkBox(0.12,0.2,0.05,ix+0.19,Y+1.36,170.9,1,1,false));
+      const tx=bx2+0.8;
+      tbB.push(mkBox(0.5,0.06,0.5,tx,Y+0.55,171.6,1,1,false));
+      for(const [ox,oz] of [[-0.2,-0.2],[0.2,-0.2],[-0.2,0.2],[0.2,0.2]]) tbB.push(mkBox(0.04,0.55,0.04,tx+ox,Y+0.27,171.6+oz,1,1,false));
+      flaskB.push(CYL(0.05,0.05,0.16,6).translate(tx+0.12,Y+0.66,171.5));
+    }
+    addMerged(ivB,frameMat,true); addMerged(tbB,trimMat,true);
+    scene.add(new THREE.Mesh(mergeGeos(ivBagB),new THREE.MeshStandardMaterial({color:0xcfe8f2,roughness:0.3,transparent:true,opacity:0.85})));
+    scene.add(new THREE.Mesh(mergeGeos(flaskB),new THREE.MeshStandardMaterial({color:0x7ec8e8,emissive:0x7ec8e8,emissiveIntensity:0.35,roughness:0.2})));
+    // каталка у восточной стены: рама + матрас + свёрнутое одеяло + колёса
+    const gnB=[],gnM=[],gnW=[];
+    gnB.push(mkBox(0.7,0.08,1.9,296,Y+0.62,173,1,1,false));
+    for(const [ox,oz] of [[-0.28,-0.8],[0.28,-0.8],[-0.28,0.8],[0.28,0.8]]){
+      gnB.push(mkBox(0.05,0.6,0.05,296+ox,Y+0.3,173+oz,1,1,false));
+      gnW.push(CYL(0.09,0.09,0.05,8).rotateZ(Math.PI/2).translate(296+ox,Y+0.09,173+oz));
+    }
+    gnM.push(mkBox(0.62,0.1,1.8,296,Y+0.71,173,1,1,false));
+    gnM.push(mkBox(0.5,0.08,0.5,296,Y+0.78,172.4,1,1,false));
+    addMerged(gnB,frameMat,true); addMerged(gnM,bedMat,true);
+    const mWheels=new THREE.Mesh(mergeGeos(gnW),new THREE.MeshStandardMaterial({color:0x14171c,roughness:0.7}));
+    mWheels.castShadow=true; scene.add(mWheels);
+    // часы на северной стене (циферблат 10:10 — как на башне вокзала, но больничные)
+    const [cvC,cxC]=cvw(128,128);
+    cxC.fillStyle='#f2f5f8'; cxC.beginPath(); cxC.arc(64,64,60,0,7); cxC.fill();
+    cxC.strokeStyle='#20262c'; cxC.lineWidth=4; cxC.stroke(); cxC.lineWidth=3;
+    for(let k=0;k<12;k++){ const a=k*Math.PI/6; cxC.beginPath(); cxC.moveTo(64+Math.cos(a)*50,64+Math.sin(a)*50); cxC.lineTo(64+Math.cos(a)*56,64+Math.sin(a)*56); cxC.stroke(); }
+    cxC.lineWidth=5; cxC.beginPath(); cxC.moveTo(64,64); cxC.lineTo(64+Math.cos(-2.1)*30,64+Math.sin(-2.1)*30); cxC.stroke();
+    cxC.lineWidth=4; cxC.beginPath(); cxC.moveTo(64,64); cxC.lineTo(64+Math.cos(-0.5)*44,64+Math.sin(-0.5)*44); cxC.stroke();
+    const mClock=new THREE.Mesh(new THREE.PlaneGeometry(0.9,0.9),
+      rawColorMat(new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(cvC),transparent:true}),'hospClock'));
+    mClock.position.set(286,Y+4.6,169.06); scene.add(mClock);
+    // постеры на восточной стене (внутренняя грань 298.5) + световые панели потолка
+    const mkPh=(big,small,accent,z0)=>{ const [c2,x2]=cvw(160,208);
+      x2.fillStyle='#eef2f5'; x2.fillRect(0,0,160,208);
+      x2.strokeStyle=accent; x2.lineWidth=6; x2.strokeRect(8,8,144,192);
+      x2.fillStyle=accent; x2.textAlign='center'; x2.font='900 26px Arial'; x2.fillText(big,80,70);
+      x2.font='700 22px Arial'; x2.fillStyle='#303a44'; x2.fillText(small,80,110);
+      x2.fillStyle=accent; x2.fillRect(64,140,32,10); x2.fillRect(75,129,10,32);
+      const m=new THREE.Mesh(new THREE.PlaneGeometry(1.5,1.95),
+        rawColorMat(new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(c2),side:THREE.DoubleSide}),'hospPo'+z0));
+      m.position.set(298.44,Y+3.2,z0); m.rotation.y=-Math.PI/2; scene.add(m); };
+    mkPh('ЗДОРОВЬЕ','БЕРЕГИ','#d0111b',174);
+    mkPh('СДАЙ КРОВЬ','СПАСИБО','#2a6ad8',180);
+    const panG=[]; for(const px of [279,286,293]) panG.push(new THREE.PlaneGeometry(2.4,1.2).rotateX(Math.PI/2).translate(px,Y+7.14,177));
+    const mPan=new THREE.Mesh(mergeGeos(panG),new THREE.MeshBasicMaterial({color:0xeaf6ff,toneMapped:false,side:THREE.DoubleSide}));
+    scene.add(mPan);
+    // урна + горшки (два внутри у входа, два снаружи вдоль фасада)
+    const binM=new THREE.Mesh(CYL(0.26,0.22,0.7,10).translate(290.6,Y+0.35,178.8),trimMat);
+    binM.castShadow=true; scene.add(binM);
+    const potG=[],folG=[];
+    for(const [px,pz] of [[274.6,175.6],[274.6,178.4],[271.6,173.0],[271.6,181.0]]){
+      potG.push(CYL(0.34,0.28,0.42,10).translate(px,Y+0.21,pz));
+      folG.push(new THREE.IcosahedronGeometry(0.42,1).translate(px,Y+0.78,pz));
+    }
+    addMerged(potG,trimMat,true);
+    const mFol=new THREE.Mesh(mergeGeos(folG),new THREE.MeshStandardMaterial({color:0x3a7a4a,roughness:0.9}));
+    mFol.castShadow=true; scene.add(mFol);
+    // лампа под козырьком + тёплое гало (статичное, днём аддитивное тает)
+    const panE=new THREE.Mesh(new THREE.PlaneGeometry(1.4,0.6).rotateX(Math.PI/2),
+      new THREE.MeshBasicMaterial({color:0xfff2d0,toneMapped:false,side:THREE.DoubleSide}));
+    panE.position.set(271.4,Y+2.8,177); scene.add(panE);
+    const porSpr=new THREE.Sprite(new THREE.SpriteMaterial({map:glowT,color:0xffe9c0,transparent:true,opacity:0.3,blending:THREE.AdditiveBlending,depthWrite:false}));
+    porSpr.scale.setScalar(3.2); porSpr.position.set(271.4,Y+2.6,177); scene.add(porSpr);
+    // СКОРАЯ у крыльца (вдоль фасада, севернее козырька): кузов+капот, стёкла,
+    // бамперы, колёса, красные полосы, надпись на западном боку, мигалка в AMB.bar
+    const amB=[mkBox(2.2,2.3,4.0,271.0,Y+1.35,167.6,1,1,false), mkBox(2.2,1.0,0.9,271.0,Y+0.7,170.05,1,1,false)];
+    const amGg=[mkBox(1.9,0.6,0.06,271.0,Y+1.95,169.63,1,1,false)];
+    const amDg=[mkBox(2.24,0.35,0.18,271.0,Y+0.35,170.55,1,1,false), mkBox(2.24,0.35,0.18,271.0,Y+0.35,165.55,1,1,false)];
+    const amWg=[]; for(const [wx,wz] of [[270.0,166.5],[272.0,166.5],[270.0,169.3],[272.0,169.3]])
+      amWg.push(CYL(0.32,0.32,0.16,10).rotateZ(Math.PI/2).translate(wx,Y+0.32,wz));
+    addMerged(amB,new THREE.MeshStandardMaterial({color:0xf2f5f8,roughness:0.4}),true);
+    addMerged(amGg,new THREE.MeshStandardMaterial({color:0x1a2a33,roughness:0.15,metalness:0.4}),false);
+    addMerged(amDg,new THREE.MeshStandardMaterial({color:0x22262c,roughness:0.6}),true);
+    const mAmW=new THREE.Mesh(mergeGeos(amWg),new THREE.MeshStandardMaterial({color:0x14171c,roughness:0.7}));
+    mAmW.castShadow=true; scene.add(mAmW);
+    const mSt=new THREE.Mesh(mergeGeos([mkBox(0.05,0.4,3.8,269.88,Y+1.15,167.6,1,1,false),
+      mkBox(0.05,0.4,3.8,272.12,Y+1.15,167.6,1,1,false)]),crossMat);
+    scene.add(mSt);
+    const [cvA,cxA]=cvw(512,128);
+    cxA.fillStyle='#f2f5f8'; cxA.fillRect(0,0,512,128);
+    cxA.fillStyle='#d0111b'; cxA.fillRect(14,59,32,10); cxA.fillRect(25,48,10,32);
+    cxA.textAlign='left'; cxA.textBaseline='middle'; cxA.font='900 46px Arial'; cxA.fillText('СКОРАЯ ПОМОЩЬ',60,66);
+    const mAmS=new THREE.Mesh(new THREE.PlaneGeometry(3.4,0.85),
+      rawColorMat(new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(cvA),side:THREE.DoubleSide}),'ambSgn'));
+    mAmS.position.set(269.84,Y+1.5,167.6); mAmS.rotation.y=-Math.PI/2; scene.add(mAmS);
+    const barR=new THREE.Mesh(mkBox(0.55,0.18,0.32,270.7,Y+2.59,167.6,1,1,false),new THREE.MeshBasicMaterial({color:0xff2020,toneMapped:false}));
+    const barB=new THREE.Mesh(mkBox(0.55,0.18,0.32,271.3,Y+2.59,167.6,1,1,false),new THREE.MeshBasicMaterial({color:0x2050ff,toneMapped:false}));
+    scene.add(barR); scene.add(barB); AMB.bar=[barR,barB];
+    colliderRects.push({x0:269.7,z0:165.4,x1:272.3,z1:170.6,h:Y+2.6});
+    // пациенты: ожидающий у регистратуры и посетитель у койки (idle, без ИИ)
+    for(const [px,pz,ry] of [[291.5,176.0,0],[283.5,173.8,Math.PI]]){
+      const {g,parts}=makeHuman(true); scene.add(g);
+      const jm=stdMat(CH([0x8a6a4a,0x4a6a8a,0x6a8a5a]),0.85);
+      const tm=g.children.find(c=>c.isMesh&&c.geometry===torsoGeo); if(tm)tm.material=jm;
+      g.position.set(px,PLAT_H,pz); g.rotation.y=ry;
+      peds.push({g,parts,x0:px,x1:px,z0:pz,z1:pz,per:1,s:0,spd:0,phase:Math.random()*9,down:0,fall:0,y:PLAT_H,idle:true,vis:true,sh:true});
+    }
+  }
 })();
 
 // ============================================================
@@ -9153,6 +9281,32 @@ function updateHome(dt,now){
     const px=driving?driving.g.position.x:playerState.x, pz=driving?driving.g.position.z:playerState.z;
     if(!occ&&!homeGarageNear(px,pz,16)){ HOME.doorOpen=false; }   // col закроется порогом doorT (ниже)
   }
+}
+
+// ФБ28: КПП станции «ЮЖНАЯ» — состояние ворот/шлагбаума/калитки и маяка будки.
+// Заполняется stationFence (lmBuild) при загрузке; анимирует updateStGuard (frame,
+// вызов рядом с updateHome в 14_main): ворота гистерезис 12/15 м, калитка 5/7 м,
+// коллайдеры проёмов переключаются полем .open (паттерн HOME.col).
+let STG=null;
+function updateStGuard(dt,now){
+  if(!STG) return;
+  const px=driving?driving.g.position.x:playerState.x, pz=driving?driving.g.position.z:playerState.z;
+  const dg=Math.hypot(px-336,pz-512.6);
+  if(dg<12) STG.wantG=1; else if(dg>15) STG.wantG=0;
+  STG.openK=LP(STG.openK,STG.wantG,CL(dt*2.2,0,1));
+  STG.pivW.rotation.y=1.5*STG.openK; STG.pivE.rotation.y=-1.5*STG.openK;
+  STG.armPiv.rotation.z=-1.35*STG.openK;   // стрела шлагбаума поднимается ВМЕСТЕ с воротами
+  STG.colG.open=STG.openK>0.4; STG.colA.open=STG.openK>0.25;
+  const dk=Math.hypot(px-323.9,pz-512.6);
+  if(dk<5) STG.wantK=1; else if(dk>7) STG.wantK=0;
+  STG.kalK=LP(STG.kalK,STG.wantK,CL(dt*2.6,0,1));
+  STG.pivKal.rotation.y=1.8*STG.kalK;
+  STG.colKal.open=STG.kalK>0.4;
+  // ночь: тёплый свет в ленточных окнах будки + пульс маяка (формула glE как у
+  // porch-спрайта updateHome: dayAmt/sunsetAmt из uniform неба)
+  const glE=CL(1-skyMat.uniforms.dayAmt.value+skyMat.uniforms.sunsetAmt.value*0.25,0,1);
+  STG.glassMat.emissiveIntensity=glE*0.55;
+  STG.beaconSpr.material.opacity=(0.2+0.34*(0.5+0.5*Math.sin(now*0.006)))*CL(glE*2.2,0.3,1);
 }
 
 // состояние мини-игры «ГРУША» (БАР... нет — БОКС-клуб, западный зал): качание,
@@ -10534,74 +10688,973 @@ function updateSay(dt){
     LM_MARKS.push({x:317.5,z:500,label:'ВОКЗАЛ',col:'#e0b070'});
   })();
 
-  // ================= РЫНОК «НЕОН-РЯД» (3,1) =================
-  // Ряды лотков под общей кровлей: 3 ряда × 6 лотков (задник/перегородки/прилавок/
-  // полосатый навес/товар/ящики), проходы: 4 м между рядами A-B, 8 м главный, 3 м боковые.
-  // Неоновая вывеска на южном фронтоне — к дороге гонки z=104 (MeshBasic — света не тратит).
-  // Коллайдеры: сплошные ряды + стойки кровли + кадушки.
+  // ================= ФБ28: КПП станции «ЮЖНАЯ» — забор квартала (6,9) =================
+  // Забор: север/восток/юг. ЗАПАД открыт к перрону: там пути x=312 и платформенная
+  // плита x 315.3..319.7 (южная линия забора стартует с x=320.0 — НЕ наплывает на плиту).
+  // Юг — парадная сторона (за кварталом дорога z 513..527): автоматические двойные
+  // ворота + шлагбаум + будка КПП с часовым; рядом — калитка пешком. Анимация и
+  // коллайдеры проёмов — updateStGuard (глобальная, вызов в frame рядом с updateHome).
+  (function stationFence(){
+    const Y=PLAT_H, FZ=512.6;   // линия южного забора (квартал x 319..357, z 475..513)
+    const postMat=stdMat(0x9aa2aa,0.85), railMat=stdMat(0x4a525c,0.6);
+    const gateMat=stdMat(0x59636d,0.5,{metalness:0.4}), doorMat=stdMat(0x39414a,0.6);
+    const boothMat=stdMat(0xb4bac2,0.8), roofBoM=stdMat(0x3a4048,0.7);
+    const armRMat=stdMat(0xd83a3a,0.5), armWMat=stdMat(0xf2f2f2,0.5);
+    const glassMat=new THREE.MeshStandardMaterial({color:0x18242e,roughness:0.15,metalness:0.35,emissive:0xffe9c0,emissiveIntensity:0});
+    const postB=[], railB=[], gpostB=[];
+    // столбы: север (16, x 319.4..356.6), восток (15, z 477.88..512.6 — угловой с северным
+    // НЕ дублируем), юг — между проёмами; столбы проёмов толще (0.22) и выше (1.75)
+    for(let k=0;k<=15;k++) postB.push(mkBox(0.12,1.5,0.12,319.4+k*2.48,Y+0.75,475.4,1,1,false));
+    for(let k=0;k<=14;k++) postB.push(mkBox(0.12,1.5,0.12,356.6,Y+0.75,477.88+k*2.48,1,1,false));
+    for(const px of [320.0,327.7,330.4,341.5,344.0,346.5,349.0,351.5,354.1]) postB.push(mkBox(0.12,1.5,0.12,px,Y+0.75,FZ,1,1,false));
+    for(const px of [322.6,325.2,333.0,339.0]) gpostB.push(mkBox(0.22,1.75,0.22,px,Y+0.875,FZ,1,1,false));
+    // ограды (две перекладины): север/восток сплошные, юг — три сегмента между проёмами
+    const rail=(x0,z0,x1,z1)=>{ const len=Math.hypot(x1-x0,z1-z0), hor=Math.abs(x1-x0)>=Math.abs(z1-z0);
+      for(const ry of [Y+0.5,Y+1.05]) railB.push(mkBox(hor?len:0.07,0.09,hor?0.07:len,(x0+x1)/2,ry,(z0+z1)/2,1,1,false)); };
+    rail(319.4,475.4,356.6,475.4); rail(356.6,475.4,356.6,FZ);
+    rail(320.0,FZ,322.6,FZ); rail(325.2,FZ,333.0,FZ); rail(339.0,FZ,356.6,FZ);
+    addMerged(postB,postMat,true); addMerged(gpostB,postMat,true); addMerged(railB,railMat,true);
+    // коллайдеры забора: порог Y+1.5=1.66 выше прыжка (апекс 0.16+0.94=1.10 — урок fence дома)
+    colliderRects.push(
+      {x0:319.4,z0:475.28,x1:356.72,z1:475.52,h:Y+1.5},
+      {x0:356.48,z0:475.4,x1:356.72,z1:512.72,h:Y+1.5},
+      {x0:320.0,z0:512.48,x1:322.6,z1:512.72,h:Y+1.5},
+      {x0:325.2,z0:512.48,x1:333.0,z1:512.72,h:Y+1.5},
+      {x0:339.0,z0:512.48,x1:356.6,z1:512.72,h:Y+1.5});
+    // ворота: двойные створки на петлях по краям проёма 333..339 (створка = рама + 5 стоек;
+    // геометрия печётся ОТ петли, pivot стоит в петле — rotation.y качает створку внутрь двора)
+    const mkPanel=(dir)=>{ const b=[];
+      b.push(mkBox(2.9,0.07,0.07,dir*1.45,1.31,0,1,1,false));
+      b.push(mkBox(2.9,0.07,0.07,dir*1.45,0.12,0,1,1,false));
+      for(const px2 of [0.12,0.83,1.54,2.25,2.86]) b.push(mkBox(0.05,1.35,0.05,dir*px2,0.7,0,1,1,false));
+      const m=new THREE.Mesh(mergeGeos(b),gateMat); m.castShadow=true; m.receiveShadow=true; return m; };
+    const pivW=new THREE.Object3D(); pivW.position.set(333.05,Y,FZ); pivW.add(mkPanel(1)); scene.add(pivW);
+    const pivE=new THREE.Object3D(); pivE.position.set(338.95,Y,FZ); pivE.add(mkPanel(-1)); scene.add(pivE);
+    // калитка: одиночное полотно на петлях у западного столба проёма
+    const kb=[mkBox(2.45,0.06,0.06,1.225,1.22,0,1,1,false),mkBox(2.45,0.06,0.06,1.225,0.14,0,1,1,false)];
+    for(const px2 of [0.1,0.7,1.3,1.9,2.38]) kb.push(mkBox(0.045,1.28,0.045,px2,0.64,0,1,1,false));
+    const pivKal=new THREE.Object3D(); pivKal.position.set(322.68,Y,FZ);
+    const kalM=new THREE.Mesh(mergeGeos(kb),gateMat); kalM.castShadow=true; pivKal.add(kalM); scene.add(pivKal);
+    // шлагбаум: столб восточнее ворот; стрела — 7 сегментов (красн/бел) + противовес,
+    // pivot у столба, rotation.z поднимает стрелу (отрицательный — кончик вверх)
+    const bm=new THREE.Mesh(mkBox(0.18,1.35,0.18,339.9,Y+0.675,511.9,1,1,false),postMat); bm.castShadow=true; scene.add(bm);
+    const armPiv=new THREE.Object3D(); armPiv.position.set(339.9,Y+1.28,511.9); scene.add(armPiv);
+    const armRb=[],armWb=[];
+    for(let k=0;k<7;k++){ const g=mkBox(0.98,0.1,0.1,-0.49-k*0.98,0,0,1,1,false); (k%2?armWb:armRb).push(g); }
+    const armRm=new THREE.Mesh(mergeGeos(armRb),armRMat); armRm.castShadow=true; armPiv.add(armRm);
+    const armWm=new THREE.Mesh(mergeGeos(armWb),armWMat); armWm.castShadow=true; armPiv.add(armWm);
+    const cwm=new THREE.Mesh(mkBox(0.55,0.18,0.18,0.38,0,0,1,1,false),doorMat); cwm.castShadow=true; armPiv.add(cwm);
+    // будка КПП (внутри забора, восточнее ворот): стены + ленточные окна + основание + кровля
+    const boothB=[],glassB=[],roofB=[];
+    boothB.push(mkBox(2.4,2.5,0.12,341.4,Y+1.25,509.66,1,1,false));
+    boothB.push(mkBox(2.4,2.5,0.12,341.4,Y+1.25,511.54,1,1,false));
+    boothB.push(mkBox(0.12,2.5,1.76,340.26,Y+1.25,510.6,1,1,false));
+    boothB.push(mkBox(0.12,2.5,1.76,342.54,Y+1.25,510.6,1,1,false));
+    boothB.push(mkBox(2.5,0.25,2.1,341.4,Y+0.125,510.6,1,1,false));
+    glassB.push(mkBox(1.5,0.75,0.06,341.4,Y+1.95,509.6,1,1,false));
+    glassB.push(mkBox(1.5,0.75,0.06,341.4,Y+1.95,511.6,1,1,false));
+    glassB.push(mkBox(0.06,0.75,1.5,340.2,Y+1.95,510.6,1,1,false));
+    glassB.push(mkBox(0.06,0.75,1.5,342.6,Y+1.95,510.6,1,1,false));
+    roofB.push(mkBox(2.8,0.14,2.4,341.4,Y+2.57,510.6,1,1,false));
+    addMerged(boothB,boothMat,true); addMerged(glassB,glassMat,false); addMerged(roofB,roofBoM,true);
+    const doorM=new THREE.Mesh(mkBox(0.06,1.5,0.85,340.17,Y+0.75,510.6,1,1,false),doorMat); doorM.castShadow=true; scene.add(doorM);
+    colliderRects.push({x0:340.1,z0:509.5,x1:342.7,z1:511.7,h:Y+2.6});
+    // таблички будки: южная грань (подход с дороги) + северная (двор)
+    const mkSignTex=(txt)=>{ const [c2,x2]=cvw(256,64); x2.fillStyle='#10151b'; x2.fillRect(0,0,256,64);
+      x2.fillStyle='#e0b070'; x2.textAlign='center'; x2.textBaseline='middle'; x2.font='700 24px Arial';
+      x2.fillText(txt,128,34); return new THREE.CanvasTexture(c2); };
+    const sS=new THREE.Mesh(new THREE.PlaneGeometry(2.0,0.5),rawColorMat(new THREE.MeshBasicMaterial({map:mkSignTex('КПП «ЮЖНАЯ»'),side:THREE.DoubleSide}),'stSignS'));
+    sS.position.set(341.4,Y+1.15,511.67); scene.add(sS);
+    const sN=new THREE.Mesh(new THREE.PlaneGeometry(2.0,0.5),rawColorMat(new THREE.MeshBasicMaterial({map:mkSignTex('СТАНЦИЯ «ЮЖНАЯ»'),side:THREE.DoubleSide}),'stSignN'));
+    sN.position.set(341.4,Y+1.15,509.53); sN.rotation.y=Math.PI; scene.add(sN);
+    // маяк на кровле будки: красный, пульс opacity в updateStGuard (днём слабее)
+    const bPost=new THREE.Mesh(CYL(0.035,0.035,0.3,6).translate(341.4,Y+2.79,510.6),doorMat); bPost.castShadow=true; scene.add(bPost);
+    const bBulb=new THREE.Mesh(new THREE.SphereGeometry(0.11,8,6),new THREE.MeshBasicMaterial({color:0xff3030,toneMapped:false}));
+    bBulb.position.set(341.4,Y+2.98,510.6); bBulb.userData.noHit=true; scene.add(bBulb);
+    const beaconSpr=new THREE.Sprite(new THREE.SpriteMaterial({map:glowT,color:0xff4040,transparent:true,opacity:0.4,blending:THREE.AdditiveBlending,depthWrite:false}));
+    beaconSpr.scale.setScalar(1.15); beaconSpr.position.set(341.4,Y+2.98,510.6); scene.add(beaconSpr);
+    // часовой: между калиткой и воротами, лицом к подходу (юг, +z)
+    { const {g,parts}=makeHuman(true); scene.add(g);
+      const uni=stdMat(0x2a3a5a,0.85);
+      const tm=g.children.find(c=>c.isMesh&&c.geometry===torsoGeo); if(tm)tm.material=uni;
+      for(const ap of [parts.armL,parts.armR]) if(ap.children[0]) ap.children[0].material=uni;
+      g.position.set(331.4,PLAT_H,510.4); g.rotation.y=0;
+      peds.push({g,parts,x0:331.4,x1:331.4,z0:510.4,z1:510.4,per:1,s:0,spd:0,phase:R(0,9),down:0,fall:0,y:PLAT_H,idle:true,vis:true,sh:true}); }
+    // состояние КПП: коллайдеры проёмов ЖИВУТ в STG — updateStGuard переключает .open
+    STG={openK:0,wantG:0,kalK:0,wantK:0,pivW,pivE,pivKal,armPiv,beaconSpr,glassMat,
+      colG:{x0:333.0,z0:512.45,x1:339.0,z1:512.75,h:Y+1.45,open:false},
+      colA:{x0:333.0,z0:511.72,x1:339.9,z1:512.08,h:Y+1.5,open:false},
+      colKal:{x0:322.6,z0:512.45,x1:325.2,z1:512.75,h:Y+1.4,open:false}};
+    colliderRects.push(STG.colG,STG.colA,STG.colKal);
+  })();
+
+  // ================= РЫНОК «НЕОН-РЯД» (3,1) — ФБ30: полная переделка =================
+  // Было: 3 ряда глухих «будок» под общей плитой-сараем на 16 тонких стойках
+  // (фидбек «скворечники/будки снеси» — с воздуха две голые серые плиты, с юга
+  // глухой навес и стена-задник; рынок не читался вообще).
+  // Стало: ОТКРЫТЫЙ рынок — брусчатая аллея x 178..186 с гирляндами на столбах,
+  // два ряда палаток на каркасах (4 столба + односкатный тент из полосатой ткани
+  // awnMats + свес-фронтон), прилавок/стеллаж/товар по роду (фрукты, рыба на льду,
+  // рулоны тканей, железо, антиквариат), вывески-планшеты (canvas, MeshBasic —
+  // света не тратят), фудкорт на севере (гриль-стойка + 3 зонта-гриба со столами
+  // и скамьями), неоновая арка «РЫНОК · НЕОН-РЯД» на южном входе, фонари по углам
+  // и лампочки гирлянд — lampGlassMat (ночная эмиссия без новых источников),
+  // 12 idle-педов (6 продавцов за прилавками, 4 покупателя, 2 болтающих на аллее,
+  // продавец у гриля). Коллайдеры честные: прилавки, стеллажи, столы+скамьи,
+  // колонны арки, столбы гирлянд, фонари, кадушки, урны, поддоны, гриль-стойка.
   (function market(){
-    const postB=[], roofB=[], pwB=[], awnB=[[],[],[]], goodB=[[],[],[]], neonB=[];
+    const Y=PLAT_H;
+    const pwB=[], postB=[], tentB=[[],[],[]], lampB=[], neonB=[], lampNB=[[],[],[]];   // ФБ30.2: лампNB — гирляндные лампы в neonMats (ярче ночью, цветные днём)
+    const frB=[[],[],[]], fishB=[], iceB=[], tissB=[[],[]], brassB=[], antiqB=[], sackB=[], grillB=[], urnB=[];
     const treeB=newTrees();
-    const mktRoof=new THREE.MeshStandardMaterial({color:0x33383f,roughness:0.7,metalness:0.3});
-    const GOOD_M=[stdMat(0xd0453a,0.6),stdMat(0x3aa05a,0.6)];
-    // стойки кровли: периметр 16 (юг/север ×5 + запад/восток ×3 средних), коллайдер на каждую
-    const PXs=[167.5,174.75,182,189.25,196.5];
-    const POSTS=[];
-    for(const px of PXs) POSTS.push([px,63.5],[px,92.5]);
-    for(const pz of [70,78,86]) POSTS.push([167.5,pz],[196.5,pz]);
-    for(const [px,pz] of POSTS){
-      postB.push(CYL(0.12,0.15,6,8).translate(px,Y+3,pz));
-      colliderRects.push({x0:px-0.18,z0:pz-0.18,x1:px+0.18,z1:pz+0.18,h:Y+6});
-    }
-    // кровля: плита x 165..199, z 61..95, y 6..6.5 + конёк + фронтоны (под ней проход свободен)
-    roofB.push(mkBox(34,0.5,34,182,Y+6.25,78,1,1,false));
-    roofB.push(mkBox(34.6,0.6,1.2,182,Y+6.7,78,1,1,false));
-    roofB.push(mkBox(34.6,0.55,0.16,182,Y+6.2,60.95,1,1,false), mkBox(34.6,0.55,0.16,182,Y+6.2,95.05,1,1,false),
-               mkBox(0.16,0.55,34.6,164.95,Y+6.2,78,1,1,false), mkBox(0.16,0.55,34.6,199.05,Y+6.2,78,1,1,false));
-    // ряды лотков: A z 64..68 (прилавок на юг), B z 72..76 (на север), C z 84..88 (на север)
-    const ROWS=[[64,68,'S'],[72,76,'N'],[84,88,'N']];
-    const STALLX=[172,176,180,184,188,192];
-    for(let ri=0;ri<3;ri++){
-      const rz0=ROWS[ri][0], rz1=ROWS[ri][1], face=ROWS[ri][2];
-      const backZ=face==='S'?rz0+0.06:rz1-0.06, cntZ=face==='S'?rz1-0.3:rz0+0.3;
-      pwB.push(mkBox(24,2.8,0.12,182,Y+1.4,backZ,1,1,false));   // задняя стенка ряда
-      for(const sx of [170,174,178,182,186,190,194])   // боковые перегородки
-        pwB.push(mkBox(0.12,2.4,rz1-rz0-0.2,sx,Y+1.2,(rz0+rz1)/2,1,1,false));
-      for(const sx of STALLX){
-        pwB.push(mkBox(3.7,1.05,0.55,sx,Y+0.52,cntZ,1,1,false));   // прилавок
-        pwB.push(mkBox(0.72,0.6,0.72,sx-1.3,Y+0.3,face==='S'?rz0+0.55:rz1-0.55,1,1,false),
-                 mkBox(0.6,0.5,0.6,sx+1.4,Y+0.25,face==='S'?rz0+0.5:rz1-0.5,1,1,false));   // ящики за рядом
-        goodB[ri%2].push(mkBox(0.55,0.42,0.42,sx-1.1,Y+1.26,cntZ,1,1,false),
-                         mkBox(0.45,0.55,0.4,sx+0.2,Y+1.32,cntZ,1,1,false),
-                         mkBox(0.5,0.3,0.38,sx+1.2,Y+1.2,cntZ,1,1,false));
-        const g=new THREE.BoxGeometry(3.9,0.07,1.35).toNonIndexed();   // полосатый навес над прилавком
-        if(face==='S'){ g.rotateX(0.32); g.translate(sx,Y+2.45,cntZ+0.55); } else { g.rotateX(-0.32); g.translate(sx,Y+2.45,cntZ-0.55); }
-        awnB[ri%3].push(g);
+    const mktWalk=new THREE.MeshStandardMaterial({color:0x1a1712,roughness:1,map:detailTex,normalMap:detailNrm});   // ФБ30.2: 0x5a4c3a на экране кремовая — tone mapping поднимает тёмные цвета ~6x (урок ФБ25.2); рецепт balMat
+    const urnMat=stdMat(0x2a2d33,0.85);
+    const FRUITS=[stdMat(0xd0453a,0.6),stdMat(0xe8a33d,0.6),stdMat(0x3aa05a,0.6)];
+    const FISH=stdMat(0xc7d3da,0.35), ICE=stdMat(0xdfeaf2,0.5);
+    const SACK=stdMat(0xc9b488,0.95), TISS=[stdMat(0x3a7ad0,0.85),stdMat(0xd04a8a,0.85)];
+    const BRASS=stdMat(0x8a6a2a,0.4), ANTIQ=stdMat(0xd9c9a0,0.6);
+    const GRILLM=stdMat(0x22252a,0.8);
+    // --- аллея: полоса брусчатки по центру плиты (пол рынка — плита квартала) ---
+    addMerged([mkBox(8,0.04,34,182,Y+0.02,78,1,1,false)],mktWalk,false);
+    // --- палатки: ряд A (side=-1, лицом на восток) и ряд B (side=+1, на запад) ---
+    const sph=new THREE.SphereGeometry(0.1,8,6);
+    const sack=new THREE.SphereGeometry(0.34,8,6); sack.scale(1,0.62,1);
+    const fishG=new THREE.SphereGeometry(0.16,8,6); fishG.scale(1,0.45,2.1);
+    const KINDS=['fruit','fish','cloth','iron','fruit','antiq'];
+    const SIGNS=[['ФРУКТЫ · ОВОЩИ','#d0453a'],['РЫБА · ИКРА','#3a7ad0'],['ТКАНИ · КОВРЫ','#d04a8a'],
+                 ['ЖЕЛЕЗЯКА','#e0a03a'],['ФРУКТЫ · ОВОЩИ','#3aa05a'],['АНТИКВАРИАТ','#c9a05a']];
+    function stall(side,zi){
+      const zc=[68,75.5,83][zi], ki=side<0?zi:zi+3;
+      const xc=182+side*10.2;                      // 171.8 / 192.2
+      const fx=xc-side*1.1, bx=xc+side*1.15;       // прилавок к аллее, стеллаж назад
+      for(const dz of [-2.0,2.0]) for(const dx of [-1.6,1.6])
+        postB.push(CYL(0.055,0.07,3.0,7).translate(xc+dx,Y+1.5,zc+dz));
+      // тент: односкатный, наклон ВНИЗ к аллее (rotateZ(side*0.11)) + свес-фронтон
+      const tg=new THREE.BoxGeometry(3.9,0.07,4.7); tg.rotateZ(side*0.11); tg.translate(xc,Y+2.85,zc);
+      tentB[ki%3].push(tg);
+      const fg=new THREE.BoxGeometry(0.06,0.5,4.7); fg.translate(xc-side*1.93,Y+2.39,zc);
+      tentB[ki%3].push(fg);
+      // прилавок + коллайдер
+      pwB.push(mkBox(0.9,0.95,3.2,fx,Y+0.475,zc,1,1,false));
+      colliderRects.push({x0:fx-0.45,z0:zc-1.6,x1:fx+0.45,z1:zc+1.6,h:Y+0.95});
+      // стеллаж: 2 стойки + 2 полки + коллайдер
+      for(const dz of [-1.55,1.55]) pwB.push(mkBox(0.08,2.1,0.08,bx,Y+1.05,zc+dz,1,1,false));
+      pwB.push(mkBox(0.6,0.06,3.3,bx,Y+0.95,zc,1,1,false), mkBox(0.6,0.06,3.3,bx,Y+1.55,zc,1,1,false));
+      colliderRects.push({x0:bx-0.34,z0:zc-1.7,x1:bx+0.34,z1:zc+1.7,h:Y+2.1});
+      // --- товар по роду палатки ---
+      if(KINDS[ki]==='fruit'){
+        for(const dz of [-0.9,0.9]){
+          pwB.push(mkBox(0.55,0.28,0.55,fx,Y+1.09,zc+dz,1,1,false));
+          for(let f=0;f<3;f++) frB[ki%3].push(sph.clone().translate(fx+[-0.14,0.02,0.16][f],Y+1.29,zc+dz+[-0.12,0.1,-0.02][f]));
+        }
+        sackB.push(sack.clone().translate(fx,Y+0.21,zc-2.3));
+      } else if(KINDS[ki]==='fish'){
+        iceB.push(mkBox(1.5,0.12,2.6,fx,Y+1.01,zc,1,1,false));   // плита «льда»
+        for(const [ox,oz] of [[-0.3,-0.9],[0.2,0.1],[-0.1,0.95]]) fishB.push(fishG.clone().translate(fx+ox,Y+1.13,zc+oz));
+        pwB.push(CYL(0.3,0.24,0.4,8).translate(fx,Y+1.15,zc+1.9)); // корзина
+      } else if(KINDS[ki]==='cloth'){
+        for(const [oy,oz] of [[1.06,-1.0],[1.06,0.2],[1.62,-0.6]]){
+          const rg=CYL(0.13,0.13,1.2,8); rg.rotateX(Math.PI/2); rg.translate(bx,Y+oy,zc+oz);
+          tissB[ki%2].push(rg);
+        }
+        for(const dz of [-0.8,0.8]) tissB[ki%2].push(mkBox(0.05,0.85,0.7,bx+side*0.32,Y+0.6,zc+dz,1,1,false));
+      } else if(KINDS[ki]==='iron'){
+        for(const [oy,oz] of [[1.02,-1.1],[1.02,-0.4],[1.58,0.5]]) pwB.push(mkBox(0.42,0.3,0.42,bx,Y+oy,zc+oz,1,1,false));
+        pwB.push(CYL(0.18,0.14,0.3,8).translate(fx,Y+1.1,zc-0.8));
+        const pipe=CYL(0.07,0.07,1.3,8); pipe.rotateZ(1.35); pipe.translate(fx,Y+1.25,zc+0.7); pwB.push(pipe);
+      } else { // antiq
+        brassB.push(CYL(0.05,0.07,0.5,8).translate(fx,Y+1.2,zc-0.7));
+        antiqB.push(sph.clone().scale(1.4,1.4,1.4).translate(fx,Y+1.52,zc-0.7)); // плафон лампы
+        pwB.push(mkBox(0.4,0.26,0.4,fx,Y+1.08,zc+0.6,1,1,false), mkBox(0.32,0.1,0.24,fx,Y+1.0,zc+1.3,1,1,false));
       }
-      colliderRects.push({x0:170,z0:rz0,x1:194,z1:rz1,h:Y+2.8});   // ряд сплошной
+      // ящик у входа (с северного торца палатки)
+      pwB.push(mkBox(0.55,0.55,0.55,xc+side*0.2,Y+0.275,zc+2.55,1,1,false));
+      // вывеска-планшет на передней кромке тента
+      const [c2,x2]=cvw(512,128); x2.fillStyle='#10151b'; x2.fillRect(0,0,512,128);
+      x2.fillStyle=SIGNS[ki][1]; x2.fillRect(0,0,512,14); x2.fillRect(0,114,512,14);
+      x2.fillStyle='#eef2f6'; x2.textAlign='center'; x2.textBaseline='middle';
+      let fs=54; x2.font='700 '+fs+'px Arial';
+      while(x2.measureText(SIGNS[ki][0]).width>470&&fs>16){ fs-=2; x2.font='700 '+fs+'px Arial'; }
+      x2.fillText(SIGNS[ki][0],256,66);
+      const sm=new THREE.Mesh(new THREE.PlaneGeometry(2.9,0.72),
+        rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c2)}),'mktS'+ki));
+      sm.position.set(xc-side*2.02,Y+2.22,zc); sm.rotation.y=side<0?Math.PI/2:-Math.PI/2;   // ФБ30.2: крупнее, ниже, за свес — иначе читалась как тёмная полоска
+      sm.userData.noHit=true; scene.add(sm);
     }
-    // южная площадь: скамейки + кадушки с SMALL-деревьями
-    lmBench(pwB,174,90.5,Math.PI); lmBench(pwB,190,90.5,Math.PI);
+    for(const zi of [0,1,2]){ stall(-1,zi); stall(1,zi); }
+    // --- фудкорт на севере: гриль-стойка + 3 зонта-гриба со столами и скамьями ---
+    pwB.push(mkBox(2.2,0.95,0.7,181.5,Y+0.475,62.2,1,1,false));
+    grillB.push(mkBox(1.1,0.12,0.5,181.5,Y+1.05,62.2,1,1,false), CYL(0.08,0.1,1.1,8).translate(182.6,Y+1.6,62.2));
+    colliderRects.push({x0:180.4,z0:61.85,x1:182.6,z1:62.55,h:Y+0.95});
+    { const [c3,x3]=cvw(256,64); x3.fillStyle='#1a120c'; x3.fillRect(0,0,256,64);
+      x3.fillStyle='#ffb14a'; x3.textAlign='center'; x3.textBaseline='middle'; x3.font='700 30px Arial';
+      x3.fillText('ГОРЯЧИЙ ГРИЛЬ',128,34);
+      const gm=new THREE.Mesh(new THREE.PlaneGeometry(1.9,0.475),
+        rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c3)}),'mktGrill'));
+      gm.position.set(181.5,Y+1.62,62.58); gm.userData.noHit=true; scene.add(gm); }
+    for(const [sx,sz,sk] of [[172.5,64.8,0],[182,64.8,1],[191.5,64.8,2]]){
+      postB.push(CYL(0.07,0.09,2.6,7).translate(sx,Y+1.3,sz));
+      const cg=new THREE.ConeGeometry(1.5,0.55,8); cg.translate(sx,Y+2.72,sz); tentB[sk].push(cg);
+      pwB.push(mkBox(1.5,0.08,0.9,sx,Y+0.75,sz,1,1,false), CYL(0.06,0.08,0.7,7).translate(sx,Y+0.37,sz));
+      colliderRects.push({x0:sx-0.75,z0:sz-0.45,x1:sx+0.75,z1:sz+0.45,h:Y+0.79});
+      for(const sd of [-1,1]){
+        pwB.push(mkBox(1.4,0.05,0.3,sx,Y+0.42,sz+sd*0.62,1,1,false),
+                 mkBox(0.08,0.4,0.26,sx-0.55,Y+0.21,sz+sd*0.62,1,1,false),
+                 mkBox(0.08,0.4,0.26,sx+0.55,Y+0.21,sz+sd*0.62,1,1,false));
+        colliderRects.push({x0:sx-0.7,z0:sz+sd*0.62-0.15,x1:sx+0.7,z1:sz+sd*0.62+0.15,h:Y+0.45});
+      }
+    }
+    // --- южный вход: неоновая арка (колонны + перекладина + вывеска + рамка) ---
+    for(const px of [176.5,187.5]){
+      postB.push(CYL(0.16,0.21,5.2,8).translate(px,Y+2.6,92));
+      colliderRects.push({x0:px-0.26,z0:91.74,x1:px+0.26,z1:92.26,h:Y+5.2});
+    }
+    postB.push(mkBox(13.4,0.5,0.9,182,Y+5.45,92,1,1,false));
+    lmSign('РЫНОК · НЕОН-РЯД',182,Y+5.35,92.55,0,9,1.5,'#ff6ec7');
+    neonB.push(mkBox(9.4,0.09,0.09,182,Y+6.12,92.62,1,1,false), mkBox(9.4,0.09,0.09,182,Y+4.58,92.62,1,1,false),
+               mkBox(0.09,1.8,0.09,177.35,Y+5.35,92.62,1,1,false), mkBox(0.09,1.8,0.09,186.65,Y+5.35,92.62,1,1,false));
+    neonB.push(CYL(0.06,0.06,4.8,6).translate(167.5,Y+2.4,94.2), CYL(0.06,0.06,4.8,6).translate(196.5,Y+2.4,94.2));
+    // --- гирлянды над аллеей: столбы + провод + 8 лампочек с провисом ---
+    for(const gz of [68.5,76,83.5]){
+      for(const gx of [175.9,188.1]){
+        postB.push(CYL(0.05,0.065,3.6,6).translate(gx,Y+1.8,gz));
+        colliderRects.push({x0:gx-0.12,z0:gz-0.12,x1:gx+0.12,z1:gz+0.12,h:Y+3.6});
+      }
+      postB.push(mkBox(12.8,0.025,0.025,182,Y+3.6,gz,1,1,false));
+      for(let i=0;i<8;i++) lampNB[i%3].push(new THREE.SphereGeometry(0.075,8,6).translate(176.6+i*1.543,Y+3.52-0.26*Math.sin(Math.PI*i/7),gz));
+    }
+    // --- фонари по углам (голова — lampGlassMat: ночью светится без источников) ---
+    for(const [fx2,fz2] of [[167.5,63.5],[196.5,63.5],[167.5,92.5],[196.5,92.5]]){
+      postB.push(CYL(0.07,0.1,4.0,7).translate(fx2,Y+2.0,fz2));
+      lampB.push(mkBox(0.3,0.22,0.3,fx2,Y+4.12,fz2,1,1,false));
+      colliderRects.push({x0:fx2-0.17,z0:fz2-0.17,x1:fx2+0.17,z1:fz2+0.17,h:Y+4.0});
+    }
+    // --- кадушки с деревьями у входа, деревья вдоль кромок, скамейки, урны ---
     for(const [plx,plz] of [[170.5,90.5],[193.5,90.5]]){
       pwB.push(mkBox(1.3,0.55,1.3,plx,Y+0.275,plz,1,1,false));
       colliderRects.push({x0:plx-0.65,z0:plz-0.65,x1:plx+0.65,z1:plz+0.65,h:Y+0.55});
       lmTree(treeB,plx,plz,0.7);
     }
-    // неон (MeshBasic — СВЕТ не тратим): рамка вывески + вертикали у углов южного входа
-    const nz=95.25;
-    neonB.push(mkBox(9.4,0.09,0.09,182,Y+6.1,nz,1,1,false), mkBox(9.4,0.09,0.09,182,Y+4.3,nz,1,1,false),
-               mkBox(0.09,1.8,0.09,177.35,Y+5.2,nz,1,1,false), mkBox(0.09,1.8,0.09,186.65,Y+5.2,nz,1,1,false));
-    neonB.push(CYL(0.06,0.06,4.6,6).translate(167.5,Y+2.3,94.6), CYL(0.06,0.06,4.6,6).translate(196.5,Y+2.3,94.6));
-    lmSign('РЫНОК · НЕОН-РЯД',182,Y+5.2,95.2,0,9,1.5,'#ff6ec7');
+    for(const [tx2,tz2] of [[167.2,70],[167.2,80],[196.8,70],[196.8,80]]) lmTree(treeB,tx2,tz2,1.0);
+    lmBench(pwB,174,90.5,Math.PI); lmBench(pwB,190,90.5,Math.PI);
+    for(const [ux,uz] of [[174.9,89.8],[189.1,89.8]]){
+      urnB.push(CYL(0.2,0.24,0.55,8).translate(ux,Y+0.275,uz));
+      colliderRects.push({x0:ux-0.26,z0:uz-0.26,x1:ux+0.26,z1:uz+0.26,h:Y+0.55});
+    }
+    // --- поддон с мешками у ряда A, мешки у ряда B ---
+    pwB.push(mkBox(1.3,0.12,1.1,168.9,Y+0.06,87.2,1,1,false));
+    sackB.push(sack.clone().translate(168.6,Y+0.42,87.0), sack.clone().translate(169.2,Y+0.4,87.5));
+    colliderRects.push({x0:168.25,z0:86.65,x1:169.55,z1:87.75,h:Y+0.6});
+    sackB.push(sack.clone().translate(195.4,Y+0.21,75.4), sack.clone().translate(195.0,Y+0.21,75.9));
+    colliderRects.push({x0:194.6,z0:74.9,x1:196.0,z1:76.4,h:Y+0.45});
+    // --- 12 idle-педов: продавцы за прилавками, покупатели, болтающие, гриль ---
+    function loiterer(x,z,rotY){
+      const {g,parts}=makeHuman(); scene.add(g);
+      g.position.set(x,Y,z); g.rotation.y=rotY;
+      for(const c of g.children) c.traverse(o=>{if(o.isMesh)o.castShadow=false;});
+      peds.push({g,parts,x0:x,x1:x,z0:z,z1:z,per:1,s:0,spd:0,phase:Math.random()*9,down:0,fall:0,y:PLAT_H,idle:true,vis:true,sh:false,noSh:true});
+    }
+    loiterer(171.9,67.4,Math.PI/2); loiterer(171.9,75.5,Math.PI/2); loiterer(171.9,83.6,Math.PI/2);    // продавцы A
+    loiterer(192.1,68.6,-Math.PI/2); loiterer(192.1,76.1,-Math.PI/2); loiterer(192.1,83.4,-Math.PI/2); // продавцы B
+    loiterer(175.3,68.9,-Math.PI/2); loiterer(188.7,74.8,Math.PI/2);                                   // покупатели
+    loiterer(175.3,82.7,-Math.PI/2); loiterer(188.7,83.9,Math.PI/2);
+    loiterer(181.2,77.4,0.93); loiterer(182.8,78.6,-2.21);                                             // болтающие на аллее
+    loiterer(181.5,61.4,0);                                                                            // продавец у гриля, лицом на юг
+    // --- сборка ---
     addMerged(postB,poleMat,true);
-    addMerged(roofB,mktRoof,true);
+    tentB.forEach((a,k)=>addMerged(a,awnMats[k],false));
     addMerged(pwB,propWoodMat,true);
-    awnB.forEach((a,k)=>addMerged(a,awnMats[k],false));
-    goodB.forEach((a,k)=>addMerged(a,GOOD_M[k],false));
+    addMerged(lampB,lampGlassMat,false);
+    lampNB.forEach((a,k)=>addMerged(a,neonMats[1+k],false));   // ФБ30.2: гирлянды в neonMats
     addMerged(neonB,neonMats[0],false);
+    frB.forEach((a,k)=>addMerged(a,FRUITS[k],false));
+    addMerged(fishB,FISH,false); addMerged(iceB,ICE,false);
+    tissB.forEach((a,k)=>addMerged(a,TISS[k],false));
+    addMerged(brassB,BRASS,false); addMerged(antiqB,ANTIQ,false);
+    addMerged(sackB,SACK,false); addMerged(grillB,GRILLM,false); addMerged(urnB,urnMat,false);
     mergeTrees(treeB);
     drawBuild.push([165,61,34,34]);
-    LM_MARKS.push({x:182,z:58,label:'РЫНОК',col:'#ff6ec7'});
+    LM_MARKS.push({x:182,z:78,label:'РЫНОК',col:'#ff6ec7'});
+  })();
+
+  // ================= STARHAVEN — КОСМОПОРТ (дальний восток карты, пустынная полоса x 700..800) — ФБ33 =================
+  // ПОВТОРНЫЙ ПЕРЕНОС сайта ФБ32 (OX=+218, OZ=-52): плато x745..778 × z8..95 (terrainH-гейт
+  // 02), терминал — свод-труба r11.5 (x747..770 × z60..88) с ПОЛНЫМИ торцевыми стенами
+  // (дефект ФБ32 high-1: торцы z60/z88 были открыты — «стена воздуха»): запад/восток — полный
+  // круг r11.5 во фронтальной плоскости с ЦЕЛИКОМ ВНУТРЕННЕЙ дыркой (вырожденной триангуляции
+  // r128 нет — кромки дырок НЕ на хорде), север/юг — полный круг в x-y (нижняя половина скрыта
+  // плитой). Двери — раздвижные створки x=746.85 (НЕ копланарны фасаду), разъезд ±1.9,
+  // коллайдер порога .open=doorT>0.95 (=геометрическому просвету), else-автозакрытие через 6 с
+  // (фикс doorBugs #1/#3: у ФБ32 else-ветки не было — двери открывались навсегда).
+  // ПОДХОД: шоссе z=156 → грунтовка v676 → h104 (до x=712) → L-след (712,104)→(729,104)→
+  // (729,75) (шевроны+фонари; FLAT-зоны 02 [706,64,752,112]/[656,97,706,152] — дюны 0) →
+  // КПП (729,75) (будка+шлагбаум, авто-подъём/E) → рампа RAMPS (731..746 × z70..80, 0.02→2.0,
+  // noLaunch) → ступень ~0.12 м на кромке плато x=745 (паттерн старого сайта ФБ32) → двери (747,75).
+  // МАРШРУТ ДВЕРЬ→РАКЕТА — ПЛОСКИЙ (ревью-фикс high-1: подиум-пьедестал ФБ32 h4.2+парапет 5.1
+  // был НЕДОСТИГИМ пешком — апекс прыжка 2.94<3.9 — УДАЛЁН): ковровая полоса холла к северным
+  // воротам (765,60; дырка x761.5..768.5 × y2.0..5.5 + вывеска «К РАКЕТЕ ↑») → коридор
+  // x762..768 (шевроны z56..36, фонари (761,44)/(769,44) base Y=2.0) → ОТКРЫТАЯ площадка-
+  // декал (759,22) БЕЗ коллайдеров/floorRect; ракета rk=(759,2.0,22), база RKB=2.0 — перепад
+  // маршрута НУЛЕВОЙ. «STARHAVEN-1» — на столбах у площадки (751,29).
+  // «УЛЕТЕТЬ» (ФБ33, вариант (б)): E-посадка у ракеты (r3.5, p.y>1.7, st idle|dwell,
+  // !driving) → STH.ride=true + player.g.visible=false; STH.carry(ps)-хук (14_main после
+  // ELEV/AELEV.carry) синкает игрока с ракетой ДО камеры того же кадра; всадник пропускает
+  // away (110 с) при tt>=4; высадка в dwell ps=(762,26,2.1) у площадки (5.0 м от ракеты >
+  // r3.5 — без мгновенного ре-бординга; groundY 2.0 — без падения). Автоцикл для зрителей НЕ
+  // тронут. КАМЕРА в полёте — внешний погонный вид (марш дистанции на высоте не встречает
+  // коллайдеров → dist=4.4 м за ps — СНАРУЖИ корпуса r≈3.0..3.4).
+  // Цикл взлёта — updateStarhaven; двери/шлагбаум — updateStarhavenGate; касса/лифт/терраса/
+  // ракета — E-ветка starhavenInteract; подписи — eCap (11). СВЕТОВ НЕ ДОБАВЛЯЕМ: неон
+  // MeshBasic (rawColorMat), прожекторные конусы (glE считается локально — формула 13:357),
+  // маячки-спрайты, головы lampGlassMat.
+  (function starhaven(){
+    const Y=2.0, RKB=Y;   // ФБ33: база ракеты НА плато (пьедестал ФБ32 удалён — перепад нулевой)
+    const concB=[], markB=[], postB=[], lampB=[], neonB=[], steelB=[], propB=[], litB=[];
+    const rtB=[], rtN=[];   // ФБ33: разметка маршрута (шевроны/порог) и неон маршрута — сливаются в конце секции терминала
+    const sthConc=new THREE.MeshStandardMaterial({color:0x35383e,roughness:0.92,map:detailTex,normalMap:detailNrm});
+    const sthSteel=new THREE.MeshStandardMaterial({color:0x26292e,roughness:0.55,metalness:0.55});
+    const sthWhite=new THREE.MeshStandardMaterial({color:0xe8ecef,roughness:0.35,metalness:0.2});
+    const sthRed=new THREE.MeshStandardMaterial({color:0xb03028,roughness:0.5});
+    const sthDark=new THREE.MeshStandardMaterial({color:0x15171a,roughness:0.7});
+    const sthGlass=new THREE.MeshStandardMaterial({color:0x9fc4cf,roughness:0.15,metalness:0.4,transparent:true,opacity:0.34,emissive:0x123039,emissiveIntensity:0.55,side:THREE.DoubleSide});
+    const sthDoorGlass=new THREE.MeshStandardMaterial({color:0xaad4e2,roughness:0.12,metalness:0.4,transparent:true,opacity:0.5,emissive:0x2a7a94,emissiveIntensity:0.8,side:THREE.DoubleSide});   // ФБ33: створки — СВОЙ материал (фикс doorBugs #4: копланарность с фасадом делала состояние неразличимым)
+    const sthWall=new THREE.MeshStandardMaterial({color:0x7d858c,roughness:0.8,metalness:0.15});   // ФБ34: торцы терминала — СПЛОШНАЯ стена (фидбек «в стене нет выреза»: стекло 0.34 делало вход нечитаемым)
+    const sthScreen=new THREE.MeshStandardMaterial({color:0x0c2028,emissive:0x1a5a70,emissiveIntensity:0.85});
+    // --- ФБ33 след-подход: L-тропа от торца h104 (712,104): восточное колено z=104 x712..729,
+    // северное колено x=729 z75..104; КПП (729,75); рампа x731..746 × z70..80. Грунт плоский —
+    // FLAT-зоны 02 (дюны гасятся, RAMPS-скан groundY жив). Шевроны — плоские меши БЕЗ коллайдеров.
+    for(let i=0;i<5;i++) markB.push(mkBox(1.6,0.03,0.16,714+i*3,0.095,104,1,1,false));
+    for(let i=0;i<7;i++) markB.push(mkBox(0.16,0.03,1.6,729,0.095,79+i*3.5,1,1,false));
+    concB.push(mkBox(3.6,0.08,4.6,746.1,Y+0.04,75,1,1,false));   // площадка перед дверью
+    markB.push(mkBox(1.2,0.03,0.16,745.2,Y+0.095,75,1,1,false), mkBox(1.2,0.03,0.16,746.6,Y+0.095,75,1,1,false));
+    // --- плато-плита ФБ33 33x87 (x745..778 × z8..95), борта 2.0 (закрывают стык дюн) ---
+    concB.push(mkBox(33,2.0,87,761.5,1.0,51.5,1,1,false));
+    // парапет по кромкам (разрыв ЗАПАДА у рампы z 70..80 — въезд с грунтовки)
+    concB.push(mkBox(33,0.8,0.3,761.5,Y+0.4,94.8,1,1,false), mkBox(33,0.8,0.3,761.5,Y+0.4,8.2,1,1,false),
+               mkBox(0.3,0.8,87,777.8,Y+0.4,51.5,1,1,false),
+               mkBox(0.3,0.8,62,745.2,Y+0.4,39,1,1,false), mkBox(0.3,0.8,15,745.2,Y+0.4,87.5,1,1,false));
+    // коллайдеры бортов (снаружи, h=2.0 — сверху не блокируют)
+    colliderRects.push({x0:745,z0:94.2,x1:778,z1:95.2,h:Y},{x0:745,z0:7.8,x1:778,z1:8.2,h:Y},
+      {x0:777.2,z0:8,x1:778.2,z1:95,h:Y},
+      {x0:744.8,z0:8,x1:745.8,z1:70,h:Y},{x0:744.8,z0:80,x1:745.8,z1:95,h:Y});
+    // коллайдеры парапета: внешняя грань = бортовая — collide выталкивает ВНУТРЬ
+    colliderRects.push({x0:745,z0:94,x1:778,z1:95.5,h:Y+0.8},{x0:745,z0:7.5,x1:778,z1:8.8,h:Y+0.8},
+      {x0:777.4,z0:8,x1:778.2,z1:95,h:Y+0.8},
+      {x0:744.8,z0:8,x1:745.6,z1:70,h:Y+0.8},{x0:744.8,z0:80,x1:745.6,z1:95,h:Y+0.8});
+    // --- рампа ФБ33: физика RAMPS.push (после 03-IIFE — fx/fz/y0 вручную), клин рисуем сами.
+    // СТАРАЯ рампа ФБ32 {x:513,z:127} УДАЛЕНА вместе с переписью сайта (assert в probe_fb33).
+    const pr={x:731,z:75,a:Math.PI/2,len:15,h:2.0,w:10,noLaunch:true,trim:false};   // клин x731..746 × z70..80
+    pr.fx=Math.sin(pr.a); pr.fz=Math.cos(pr.a); pr.y0=0.02;
+    RAMPS.push(pr);
+    const pg=rampGeo(pr.len,pr.h,pr.w); pg.rotateY(pr.a-Math.PI/2); pg.translate(pr.x,pr.y0,pr.z);
+    concB.push(pg);
+    const pAng=Math.atan2(pr.h,pr.len);
+    for(const sz of [-1,1]){
+      const st=new THREE.BoxGeometry(pr.len/Math.cos(pAng),0.06,0.14);
+      st.rotateZ(pAng); st.rotateY(pr.a-Math.PI/2);
+      st.translate(pr.x+pr.fx*pr.len/2+pr.fz*(pr.w/2-0.15)*sz, pr.y0+pr.h/2, pr.z-pr.fx*(pr.w/2-0.15)*sz);
+      markB.push(st);
+    }
+    // --- фонари следа ФБ33: ОСНОВАНИЕ y=0 (грунт, FLAT-зоны ensures дюна 0.000), НЕ платошное Y
+    for(const [fx3,fz3] of [[716,100.5],[724,107.5],[730.5,71.3],[730.5,78.7]]){
+      postB.push(CYL(0.07,0.1,4.6,7).translate(fx3,2.3,fz3));
+      lampB.push(mkBox(0.3,0.22,0.3,fx3,4.72,fz3,1,1,false));
+      colliderRects.push({x0:fx3-0.17,z0:fz3-0.17,x1:fx3+0.17,z1:fz3+0.17,h:4.6});
+    }
+    // --- фонари коридора «К РАКЕТЕ» ФБ33: НА плато, основание Y=2.0; коллайдеры ±0.17 —
+    // ВНЕ маршрута x=765 (761.17<762; 768.83>768)
+    for(const [fx4,fz4] of [[761,44],[769,44]]){
+      postB.push(CYL(0.07,0.1,4.6,7).translate(fx4,Y+2.3,fz4));
+      lampB.push(mkBox(0.3,0.22,0.3,fx4,Y+4.72,fz4,1,1,false));
+      colliderRects.push({x0:fx4-0.17,z0:fz4-0.17,x1:fx4+0.17,z1:fz4+0.17,h:Y+4.6});
+    }
+    // --- указатели ФБ33 «STARHAVEN · КОСМОПОРТ ↑»: (664,2.6,146.5) на обочине шоссе z=156
+    // перед съездом на v676 + (713,2.6,94) у торца h104; столбы в FLAT-зонах (terrainH=0),
+    // БЕЗ коллайдеров (как у ФБ31/32)
+    { const [c9,x9]=cvw(1024,256); x9.fillStyle='#0c1520'; x9.fillRect(0,0,1024,256);
+      x9.strokeStyle='#3ad0ff'; x9.lineWidth=10; x9.strokeRect(12,12,1000,232);
+      x9.fillStyle='#3ad0ff'; x9.textAlign='center'; x9.textBaseline='middle';
+      x9.font='700 118px Arial'; x9.fillText('STARHAVEN',512,108);
+      x9.font='700 62px Arial'; x9.fillText('КОСМОПОРТ  ↑',512,204);
+      const smTex=rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c9),side:THREE.DoubleSide}),'sthSign');
+      const sm1=new THREE.Mesh(new THREE.PlaneGeometry(5.6,1.4),smTex);
+      sm1.position.set(664,2.6,146.5); sm1.rotation.y=Math.PI/2; sm1.userData.noHit=true; scene.add(sm1);
+      postB.push(CYL(0.09,0.12,2.6,7).translate(664,1.3,143.9), CYL(0.09,0.12,2.6,7).translate(664,1.3,149.1));
+      const sm2=new THREE.Mesh(new THREE.PlaneGeometry(5.6,1.4),smTex);
+      sm2.position.set(713,2.6,94); sm2.rotation.y=Math.PI/2; sm2.userData.noHit=true; scene.add(sm2);
+      postB.push(CYL(0.09,0.12,2.6,7).translate(710.4,1.3,94), CYL(0.09,0.12,2.6,7).translate(715.6,1.3,94));
+    }
+    addMerged(concB,sthConc,true);
+    addMerged(markB,markYMat,false);
+    addMerged(postB,poleMat,true);
+    addMerged(lampB,lampGlassMat,false);
+    drawBuild.push([745,8,33,87]);
+    LM_MARKS.push({x:761,z:51,label:'КОСМОПОРТ',col:'#3ad0ff'});
+    // ================= ТЕРМИНАЛ ФБ33: свод-труба r11.5, ось z (x747..770 × z60..88) =================
+    const sthFloor=new THREE.MeshStandardMaterial({color:0x39352c,roughness:1,map:detailTex,normalMap:detailNrm});   // ФБ32 D: тёмный пол зала — читался не пустым ангаром
+    const palmLeafB=[], cB1=[], pB1=[];
+    cB1.push(mkBox(23,0.04,28,758.5,Y+0.02,74,1,1,false));   // тёмный пол зала
+    for(const az5 of [62,68,74,80,86])
+      steelB.push(new THREE.TorusGeometry(11.5,0.28,6,26,Math.PI).translate(759.0,Y,az5));   // ФБ34-B: дуги +0.5 по x — торцы прячутся ЗА сплошной стеной (были тёмными шипами во фронтальном виде)
+    steelB.push(mkBox(0.3,0.3,28,758.5,Y+11.7,74,1,1,false),
+                mkBox(0.26,0.26,28,750.1,Y+7.8,74,1,1,false), mkBox(0.26,0.26,28,766.9,Y+7.8,74,1,1,false));
+    { const arch=new THREE.Mesh(new THREE.CylinderGeometry(11.5,11.5,28,20,1,true,Math.PI/2,Math.PI).rotateX(Math.PI/2),sthGlass);
+      arch.position.set(758.5,Y,74); scene.add(arch); }
+    // --- ФБ33 ФИКС СТЕН (дефект high-1: торцы ФБ32 были открыты — проход блокировали
+    // НЕВИДИМЫЕ коллайдеры): запад/восток/север/юг — ПОЛНЫЙ круг r11.5 (центр y=2.0 — нижняя
+    // половина скрыта плитой/terrain), дырки ЦЕЛИКОМ ВНУТРЬ круга (углы дырок 4.10/10.595 <
+    // 11.5 — вырожденной триангуляции r128 нет: у ФБ32 нижняя кромка дырки совпадала с хордой
+    // полудиска). Дырка закручена ПО ЧАСОВОЙ (контур — против) — конвенция r128.
+    // Запад — дырка двери (мир z73.2..76.8 × y2.0..5.0); север — дырка ворот в коридор
+    // (мир x761.5..768.5 × y2.0..5.5); восток/юг — сплошные.
+    { const faceShape=new THREE.Shape();
+      faceShape.absarc(0,0,11.5,0,Math.PI*2,false);
+      const holeP=new THREE.Path();
+      holeP.moveTo(-0.8,0); holeP.lineTo(-0.8,3.0); holeP.lineTo(2.8,3.0); holeP.lineTo(2.8,0); holeP.closePath();
+      faceShape.holes.push(holeP);
+      const faceW=new THREE.Mesh(new THREE.ShapeGeometry(faceShape,32),sthWall);
+      faceW.position.set(747,Y,74); faceW.rotation.y=-Math.PI/2; scene.add(faceW);
+      const faceEShape=new THREE.Shape(); faceEShape.absarc(0,0,11.5,0,Math.PI*2,false);   // восток — БЕЗ проёма
+      const faceE=new THREE.Mesh(new THREE.ShapeGeometry(faceEShape,32),sthWall);
+      faceE.position.set(770,Y,74); faceE.rotation.y=Math.PI/2; scene.add(faceE);
+      const faceNShape=new THREE.Shape(); faceNShape.absarc(0,0,11.5,0,Math.PI*2,false);
+      const holeG=new THREE.Path();
+      holeG.moveTo(3.0,0); holeG.lineTo(3.0,3.5); holeG.lineTo(10.0,3.5); holeG.lineTo(10.0,0); holeG.closePath();
+      faceNShape.holes.push(holeG);
+      const faceN=new THREE.Mesh(new THREE.ShapeGeometry(faceNShape,32),sthWall);
+      faceN.position.set(758.5,Y,60); scene.add(faceN);
+      const faceSShape=new THREE.Shape(); faceSShape.absarc(0,0,11.5,0,Math.PI*2,false);   // юг — сплошной
+      const faceS=new THREE.Mesh(new THREE.ShapeGeometry(faceSShape,32),sthWall);
+      faceS.position.set(758.5,Y,88); scene.add(faceS);
+      steelB.push(mkBox(3.2,0.25,5,746.4,Y+3.5,75,1,1,false), mkBox(3.2,0.25,5,770.6,Y+3.5,75,1,1,false));
+      pB1.push(CYL(0.07,0.08,5.4,7).translate(771.2,Y+2.7,72.4), CYL(0.07,0.08,5.4,7).translate(771.2,Y+2.7,77.6));
+      colliderRects.push({x0:770.9,z0:72.1,x1:771.5,z1:72.7,h:Y+5.4},{x0:770.9,z0:77.3,x1:771.5,z1:77.9,h:Y+5.4});
+    }
+    // ФБ33 ДВЕРИ (фиксы doorBugs): створки x=746.85 (0.15 м ПЕРЕД фасадом — нет копланарности/
+    // z-fight), свой материал sthDoorGlass, стальные рамы-пилоны, неоновая полоса над проёмом,
+    // порог-полоса. Разъезд ±1.9 (полный просвет при t>=0.9474=(75.0-73.2)/1.9); коллайдер
+    // порога .open=doorT>0.95 (было >0.83 — открывался при ещё перекрытых стёклах).
+    const sthDoorL=new THREE.Mesh(new THREE.BoxGeometry(0.12,3.0,1.8),sthDoorGlass);
+    sthDoorL.position.set(746.85,Y+1.5,74.1); sthDoorL.userData.noHit=true; scene.add(sthDoorL);
+    const sthDoorR=new THREE.Mesh(new THREE.BoxGeometry(0.12,3.0,1.8),sthDoorGlass);
+    sthDoorR.position.set(746.85,Y+1.5,75.9); sthDoorR.userData.noHit=true; scene.add(sthDoorR);
+    const sthDoorCol={x0:746.5,z0:73.2,x1:747.5,z1:76.8,h:Y+3.0,glass:true,open:false};
+    colliderRects.push(sthDoorCol);
+    steelB.push(mkBox(0.5,3.6,0.4,746.9,Y+1.8,72.8,1,1,false), mkBox(0.5,3.6,0.4,746.9,Y+1.8,77.2,1,1,false), mkBox(0.5,0.5,4.8,746.9,Y+3.25,75,1,1,false));   // ФБ34: портал проёма (колонны+перемычка)
+    rtN.push(mkBox(0.12,3.1,0.12,746.7,Y+1.65,73.12,1,1,false), mkBox(0.12,3.1,0.12,746.7,Y+1.65,76.88,1,1,false));   // ФБ34: неон-кромки проёма
+    rtN.push(mkBox(0.1,0.12,3.9,746.8,Y+5.25,75,1,1,false));   // неоновая полоса над проёмом
+    rtB.push(mkBox(0.5,0.03,3.6,746.85,Y+0.095,75,1,1,false));   // порог-полоса
+    // коллайдеры стен ФБ33 (СДВИГ ОРИГИНАЛОВ ФБ32 — НЕ УБИРАТЬ: иначе игрок проходит СКВОЗЬ
+    // стекло; север РАЗРЕЗАЕТСЯ на два сегмента + перекладину hy=5.5 над воротами — верх дырки
+    // поднят до 5.5, перекладина согласована с ней)
+    colliderRects.push({x0:746.5,z0:60,x1:747.5,z1:73.2,h:Y+11.5,glass:true},
+      {x0:746.5,z0:76.8,x1:747.5,z1:88,h:Y+11.5,glass:true},
+      {x0:746.5,z0:73.2,x1:747.5,z1:76.8,h:Y+11.5,hy:Y+3.0,glass:true},
+      {x0:769.5,z0:60,x1:770.5,z1:88,h:Y+11.5,glass:true},
+      {x0:747,z0:59.4,x1:761.5,z1:60.6,h:Y+11.5,glass:true},
+      {x0:768.5,z0:59.4,x1:770,z1:60.6,h:Y+11.5,glass:true},
+      {x0:761.5,z0:59.4,x1:768.5,z1:60.6,h:Y+11.5,hy:Y+3.5,glass:true},
+      {x0:747,z0:87.4,x1:770,z1:88.6,h:Y+11.5,glass:true});
+    // неон ФБ33: вывеска «STARHAVEN · КОСМОПОРТ» НАД ДВЕРЬЮ (уровень козырька, НЕ y11.5)
+    // + контурные дуги на торцах + конёк + козырёк над входом
+    { const [c5,x5]=cvw(1024,256); x5.fillStyle='#050a10'; x5.fillRect(0,0,1024,256);
+      x5.fillStyle='#3ad0ff'; x5.textAlign='center'; x5.textBaseline='middle';
+      x5.font='700 96px Arial'; x5.fillText('STARHAVEN · КОСМОПОРТ',512,132);
+      const sm=new THREE.Mesh(new THREE.PlaneGeometry(9,2.2),
+        rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c5),side:THREE.DoubleSide}),'sthNeon'));
+      sm.position.set(746.55,Y+5.4,75); sm.rotation.y=-Math.PI/2; sm.userData.noHit=true; scene.add(sm); }   // ФБ34: вывеска ВЫШЕ козырька и УЖЕ (краила арку и вход)
+    neonB.push(new THREE.TorusGeometry(11.9,0.1,6,26,Math.PI).translate(758.5,Y,60),
+               new THREE.TorusGeometry(11.9,0.1,6,26,Math.PI).translate(758.5,Y,88),
+               mkBox(0.1,0.1,28,758.5,Y+11.9,74,1,1,false));
+    steelB.push(mkBox(4.4,0.22,6.4,745.0,Y+3.9,75,1,1,false));   // козырёк над входом
+    // --- ФБ33 МАРШРУТ ДВЕРЬ→РАКЕТА (плоский): ковровая полоса холла (тёмная плита + неоновые
+    // кромки + шевроны) от двери (747,75) к северным воротам (765,60); вывеска «К РАКЕТЕ ↑»
+    // изнутри над воротами; шевроны коридора (765, z56..36). Всё — БЕЗ коллайдеров.
+    { const rugSeg=(x0,z0,x1,z1,w2,off,y2,bk)=>{ const dx=x1-x0, dz=z1-z0, L=Math.hypot(dx,dz)||1;
+        const g=new THREE.BoxGeometry(L,0.03,w2); g.rotateY(Math.atan2(-dz,dx));
+        g.translate((x0+x1)/2-dz/L*off, y2, (z0+z1)/2+dx/L*off); bk.push(g); };
+      const pts=[[748,75],[756,74],[760.5,66.5],[765,61.5],[765,59.5]];
+      for(let i=0;i<pts.length-1;i++){
+        rugSeg(pts[i][0],pts[i][1],pts[i+1][0],pts[i+1][1],2.6,0,Y+0.035,cB1);          // ковёр (тёмная плита)
+        rugSeg(pts[i][0],pts[i][1],pts[i+1][0],pts[i+1][1],0.08,1.34,Y+0.05,rtN);        // неоновые кромки
+        rugSeg(pts[i][0],pts[i][1],pts[i+1][0],pts[i+1][1],0.08,-1.34,Y+0.05,rtN);
+      }
+      for(const [cx5,cz5] of [[752,74.5],[758,68],[763,62.5],[765,60.3]])
+        rtB.push(mkBox(1.6,0.03,0.16,cx5,Y+0.06,cz5,1,1,false));   // шевроны холла
+      for(const cz6 of [56,50,44,40,36])
+        rtB.push(mkBox(0.16,0.03,1.6,765,Y+0.095,cz6,1,1,false));   // шевроны коридора (плато Y=2.0)
+    }
+    { const [c12,x12]=cvw(512,128); x12.fillStyle='#050a10'; x12.fillRect(0,0,512,128);
+      x12.strokeStyle='#3ad0ff'; x12.lineWidth=8; x12.strokeRect(8,8,496,112);
+      x12.fillStyle='#3ad0ff'; x12.textAlign='center'; x12.textBaseline='middle';
+      x12.font='700 60px Arial'; x12.fillText('К РАКЕТЕ  ↑',256,66);
+      const sm=new THREE.Mesh(new THREE.PlaneGeometry(4.4,1.1),
+        rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c12),side:THREE.DoubleSide}),'sthToRocket'));
+      sm.position.set(765,Y+3.9,60.7); sm.userData.noHit=true; scene.add(sm); }   // ФБ33: изнутри над воротами, лицом на подход
+    // интерьер
+    for(const sx of [751,755.5,760]){
+      propB.push(mkBox(3.6,1.15,1.2,sx,Y+0.575,62.5,1,1,false));   // D: дерево — стойки у северной юбки
+      const sc=new THREE.BoxGeometry(1.2,0.8,0.08); sc.rotateX(-0.4); sc.translate(sx,Y+1.85,61.9);
+      litB.push(sc);
+    }
+    steelB.push(mkBox(4,1.15,1,751.5,Y+0.575,76.2,1,1,false));   // касса ФБ33 у западной двери
+    { const [c6,x6]=cvw(512,128); x6.fillStyle='#050a10'; x6.fillRect(0,0,512,128);
+      x6.fillStyle='#ffb14a'; x6.textAlign='center'; x6.textBaseline='middle';
+      let fs2=34; x6.font='700 '+fs2+'px Arial';
+      while(x6.measureText('КАССА · СМОТРОВАЯ $2000').width>460&&fs2>14){ fs2-=2; x6.font='700 '+fs2+'px Arial'; }
+      x6.fillText('КАССА · СМОТРОВАЯ $2000',256,66);
+      const sm=new THREE.Mesh(new THREE.PlaneGeometry(4.4,1.1),
+        rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c6),side:THREE.DoubleSide}),'sthCash'));
+      sm.position.set(751.5,Y+2.35,76.2); sm.rotation.y=-Math.PI/2; sm.userData.noHit=true; scene.add(sm); }
+    { const [c7,x7]=cvw(1024,512);
+      const sm=new THREE.Mesh(new THREE.PlaneGeometry(7,3.5),
+        rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c7),side:THREE.DoubleSide}),'sthBoard'));
+      sm.position.set(758.5,Y+6.5,74.5); sm.rotation.y=-Math.PI/2; sm.userData.noHit=true; scene.add(sm);
+      steelB.push(CYL(0.06,0.06,4,6).translate(759.3,Y+8.5,71.8), CYL(0.06,0.06,4,6).translate(759.3,Y+8.5,77.2));
+      window.__sthBoard={cv:c7,ctx:x7,mesh:sm}; }
+    function sbBench(bk,x,z,yaw){
+      const c=Math.cos(yaw), s=Math.sin(yaw);
+      const put=(w,h,d,ox,oy,oz)=>{ const g=new THREE.BoxGeometry(w,h,d).toNonIndexed();
+        g.rotateY(yaw); g.translate(x+ox*c+oz*s, Y+oy, z-ox*s+oz*c); bk.push(g); };
+      put(1.8,0.08,0.5,0,0.45,0); put(1.8,0.5,0.08,0,0.72,-0.22);
+      put(0.1,0.45,0.45,-0.8,0.22,0); put(0.1,0.45,0.45,0.8,0.22,0);
+      const hx=0.9*Math.abs(c)+0.25*Math.abs(s), hz=0.9*Math.abs(s)+0.25*Math.abs(c);
+      colliderRects.push({x0:x-hx,z0:z-hz,x1:x+hx,z1:z+hz,h:Y+0.78});
+    }
+    sbBench(propB,751,81,0); sbBench(propB,755.5,81,0); sbBench(propB,760,81,0);   // D: дерево вместо тёмной стали
+    sbBench(propB,751,84.5,0); sbBench(propB,755.5,84.5,0);
+    for(const [ax2,az2] of [[767.8,63.8],[767.8,66.6]]){
+      steelB.push(mkBox(0.9,2.1,0.7,ax2,Y+1.05,az2,1,1,false));
+      const scr=new THREE.BoxGeometry(0.62,0.9,0.06); scr.rotateX(-0.25); scr.translate(ax2,Y+1.5,az2-0.4);
+      litB.push(scr);
+      colliderRects.push({x0:ax2-0.45,z0:az2-0.4,x1:ax2+0.45,z1:az2+0.4,h:Y+2.1});
+    }
+    for(const [px3,pz3] of [[748.6,61.6],[768.4,86.4]]){
+      propB.push(CYL(0.55,0.65,0.7,8).translate(px3,Y+0.35,pz3), CYL(0.09,0.14,3.8,7).translate(px3,Y+2.6,pz3));
+      for(let i=0;i<6;i++){
+        const lf=new THREE.BoxGeometry(0.16,0.04,1.7); lf.rotateX(-0.55); lf.rotateY(i*Math.PI/3);
+        lf.translate(px3,Y+4.55,pz3); palmLeafB.push(lf);
+      }
+      colliderRects.push({x0:px3-0.6,z0:pz3-0.6,x1:px3+0.6,z1:pz3+0.6,h:Y+0.7});
+    }
+    for(const [tx3,tz3] of [[768.9,79.8],[768.9,81.5],[768.9,83.2]]){
+      steelB.push(CYL(0.07,0.09,1.05,7).translate(tx3,Y+0.52,tz3));
+      for(let i=0;i<3;i++){
+        const bl=new THREE.BoxGeometry(0.5,0.06,0.12); bl.rotateY(i*Math.PI/3);
+        bl.translate(tx3,Y+1.02,tz3); steelB.push(bl);
+      }
+      colliderRects.push({x0:tx3-0.14,z0:tz3-0.14,x1:tx3+0.14,z1:tz3+0.14,h:Y+1.05});
+    }
+    addMerged(steelB,sthSteel,true);
+    addMerged(litB,sthScreen,false);
+    addMerged(palmLeafB,leafAMat,false);
+    addMerged(propB,propWoodMat,true);
+    addMerged(neonB,neonMats[0],false);   // D: циан (был розовый [1])
+    addMerged(cB1,sthConc,true);
+    addMerged(pB1,poleMat,true);
+    addMerged(rtB,markYMat,false);   // ФБ33: разметка маршрута
+    addMerged(rtN,neonMats[0],false);   // ФБ33: неон маршрута
+    // ================= СТАРТОВЫЙ КОМПЛЕКС + ПЕРРОН =================
+    const st2=[], pr2=[], mk2=[], lt2=[], nn2=[];
+    const STH={radars:[],spots:[],beacons:[],rocket:null,armPiv:null,fire:null,spotsMat:null,
+      cash:{x:751.5,z:74.6},lift:{x:759,z:40.5},deck:{x:759,z:34},bought:false,ride:null,
+      rocketAt:{x:759,z:22},
+      doorL:sthDoorL,doorR:sthDoorR,doorCol:sthDoorCol,doorT:0,doorOpen:false,
+      boarding:false,boardT:0,boardFrom:null,   // ФБ34: анимация загрузки у вышки
+      gate:{open:false,k:0,arm:null,col:null,openedAt:0}};
+    window.STHAVEN=STH;
+    // --- ФБ33 СТАРТОВАЯ ПЛОЩАДКА-ДЕКАЛ (ревью-фикс high-1: подиум-пьедестал ФБ32 20x20 h2.2 +
+    // парапет h5.1 + коллайдеры h4.2 УДАЛЕНЫ — пешеходная доступность с doors требовала плоского
+    // маршрута; апекс прыжка 2.94 < 3.9). Декал mkBox(18,0.12,18) БЕЗ коллайдеров и БЕЗ
+    // floorRect — groundY везде 2.0 (плато-terrainH); + декал огневой траншеи. Перепад НУЛЕВОЙ.
+    st2.push(mkBox(18,0.12,18,759,Y+0.06,22,1,1,false));
+    st2.push(mkBox(3.2,0.05,8.5,759,Y+0.145,22,1,1,false));   // огневая траншея (декал под ракетой)
+    mk2.push(mkBox(22,0.03,0.3,759,Y+0.045,10.8,1,1,false), mkBox(22,0.03,0.3,759,Y+0.045,33.2,1,1,false));
+    // --- «STARHAVEN-1» ФБ33 на столбах у юго-западного угла площадки (751,29) ---
+    { const [c13,x13]=cvw(512,128); x13.fillStyle='#050a10'; x13.fillRect(0,0,512,128);
+      x13.strokeStyle='#ffb14a'; x13.lineWidth=8; x13.strokeRect(8,8,496,112);
+      x13.fillStyle='#ffb14a'; x13.textAlign='center'; x13.textBaseline='middle';
+      x13.font='700 72px Arial'; x13.fillText('STARHAVEN-1',256,66);
+      const sm=new THREE.Mesh(new THREE.PlaneGeometry(5.6,1.4),
+        rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c13),side:THREE.DoubleSide}),'sthPad1'));
+      sm.position.set(746.4,Y+2.6,24); sm.rotation.y=Math.PI/2; sm.userData.noHit=true; scene.add(sm);
+      pr2.push(CYL(0.09,0.12,2.6,7).translate(746.4,Y+1.3,21.8), CYL(0.09,0.12,2.6,7).translate(746.4,Y+1.3,26.2)); }   // ФБ34: знак с площадки на западную кромку, лицом на восток
+    // --- башня обслуживания ФБ33 (759,34) ---
+    for(const [cx4,cz4] of [[757.4,32.4],[760.6,32.4],[757.4,35.6],[760.6,35.6]])
+      pr2.push(CYL(0.18,0.22,34,8).translate(cx4,Y+17,cz4));
+    for(let hy2=6;hy2<=34;hy2+=4) st2.push(mkBox(4.2,0.3,4.2,759,Y+hy2,34,1,1,false));
+    for(const [cx4,cz4] of [[757.4,32.4],[760.6,32.4],[757.4,35.6],[760.6,35.6]])
+      colliderRects.push({x0:cx4-0.24,z0:cz4-0.24,x1:cx4+0.24,z1:cz4+0.24,h:Y+34});
+    { const arm=new THREE.Group(); arm.position.set(759,Y+14,34); scene.add(arm);
+      // ФБ32: рукав — ДЕТИ группы (вся ферма вращается с armPiv вокруг башни; покой
+      // rotation.y=π/2 задаёт updateStarhaven — рукав смотрит НА ракету (−z от башни))
+      const a1=new THREE.Mesh(new THREE.BoxGeometry(11,0.25,0.3),sthSteel); a1.position.set(5.5,0.32,0); arm.add(a1);
+      const a2=new THREE.Mesh(new THREE.BoxGeometry(11,0.25,0.3),sthSteel); a2.position.set(5.5,-0.32,0); arm.add(a2);
+      for(const az4 of [-0.32,0.32]) for(const ax4 of [2.5,6,9.5]){
+        const vb=new THREE.Mesh(new THREE.BoxGeometry(0.14,0.64,0.14),sthSteel); vb.position.set(ax4,az4,0); arm.add(vb); }
+      const pad=new THREE.Mesh(new THREE.BoxGeometry(1.2,0.1,1.6),sthSteel); pad.position.set(10.7,-0.4,0); arm.add(pad);
+      STH.armPiv=arm; }
+    // терраса на башне ФБ33 (верх 20.4) + перила 3 стороны (юг — вход из лифта)
+    st2.push(mkBox(8,0.4,8,759,20.2,34,1,1,false));
+    floorRects.push({x0:755,z0:30,x1:763,z1:38,h:20.4});
+    st2.push(mkBox(8,1.1,0.15,759,21,30.2,1,1,false), mkBox(8,1.1,0.15,759,21,37.8,1,1,false),
+             mkBox(0.15,1.1,8,755.2,21,34,1,1,false));
+    colliderRects.push({x0:755,z0:29.9,x1:763,z1:30.5,h:21.5,hy:20.4},
+      {x0:755,z0:37.5,x1:763,z1:38.1,h:21.5,hy:20.4},
+      {x0:754.9,z0:30.5,x1:755.5,z1:37.5,h:21.5,hy:20.4});
+    for(const [cx4,cz4] of [[757.8,39.8],[760.2,39.8],[757.8,42.2],[760.2,42.2]])
+      pr2.push(CYL(0.07,0.08,3.4,7).translate(cx4,Y+1.7,cz4));
+    st2.push(mkBox(3,0.15,3,759,Y+3.45,41,1,1,false));
+    // --- ракета ФБ33 (759,22) — база НА плато (RKB=2.0; пьедестал удалён) ---
+    { const rocket=new THREE.Group(); rocket.position.set(759,RKB,22); scene.add(rocket);
+      const bm=new THREE.Mesh(new THREE.CylinderGeometry(3.0,3.4,26,16),sthWhite); bm.position.y=13; bm.castShadow=true; rocket.add(bm);
+      const nm=new THREE.Mesh(new THREE.ConeGeometry(3.0,9,16),sthWhite); nm.position.y=30.5; nm.castShadow=true; rocket.add(nm);
+      const ring=new THREE.Mesh(new THREE.TorusGeometry(3.02,0.14,6,24),neonMats[2]); ring.rotation.x=Math.PI/2; ring.position.y=26.1; rocket.add(ring);
+      const tk=new THREE.Mesh(new THREE.CylinderGeometry(3.45,3.45,1.3,16),sthDark); tk.position.y=6.5; rocket.add(tk);
+      for(const s of [-1,1]){
+        const br=new THREE.Mesh(new THREE.CylinderGeometry(1.1,1.3,18,10),sthWhite); br.position.set(s*4.5,9.5,0); br.castShadow=true; rocket.add(br);
+        const bc=new THREE.Mesh(new THREE.ConeGeometry(1.1,3,10),sthRed); bc.position.set(s*4.5,20,0); rocket.add(bc);
+        const bf=new THREE.Mesh(new THREE.CylinderGeometry(0.5,0.7,1.2,8),sthDark); bf.position.set(s*4.5,-0.6,0); rocket.add(bf);
+      }
+      const nz=new THREE.Mesh(new THREE.CylinderGeometry(1.7,2.3,2.4,12),sthDark); nz.position.y=-1.2; rocket.add(nz);
+      { const [c8,x8]=cvw(256,1024); x8.fillStyle='#e8ecef'; x8.fillRect(0,0,256,1024);
+        x8.fillStyle='#b03028'; x8.fillRect(64,0,128,1024);
+        x8.save(); x8.translate(128,512); x8.rotate(-Math.PI/2);
+        x8.fillStyle='#0c1520'; x8.textAlign='center'; x8.textBaseline='middle';
+        x8.font='700 92px Arial'; x8.fillText('STARHAVEN',0,0); x8.restore();
+        const lg=new THREE.Mesh(new THREE.PlaneGeometry(2,8),
+          rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c8)}),'sthLogo'));
+        lg.position.set(-3.46,13,0); lg.rotation.y=-Math.PI/2; lg.userData.noHit=true; rocket.add(lg); }
+      const bulb=new THREE.Sprite(new THREE.SpriteMaterial({map:glowT,color:0xff4040,transparent:true,opacity:0.5,blending:THREE.AdditiveBlending,depthWrite:false}));
+      bulb.scale.setScalar(1.4); bulb.position.set(0,35.4,0); rocket.add(bulb); STH.beacons.push(bulb);
+      const fire=new THREE.Group(); fire.position.y=-2.4; rocket.add(fire);
+      const f1=new THREE.Mesh(new THREE.ConeGeometry(1.5,6,10,1,true),new THREE.MeshBasicMaterial({color:0xff5000,toneMapped:false,transparent:true,opacity:0.92,depthWrite:false}));
+      f1.rotation.x=Math.PI; f1.position.y=-3; fire.add(f1);
+      const f2=new THREE.Mesh(new THREE.ConeGeometry(0.9,4.2,10,1,true),new THREE.MeshBasicMaterial({color:0xffc23a,toneMapped:false,transparent:true,opacity:0.9,depthWrite:false}));
+      f2.rotation.x=Math.PI; f2.position.y=-2.2; fire.add(f2);
+      fire.visible=false; STH.fire=fire;
+      STH.rocket=rocket; }
+    // --- прожектора площадки ---
+    STH.spotsMat=new THREE.MeshBasicMaterial({color:0xbfe6ff,transparent:true,opacity:0.08,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});
+    for(const [sxp,szp] of [[748.6,11.6],[769.4,11.6],[748.6,32.4],[769.4,32.4]]){   // ФБ34: базы конусов ВНЕ площадки-декала
+      const cone=new THREE.Mesh(new THREE.CylinderGeometry(0.06,2.4,30,8,1,true),STH.spotsMat);
+      const from=new THREE.Vector3(sxp,Y+2.3,szp), to=new THREE.Vector3(759,18,22);
+      const dir=to.clone().sub(from);
+      cone.position.copy(from).add(dir.clone().multiplyScalar(0.5));
+      cone.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),dir.normalize());
+      scene.add(cone); STH.spots.push(cone);
+    }
+    // --- пассажирский шаттл ФБ33 (771,36) ---
+    { const sh=new THREE.Group(); sh.position.set(771,Y,36); scene.add(sh);
+      const add=(mesh,x,y,z)=>{ mesh.position.set(x,y,z); mesh.castShadow=true; sh.add(mesh); return mesh; };
+      add(new THREE.Mesh(new THREE.BoxGeometry(7,2,2.4),sthWhite),0,1.5,0);
+      const nose=new THREE.Mesh(new THREE.ConeGeometry(1.2,2.2,10),sthWhite); nose.rotation.z=-Math.PI/2; add(nose,4.6,1.5,0);
+      add(new THREE.Mesh(new THREE.BoxGeometry(1.4,0.2,2.4),sthWhite),-3.9,1.5,0);
+      add(new THREE.Mesh(new THREE.BoxGeometry(1.5,1.7,0.12),sthRed),-2.8,3.1,0);
+      for(const s of [-1,1]){
+        const wl=new THREE.Mesh(new THREE.BoxGeometry(2.6,0.14,1.5),sthWhite); wl.rotation.z=-s*0.1; add(wl,-0.4,1.25,s*1.7);
+        add(new THREE.Mesh(new THREE.CylinderGeometry(0.3,0.42,0.9,8).rotateZ(Math.PI/2),sthDark),-4.2,1.2,s*0.7);
+      }
+      add(new THREE.Mesh(new THREE.BoxGeometry(5,0.3,2.44),sthDark),1.2,2.15,0);
+      for(const wx of [-2.5,0,2.5]) add(new THREE.Mesh(new THREE.CylinderGeometry(0.12,0.14,1,7),sthSteel),wx,0.5,0);
+      for(const [wx,wz] of [[-2.5,-1.05],[2.5,-1.05],[-2.5,1.05],[2.5,1.05]])
+        add(new THREE.Mesh(new THREE.BoxGeometry(0.5,0.1,0.4),sthDark),wx,0.05,wz);
+      const ramp2=new THREE.BoxGeometry(0.9,0.08,3.6).toNonIndexed(); ramp2.rotateX(-0.55); ramp2.translate(769,Y+0.9,39.3); st2.push(ramp2);
+      colliderRects.push({x0:766.5,z0:33.5,x1:775.5,z1:38.5,h:Y+3.4});   // ЕДИНСТВЕННОЕ сужение коридора: до x<=766.12 при r=0.38 (4.5 м — проходимо)
+      mk2.push(mkBox(0.3,0.03,3,767.4,Y+0.045,31.5,1,1,false), mkBox(0.3,0.03,3,767.4,Y+0.045,40.5,1,1,false)); }
+    // --- заправочный truck ФБ33 (сдвиг), погрузчик (773,44) — ВОСТОЧНЕЕ коридора x762..768,
+    // контейнеры, баки ГИДРАЗИН (771,58)/(774.5,58) + знак С БАКАМИ (столб x>768.5) ---
+    { pr2.push(CYL(1.1,1.1,4.6,10).rotateZ(Math.PI/2).translate(772,Y+1.35,54));
+      st2.push(mkBox(1.2,1.2,1.4,774.9,Y+1.2,54,1,1,false));
+      for(const [wx,wz] of [[770.2,52.8],[773.8,52.8],[770.2,55.2],[773.8,55.2]])
+        pr2.push(CYL(0.42,0.42,0.3,10).rotateX(Math.PI/2).translate(wx,Y+0.42,wz));
+      colliderRects.push({x0:769.4,z0:52.4,x1:776,z1:55.6,h:Y+2.3}); }
+    { st2.push(mkBox(1.4,0.9,1,773,Y+0.75,44,1,1,false), mkBox(0.12,0.08,1.4,771.6,Y+0.4,43.6,1,1,false),
+               mkBox(0.12,0.08,1.4,771.6,Y+0.4,44.4,1,1,false), mkBox(1.2,1,1.2,772.6,Y+0.9,44,1,1,false));
+      colliderRects.push({x0:771,z0:43,x1:775,z1:45,h:Y+1.5}); }
+    { const CONT=[stdMat(0xb03028,0.7),stdMat(0x2a5aa0,0.7),stdMat(0x2a7a4a,0.7),stdMat(0xb08a2a,0.7)];
+      const spots2=[[771.8,64.5,Y+1.25],[774,64.5,Y+1.25],[776.2,64.5,Y+1.25],[774,64.5,Y+3.75]];
+      for(let i2=0;i2<4;i2++){
+        const cm=new THREE.Mesh(new THREE.BoxGeometry(2.6,2.5,2.4),CONT[i2]);
+        cm.position.set(spots2[i2][0],spots2[i2][2],spots2[i2][1]); cm.castShadow=true; scene.add(cm);
+      }
+      colliderRects.push({x0:770.5,z0:63.3,x1:777.5,z1:65.7,h:Y+5.1}); }
+    for(const bx5 of [771,774.5]){
+      st2.push(mkBox(0.5,0.5,1.3,bx5-1.6,Y+0.25,58,1,1,false), mkBox(0.5,0.5,1.3,bx5+1.6,Y+0.25,58,1,1,false));
+      const tank=new THREE.Mesh(new THREE.CylinderGeometry(1.3,1.3,6,12).rotateZ(Math.PI/2),sthWhite);
+      tank.position.set(bx5,Y+1.75,58); tank.castShadow=true; scene.add(tank);
+      colliderRects.push({x0:bx5-1.6,z0:56.4,x1:bx5+1.6,z1:59.6,h:Y+3});
+    }
+    { pr2.push(CYL(0.08,0.1,2.6,7).translate(774,Y+1.3,60.5));
+      const [c10,x10]=cvw(512,128); x10.fillStyle='#101010'; x10.fillRect(0,0,512,128);
+      x10.strokeStyle='#ffb14a'; x10.lineWidth=8; x10.strokeRect(10,10,492,108);
+      x10.fillStyle='#ffb14a'; x10.textAlign='center'; x10.textBaseline='middle';
+      x10.font='700 36px Arial'; x10.fillText('ГИДРАЗИН · ОГНЕОПАСНО',256,66);
+      const sm=new THREE.Mesh(new THREE.PlaneGeometry(3.4,0.85),
+        rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c10),side:THREE.DoubleSide}),'sthHyd'));
+      sm.position.set(774,Y+2.9,60.5); sm.userData.noHit=true; scene.add(sm); }
+    // --- радары ---
+    function makeRadar(rx,rz){
+      const g=new THREE.Group(); g.position.set(rx,Y,rz); scene.add(g);
+      const post=new THREE.Mesh(CYL(0.22,0.3,3.2,8),sthSteel); post.position.y=1.6; post.castShadow=true; g.add(post);
+      const piv=new THREE.Group(); piv.position.y=3.5; g.add(piv);
+      const dish=new THREE.Mesh(new THREE.ConeGeometry(2.4,1.1,14,1,true),sthSteel); dish.rotation.x=0.55; dish.castShadow=true; piv.add(dish);
+      STH.radars.push(piv);
+      colliderRects.push({x0:rx-0.5,z0:rz-0.5,x1:rx+0.5,z1:rz+0.5,h:Y+3.6});
+    }
+    makeRadar(772,12); makeRadar(776,91.5);   // ФБ34-C: первый радар С площадки — тарелка r2.4 в углу читалась «купол-мусором» подrocket-подходом
+    // --- флагшток ФБ33 (746.8,38) ---
+    { pr2.push(CYL(0.07,0.1,12,7).translate(746.8,Y+6,38));
+      colliderRects.push({x0:746.6,z0:37.8,x1:747.2,z1:38.2,h:Y+12});
+      const [c11,x11]=cvw(256,160); x11.fillStyle='#0c2036'; x11.fillRect(0,0,256,160);
+      x11.fillStyle='#3ad0ff'; x11.beginPath(); x11.moveTo(50,40); x11.lineTo(180,80); x11.lineTo(50,120); x11.closePath(); x11.fill();
+      const fl=new THREE.Mesh(new THREE.PlaneGeometry(2.6,1.6),
+        rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c11),side:THREE.DoubleSide}),'sthFlag'));
+      fl.position.set(746.8,Y+10.9,38.85); fl.userData.noHit=true; scene.add(fl); }
+    // --- ангар ФБ33 (753,49) r7 — восточная стена <=760.4 (вне коридора x762..768); фасадом
+    // (разрез) на юг z41, задником на север z57
+    { const shell=new THREE.Mesh(new THREE.CylinderGeometry(7,7,16,16,1,true,Math.PI/2,Math.PI).rotateX(Math.PI/2),sthSteel);
+      shell.position.set(753,Y,49); shell.castShadow=true; scene.add(shell);
+      const rim=new THREE.Mesh(new THREE.TorusGeometry(7.2,0.3,6,26,Math.PI),sthSteel); rim.position.set(753,Y,41); scene.add(rim);
+      const back=new THREE.Mesh(new THREE.CircleGeometry(7,18,0,Math.PI).rotateY(Math.PI),sthSteel); back.position.set(753,Y,57); scene.add(back);
+      for(let i2=0;i2<6;i2++){
+        const ang2=Math.PI*(0.15+0.7*i2/5);
+        const beam=new THREE.Mesh(CYL(0.14,0.14,6,6),sthSteel);
+        beam.position.set(753+Math.cos(ang2)*2.5,Y+3,49); beam.castShadow=true; scene.add(beam);
+      }
+      for(const ry2 of [Y+2,Y+4,Y+6]){
+        const rr=new THREE.Mesh(new THREE.TorusGeometry(2.4,0.08,6,18).rotateX(Math.PI/2),sthSteel);
+        rr.position.set(753,ry2,49); scene.add(rr);
+      }
+      colliderRects.push({x0:745.6,z0:41,x1:747.2,z1:57,h:Y+8},{x0:758.8,z0:41,x1:760.4,z1:57,h:Y+8},
+        {x0:746,z0:53.8,x1:760,z1:57,h:Y+8});
+      const bea=new THREE.Sprite(new THREE.SpriteMaterial({map:glowT,color:0xff4040,transparent:true,opacity:0.5,blending:THREE.AdditiveBlending,depthWrite:false}));
+      bea.scale.setScalar(1.2); bea.position.set(753,Y+8.6,49); scene.add(bea); STH.beacons.push(bea); }
+    // --- КПП ФБ33 у подножия рампы (729,75) — ЯВНАЯ Y-ПЕРЕБАЗИРОВКА на грунт 0: FLAT-зона
+    // [706,64,752,112] ensures дюна 0.000. Будка западнее следа (722.5,81.5); шлагбаум ПОПЕРЁК
+    // следа z=76 (pivot 725.5,1.25,76, bar +x 9.5 — пересекает след x=729 и въезд на
+    // рампу x731..735; подъём rotation.z=+k*1.35). ФИКС 04b: в первом патче bar лёг ВДОЛЬ
+    // следа (−z при pivot x=729) — не перекрывал проезд.
+    // Коллайдер шлагбаума .open — в updateStarhavenGate.
+    st2.push(mkBox(2.6,2.5,2.6,722.5,1.25,81.5,1,1,false));
+    lt2.push(mkBox(1.6,0.8,0.06,722.5,1.6,80.1,1,1,false));
+    st2.push(mkBox(3,0.15,3,722.5,2.6,81.5,1,1,false));
+    pr2.push(CYL(0.09,0.11,2.6,7).translate(725.5,1.3,76));
+    const boomG=new THREE.Group(); boomG.position.set(725.5,1.25,76); scene.add(boomG);
+    { const bar=new THREE.Mesh(new THREE.BoxGeometry(9.5,0.14,0.14),sthRed); bar.position.set(4.75,0,0); boomG.add(bar); }
+    const sthBoomCol={x0:725.3,z0:75.85,x1:735.2,z1:76.15,h:1.6,open:false};   // ФИКС 04b: поперёк следа
+    colliderRects.push(sthBoomCol);
+    STH.gate={open:false,k:0,arm:boomG,col:sthBoomCol,openedAt:0};
+    // --- 9 idle-педов плато ФБ33 (инженеры — НА плато вокруг площадки, y=2.0) ---
+    function sthPed(x,z,rotY,torso){
+      const {g,parts}=makeHuman(); scene.add(g);
+      g.position.set(x,Y,z); g.rotation.y=rotY;
+      if(torso){ const tm=g.children.find(c=>c.isMesh&&c.geometry===torsoGeo); if(tm)tm.material=stdMat(torso,0.85); }
+      for(const c of g.children) c.traverse(o=>{if(o.isMesh)o.castShadow=false;});
+      peds.push({g,parts,x0:x,x1:x,z0:z,z1:z,per:1,s:0,spd:0,phase:Math.random()*9,down:0,fall:0,y:Y,idle:true,vis:true,sh:false,noSh:true});
+    }
+    sthPed(748.5,73.8,Math.PI/2); sthPed(748.5,76.2,Math.PI/2);   // очередь у западной двери
+    sthPed(751.5,73.2,0); sthPed(751.5,76.8,Math.PI);   // касса: покупатель и продавец
+    sthPed(754.2,36.6,1.2,0xd2711a); sthPed(756.4,38.2,-2.2,0xd2711a);   // ФБ34: инженеры у вышки (были в 3.6 м от оси ракеты — «стоят под ней»)
+    sthPed(755,38,Math.PI);   // охрана у ангара
+    sthPed(770,47,0); sthPed(770,56,0);   // перрон у шаттла/баков (ВНЕ коридора x762..768)
+    addMerged(st2,sthSteel,true);
+    addMerged(pr2,poleMat,true);
+    addMerged(mk2,markYMat,false);
+    addMerged(lt2,sthScreen,false);
+    addMerged(nn2,neonMats[2],false);
+    // ================= ЛОГИКА: цикл взлёта + E-ветка =================
+    STH.st='idle'; STH.t=0; STH.arm=0; STH.smkT=0; STH.roar=null; STH.boardKey='';
+    function sthRedraw(key){
+      STH.boardKey=key;
+      const bb=window.__sthBoard; if(!bb) return;
+      const x7=bb.ctx, blink=Math.floor(performance.now()*0.002)%2===0;
+      x7.fillStyle='#050b12'; x7.fillRect(0,0,1024,512);
+      x7.strokeStyle='#3ad0ff'; x7.lineWidth=8; x7.strokeRect(8,8,1008,496);
+      x7.fillStyle='#3ad0ff'; x7.textAlign='center'; x7.textBaseline='middle';
+      x7.font='700 64px Arial'; x7.fillText('STARHAVEN · ОТПРАВЛЕНИЯ',512,80);
+      const rows=[['ОРИОН-7 — ОРБИТА','—'],['ОРИОН-8 — ПРИЁМ','—'],['ЗЕТА-КРЫЛО — ГРУЗ','ПО ГРАФИКУ']];
+      if(STH.st==='count') rows[0][1]='ЗАПУСК ЧЕРЕЗ '+Math.ceil((10000-(performance.now()-STH.t))/1000)+' С';
+      else if(STH.st==='burn') rows[0][1]=blink?'СТАРТ':'· · ·';
+      else if(STH.st==='away') rows[0][1]='В НЕБЕ';
+      else if(STH.st==='landing') rows[0][1]=blink?'ПОСАДКА':'· · ·';
+      else if(STH.st==='dwell') rows[0][1]='К РУЛЕЖНОЙ';
+      for(let i=0;i<3;i++){
+        x7.textAlign='left'; x7.fillStyle='#eef2f6'; x7.font='700 52px Arial';
+        x7.fillText(rows[i][0],60,190+i*110);
+        x7.textAlign='right';
+        x7.fillStyle=(i===0&&(STH.st==='burn'||STH.st==='landing'))?'#ffb14a':'#cfe4f2';
+        x7.fillText(rows[i][1],964,190+i*110);
+      }
+      bb.mesh.material.map.needsUpdate=true;
+    }
+    function sthRoar(vol){
+      if(!actx) return;
+      if(!STH.roar){
+        const sr=actx.sampleRate, buf=actx.createBuffer(1,(sr*2)|0,sr), d=buf.getChannelData(0);
+        let last=0;
+        for(let i=0;i<d.length;i++){ const w=Math.random()*2-1; last=(last+0.02*w)/1.02; d[i]=last*9; }
+        const src=actx.createBufferSource(); src.buffer=buf; src.loop=true;
+        const lp=actx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=130;
+        const gn=actx.createGain(); gn.gain.value=0.0001;
+        src.connect(lp); lp.connect(gn); gn.connect(actx.destination); src.start();
+        STH.roar=gn;
+      }
+      const g=STH.roar.gain, t0=actx.currentTime;
+      g.cancelScheduledValues(t0); g.setTargetAtTime(Math.max(0.0001,vol),t0,0.25);
+    }
+    // ФБ33: кабина-перенос — ps всадника синкается с ракетой ДО камеры того же кадра
+    // (хук 14_main сразу после ELEV.carry/AELEV.carry; камера 14_main:822-859 использует ps).
+    // player.g скрывается (прецедент 09:471/487); гейт 14_main не возвращает его видимым в полёте.
+    STH.carry=function(ps){ ps.x=STH.rocketAt.x; ps.y=STH.rocket.position.y+2.5; ps.z=STH.rocketAt.z; ps.vy=0; player.g.visible=false; };
+    function updateStarhaven(dt,now){
+      const gE=CL(1-skyMat.uniforms.dayAmt.value+skyMat.uniforms.sunsetAmt.value*0.25,0,1);   // glE — локальная frame, тут своя формула (13:357)
+      for(const rv of STH.radars) rv.rotation.y+=dt*0.8;
+      STH.spotsMat.opacity=0.02+gE*0.2;   // D: днём конусы белили небо
+      const bop=0.25+0.5*Math.max(0,Math.sin(now*0.004));
+      for(const bc of STH.beacons) bc.material.opacity=bop;
+      const p3=playerState, rk=STH.rocket, d=Math.hypot(p3.x-759,p3.z-22);   // ФБ33: площадка (759,22)
+      if(STH.st==='idle'){
+        if(!STH.t) STH.t=now;
+        if(now-STH.t>40000&&!STH.ride&&!STH.boarding){ STH.st='count'; STH.t=now; sthRedraw('count'); }
+      } else if(STH.st==='count'){
+        STH.arm=Math.min(1,STH.arm+dt/3);
+        STH.armPiv.rotation.y=Math.PI/2-1.25*STH.arm;   // ФБ33: покой рукава — НА ракету (−z от башни), отвод +π/2
+        const sec=Math.ceil((10000-(now-STH.t))/1000);
+        if('count'+sec!==STH.boardKey) sthRedraw('count'+sec);
+        if(now-STH.t>10000){ STH.st='burn'; STH.t=now; STH.fire.visible=true; sthRedraw('burn'); }
+      } else if(STH.st==='burn'){
+        const tt=(now-STH.t)/1000;
+        rk.position.y=RKB+0.5*4.6*tt*tt;
+        STH.fire.scale.set(1.5,1.5*(0.9+0.3*Math.sin(now*0.05)),1.5);   // D: факел крупнее — с земли не читался
+        STH.smkT-=dt;
+        if(STH.smkT<=0){ STH.smkT=0.16;
+          spawnSmoke(759+R(-1,1),22+R(-1,1),R(-0.6,0.6),R(-0.6,0.6),false,rk.position.y+2); }
+        sthRoar(CL(1-d/240,0,1)*0.5);
+        shake=Math.min(1.1,shake+dt*1.3*CL(1-d/180,0,1));
+        if(now-STH.t>9000){ STH.st='away'; STH.t=now; STH.fire.visible=false; sthRedraw('away'); }
+      } else if(STH.st==='away'){
+        const tt=(now-STH.t)/1000;
+        if(tt<4) rk.position.y+=dt*35*(1-tt/4);
+        if(tt>=4&&rk.visible&&!STH.ride) rk.visible=false;
+        sthRoar(0.0001);
+        // ФБ33: ВСАДНИК пропускает away (110 с) при tt>=4 — мгновенный заход на посадку
+        if(STH.ride&&tt>=4){ STH.st='landing'; STH.t=now; rk.visible=true; rk.position.y=260; STH.fire.visible=true; sthRedraw('landing'); }
+        else if(now-STH.t>110000){ STH.st='landing'; STH.t=now; rk.visible=true; rk.position.y=260; STH.fire.visible=true; sthRedraw('landing'); }
+      } else if(STH.st==='landing'){
+        const k=Math.min(1,(now-STH.t)/14000);
+        rk.position.y=260+(RKB-260)*k*k;
+        STH.fire.scale.set(1.1,1.1*(0.7+0.25*Math.sin(now*0.045)),1.1);
+        STH.smkT-=dt;
+        if(STH.smkT<=0){ STH.smkT=0.18;
+          spawnSmoke(759+R(-1,1),22+R(-1,1),R(-0.8,0.8),R(-0.8,0.8),false,rk.position.y+1); }
+        sthRoar(CL(1-d/240,0,1)*0.42);
+        shake=Math.min(1.1,shake+dt*1.1*CL(1-d/180,0,1));
+        if(k>=1){ rk.position.y=RKB; STH.st='dwell'; STH.t=now; STH.fire.visible=false; sthRedraw('dwell');
+          // ФБ33: ВЫСАДКА всадника — на плато у площадки (5.0 м от ракеты > r3.5 — без
+          // мгновенного ре-бординга; groundY 2.0 — БЕЗ падения с высоты)
+          if(STH.ride){ const p=playerState; p.x=762; p.y=2.1; p.z=26; p.vy=0;
+            STH.ride=null; player.g.visible=true; window.__rideCam=null; showMsg('ПОСАДКА ЗАВЕРШЕНА',3); } }
+      } else if(STH.st==='dwell'){
+        STH.arm=Math.max(0,STH.arm-dt/3);
+        STH.armPiv.rotation.y=Math.PI/2-1.25*STH.arm;
+        sthRoar(0.0001);
+        if(now-STH.t>15000){ STH.st='idle'; STH.t=now; sthRedraw('idle'); }
+      }
+    }
+    // ФБ34: ЗАГРУЗКА у вышки обслуживания: 0..0.9 с подход к подножию рукава,
+    // 0.9..3.4 с подъём по портал-рукаву к ракетe (ps пишет tween; 14_main зовёт
+    // ПОСЛЕ физики игрока — гейт boardB гасит ввод/гравитацию). Рукав — в покое НА ракету.
+    STH.boardTween=function(ps,dt){
+      const c=STH; c.boardT+=dt; const t=c.boardT;
+      c.armPiv.rotation.y=Math.PI/2;
+      if(t<0.9){ const k=CL(t/0.9,0,1);
+        ps.x=LP(c.boardFrom.x,759,k); ps.z=LP(c.boardFrom.z,31.8,k); ps.y=2.0; ps.vy=0;
+      } else if(t<3.4){ const k=CL((t-0.9)/2.5,0,1);
+        ps.x=759; ps.z=LP(31.8,23.6,k); ps.y=LP(2.0,15.7,k); ps.vy=0;
+      } else {
+        c.boarding=false; c.ride=true; player.g.visible=false;
+        c.st='count'; c.t=performance.now(); sthRedraw('count');
+        showMsg('ЗАПУСК ЧЕРЕЗ 10 СЕКУНД',3);
+      }
+    };
+    window.updateStarhaven=updateStarhaven;
+    // --- ФБ33: ДВЕРИ терминала + ШЛАГБАУМ КПП (образец HOME: авто-open по дистанции,
+    // авто-закрытие через 6 с когда никого нет; коллайдер .open=порог) ---
+    function updateStarhavenGate(dt,now){
+      const g=STH.gate; if(!g.arm) return;
+      const v=(driving&&driving.type!=='heli')?driving:null;
+      const gx=v?v.g.position.x:playerState.x, gz=v?v.g.position.z:playerState.z;
+      const dg=Math.hypot(gx-729,gz-75);
+      if(!g.open){
+        if(v&&dg<13) g.open=true;            // машины <13 м (прецедент HOME 04:844)
+        else if(!v&&dg<6) g.open=true;       // пешеходы <6 м
+      }
+      if(g.open&&!g._was) g.openedAt=now;
+      if(!g.open&&g._was) g.closedAt=now;
+      g._was=g.open;
+      if(g.open&&g.k>0.95&&now-(g.openedAt||0)>6000){
+        const near=(v&&dg<16)||(!v&&dg<8);
+        if(!near) g.open=false;
+      }
+      const tgt=g.open?1:0;
+      if(g.k!==tgt){ g.k=CL(g.k+(tgt?1:-1)*dt*1.7,0,1); g.arm.rotation.z=g.k*1.35; }   // ФИКС 04b: bar по +x — подъём rotation.z
+      g.col.open=g.k>0.4;
+      // ДВЕРИ терминала ФБ33: авто-open МАШИНА <13 м / пешеход <4 м от (747,75);
+      // авто-ЗАКРЫТИЕ через 6 с (ELSE-ветка — фикс doorBugs #1: у ФБ32 её не было,
+      // двери открывались навсегда; мёртвый doorClosedAt УДАЛЁН); коллайдер порога
+      // .open=(doorT>0.95) — порог РОВНО геометрическому просвету створок (разъезд ±1.9
+      // при проёме 3.6: (75.0−73.2)/1.9=0.9474; было >0.83 — коллайдер открывался при
+      // ещё перекрытых стёклах — фикс doorBugs #3).
+      const p=playerState;
+      let nearDoor=false;
+      if(v){ const dd=Math.hypot(v.g.position.x-747,v.g.position.z-75); if(dd<13) nearDoor=true; }
+      else if(Math.hypot(p.x-747,p.z-75)<4) nearDoor=true;
+      if(nearDoor) STH.doorOpen=true;
+      else if(STH.doorOpen&&STH.doorT>0.95&&now-(STH.doorOpenedAt||0)>6000) STH.doorOpen=false;
+      if(STH.doorOpen&&!STH._dWas) STH.doorOpenedAt=now;
+      STH._dWas=STH.doorOpen;
+      const dtgt=STH.doorOpen?1:0;
+      if(STH.doorT!==dtgt){ STH.doorT=CL(STH.doorT+(dtgt?1:-1)*dt*1.7,0,1);
+        STH.doorL.position.z=74.1-STH.doorT*1.9;
+        STH.doorR.position.z=75.9+STH.doorT*1.9; }
+      STH.doorCol.open=STH.doorT>0.95;
+    }
+    window.updateStarhavenGate=updateStarhavenGate;
+    // --- E-ветка: ракета (ФБ33 «УЛЕТЕТЬ»), касса (билет $2000), мгновенный лифт на
+    // смотровую и вниз. ГЕЙТЫ по p.y>1.7 (фикс (д): пол плато 2.0 — гейт ФБ32 p.y>2.2
+    // делал кассу недостижимой пешком; площадка плоская — 1.7 принимает пол 2.0) ---
+    function starhavenInteract(){
+      const p=playerState, c=STH;
+      if(c.ride) return true;   // ФБ33: в полёте E «съеден» — ничего не происходит
+      if(c.boarding) return true;   // ФБ34: идёт загрузка — E молчит
+      if(Math.hypot(p.x-759,p.z-30.5)<3.2&&p.y>1.7&&!driving&&(c.st==='idle'||c.st==='dwell')){
+        c.boarding=true; c.boardT=0; c.boardFrom={x:p.x,z:p.z};
+        showMsg('ПОСАДКА · СЕРВИСНЫЙ ПОРТАЛ ВЫШКИ ОБСЛУЖИВАНИЯ',3);
+        return true;
+      }
+      if(Math.hypot(p.x-c.cash.x,p.z-c.cash.z)<2.6&&p.y>1.7&&p.y<6){
+        if(c.bought) showMsg('БИЛЕТ УЖЕ ЕСТЬ — ЛИФТ У БАШНИ ОБСЛУЖИВАНИЯ',3);
+        else if(money>=2000){ money-=2000; c.bought=true; showMsg('БИЛЕТ НА СМОТРОВУЮ · ЛИФТ У БАШНИ ОБСЛУЖИВАНИЯ',4); }
+        else showMsg('НУЖНО $2000 — СМОТРОВАЯ ТЕРРАСА',3);
+        return true;
+      }
+      if(c.bought&&Math.hypot(p.x-c.lift.x,p.z-c.lift.z)<2.4&&p.y<6){
+        p.x=759; p.z=36.4; p.y=20.5; p.vy=0;   // ФБ33: смотровая терраса (759,34)
+        showMsg('СМОТРОВАЯ ТЕРРАСА — ЛУЧШИЙ ВИД НА СТАРТ',3);
+        return true;
+      }
+      if(p.y>19.6&&p.y<22&&Math.hypot(p.x-c.deck.x,p.z-c.deck.z)<3.4){
+        p.x=759; p.z=38; p.y=2.1; p.vy=0;
+        return true;
+      }
+      if(Math.hypot(p.x-729,p.z-75)<3.2&&p.y<6){
+        c.gate.open=!c.gate.open; showMsg(c.gate.open?'ШЛАГБАУМ ОТКРЫТ':'ШЛАГБАУМ ЗАКРЫТ',2);
+        return true;
+      }
+      return false;
+    }
+    window.starhavenInteract=starhavenInteract;
   })();
 
   // ================= ПАРК «ДВОЙНОЙ» (1,5)+(1,6) =================
@@ -11166,6 +12219,12 @@ const PEDR=(function(){
   // --- ПАРОВОЗИК + ДВА ВАГОНА ---
   const TRN={g:new THREE.Group(), z:640, spd:6.5, st:'in', t:0, puffT:0, hitT:0, ch:null, wheels:[]};
   scene.add(TRN.g); window.TRN=TRN; window.updateTrain=updateTrain;   // updateTrain внутри IIFE — наружу только через window
+  // ФБ30: коллайдер габарита состава — сквозь стоящий на станции (и медленно
+  // ползущий) поезд можно было ПРОБЕЖАТЬ: сбивание срабатывало только на spd>1.5.
+  // Зарегистрирован по ВСЕЙ полосе пути — членство в ячейках пространственного
+  // хеша стабильно, z0/z1 двигаются вдоль пути каждый кадр без colInvalidate.
+  const TRN_COL={x0:RX-1.4,z0:STOP-9.7,x1:RX+1.4,z1:FAR+2.3,h:3.4};
+  colliderRects.push(TRN_COL); TRN.col=TRN_COL;
   const darkM=new THREE.MeshStandardMaterial({color:0x26282c,roughness:0.7,metalness:0.3});
   const redM=new THREE.MeshStandardMaterial({color:0x7a2618,roughness:0.55,normalMap:detailNrm,normalScale:new THREE.Vector2(0.8,0.8)});
   const woodM=new THREE.MeshStandardMaterial({color:0x6b4a32,roughness:0.9,normalMap:detailNrm,normalScale:new THREE.Vector2(0.8,0.8)});
@@ -11248,6 +12307,12 @@ const PEDR=(function(){
     const south=TRN.st==='out';
     TRN.g.position.set(RX,0,TRN.z);
     TRN.g.rotation.y=south?0:Math.PI;
+    // ФБ30: честный габарит по направлению. При 'in' группа повёрнута на PI —
+    // паровозик на СЕВЕРЕ состава, вагоны тянутся на юг; старый диапазон
+    // [z-9.7,z+2.3] был верен только для 'out' (сбивание «призраком» перед
+    // носом, хвост состава не задевался). Он же пишется в коллайдер габарита.
+    const tb0=TRN.z-(south?9.7:2.3), tb1=TRN.z+(south?2.3:9.7);
+    TRN.col.z0=tb0; TRN.col.z1=tb1;
     const dw=TRN.spd*dt/0.32*(south?1:-1);
     for(const w of TRN.wheels) w.rotation.x+=dw;
     // пыхтение из трубы (+ ленивый звук)
@@ -11263,9 +12328,7 @@ const PEDR=(function(){
     // сбивание пешехода (как чужая машина; платформа x>=315.2 не задевается).
     // ФБ27: отброс ПО ХОДУ поезда + подброс + тряска (был телепорт вбок ±2.4 — «рывком»)
     if(TRN.spd>1.5&&now>=TRN.hitT&&!driving&&playerFallT<0&&!STORY.dlgOn&&!ENDCAM.on&&!PHOTO.on){   // playerFallT<0: живой = -1 (урок ФБ25 — !playerFallT блокировал бы живого всегда)
-      const front=TRN.z+(south?2.3:-9.7), back=TRN.z+(south?-9.7:2.3);
-      const lo=Math.min(front,back), hi=Math.max(front,back);
-      if(Math.abs(ps.x-RX)<1.4&&ps.z>lo&&ps.z<hi){
+      if(Math.abs(ps.x-RX)<1.4&&ps.z>tb0&&ps.z<tb1){
         TRN.hitT=now+1200;
         damagePlayer(Math.min(48,14+TRN.spd*2.6),'train');
         const dirz=south?1:-1, kn=1.2+TRN.spd*0.3;
@@ -11280,8 +12343,7 @@ const PEDR=(function(){
     // Трафик уходит в knockT (своя физика 1.6 с + ресинхрон), тачка игрока — толчок,
     // паркованная на переезде — knockParked (сама даст физику/сигнализацию).
     if(TRN.spd>0.5){
-      const front=TRN.z+(south?2.3:-9.7), back=TRN.z+(south?-9.7:2.3);
-      const tlo=Math.min(front,back)-2.6, thi=Math.max(front,back)+2.6, dirz=south?1:-1;
+      const tlo=tb0-2.6, thi=tb1+2.6, dirz=south?1:-1;
       for(const c of cars){
         const cx=c.g.position.x, cz=c.g.position.z;
         if(c.dead||Math.abs(cx-RX)>3.6||cz<tlo||cz>thi) continue;
@@ -11343,6 +12405,7 @@ const WEAPONS=[
 let worldHint=null;
 const clubLights=[], shopLights=[];
 let clubDanceMat=null;
+let clubMirror=null;   // ФБ29: зеркальный шар над танцполом — крутит updateCash
 // клубная подсветка: materials и спрайты, яркость считается каждый кадр
 const clubGlowMats=[]; let clubNeonMat=null, clubHaloMat=null, clubPoolMat=null;
 const casinoSpot={x:230,z:172.5};
@@ -11701,6 +12764,88 @@ function makeStripper(){
   cTx.anisotropy=renderer.capabilities.getMaxAnisotropy();
   const sign=new THREE.Mesh(new THREE.PlaneGeometry(9,2.2),new THREE.MeshBasicMaterial({map:cTx,transparent:true,toneMapped:false}));
   sign.position.set(233,Y+6.3,Z1+T+0.08); scene.add(sign);
+  // ФБ29: «живее» клуб. СВЕТОВ НЕ добавлено: кромка пола и динамики на clubNeonMat
+  // (уже пульсирует от баса в 14_main), бутылки/фляконы — слабая эмиссия.
+  {
+    // табуреты у бара (рядом коллайдер — сквозь них не ходить)
+    const stP=[],stS=[];
+    for(const sx0 of [222.5,225.5,228.5,231.5]){
+      stP.push(CYL(0.05,0.07,0.62,8).translate(sx0,Y+0.31,170.8));
+      stP.push(CYL(0.22,0.26,0.06,10).translate(sx0,Y+0.03,170.8));
+      stS.push(CYL(0.3,0.3,0.1,12).translate(sx0,Y+0.66,170.8));
+    }
+    addMerged(stP,darkMat,false); addMerged(stS,redMat,true);
+    colliderRects.push({x0:222,z0:170.4,x1:232,z1:171.2,h:Y+0.75});
+    // журнальные столики у диванов + бутылки и бокалы
+    const tbC=[];
+    for(const [tx,tz] of [[223.6,183.6],[242.4,183.6]]){
+      tbC.push(CYL(0.75,0.75,0.07,14).translate(tx,Y+0.52,tz));
+      tbC.push(CYL(0.06,0.09,0.5,8).translate(tx,Y+0.26,tz));
+      tbC.push(CYL(0.3,0.34,0.05,10).translate(tx,Y+0.03,tz));
+    }
+    addMerged(tbC,chromeMat,false);
+    const btG=[],glG=[];
+    for(const [tx,tz] of [[223.6,183.6],[242.4,183.6]]){
+      btG.push(CYL(0.06,0.06,0.3,6).translate(tx+0.2,Y+0.71,tz-0.15));
+      btG.push(CYL(0.06,0.06,0.3,6).translate(tx-0.25,Y+0.71,tz+0.2));
+      glG.push(CYL(0.045,0.03,0.12,6).translate(tx+0.35,Y+0.62,tz+0.25));
+      glG.push(CYL(0.045,0.03,0.12,6).translate(tx-0.1,Y+0.62,tz-0.3));
+    }
+    scene.add(new THREE.Mesh(mergeGeos(btG),new THREE.MeshStandardMaterial({color:0x33cc66,emissive:0x33cc66,emissiveIntensity:0.45,roughness:0.2})));
+    scene.add(new THREE.Mesh(mergeGeos(glG),new THREE.MeshStandardMaterial({color:0xd8f0f8,roughness:0.1,transparent:true,opacity:0.6})));
+    colliderRects.push({x0:222.7,z0:182.7,x1:224.5,z1:184.5,h:Y+0.6});
+    colliderRects.push({x0:241.5,z0:182.7,x1:243.3,z1:184.5,h:Y+0.6});
+    // акустические стойки у южной кромки сцены (ВНЕ floorRect сцены 228.8..237.2 —
+    // иначе под ними groundY=0.55 без видимой сцены и игрок «весит» в воздухе)
+    const spB=[],spG=[];
+    for(const sx0 of [228.2,237.8]){
+      spB.push(mkBox(0.9,1.9,0.75,sx0,Y+0.95,177.8,1,1,false));
+      spG.push(mkBox(0.62,0.62,0.04,sx0,Y+1.45,178.2,1,1,false));
+      spG.push(mkBox(0.62,0.62,0.04,sx0,Y+0.7,178.2,1,1,false));
+    }
+    addMerged(spB,darkMat,true);
+    const spGM=new THREE.Mesh(mergeGeos(spG),clubNeonMat); spGM.castShadow=false; scene.add(spGM);
+    colliderRects.push({x0:227.7,z0:177.4,x1:228.7,z1:178.2,h:Y+1.9});
+    colliderRects.push({x0:237.3,z0:177.4,x1:238.3,z1:178.2,h:Y+1.9});
+    // зеркальный шар: шток в потолок + гранёный шар (flatShading — иначе вращение не видно)
+    const rodM=new THREE.Mesh(CYL(0.03,0.03,1.3,6),chromeMat); rodM.position.set(233,Y+6.75,185); scene.add(rodM);
+    const mbM=useEnv(chromeMat.clone(),0.8); mbM.flatShading=true;
+    clubMirror=new THREE.Mesh(new THREE.SphereGeometry(0.42,12,10),mbM);
+    clubMirror.position.set(233,Y+5.85,185); clubMirror.castShadow=false; scene.add(clubMirror);
+    // пульсирующая кромка танцпола (clubNeonMat — бас уже двигает яркость в 14_main)
+    const feB=[mkBox(7.6,0.1,0.22,233,Y+0.05,181.3,1,1,false), mkBox(7.6,0.1,0.22,233,Y+0.05,188.7,1,1,false),
+      mkBox(0.22,0.1,7.6,229.3,Y+0.05,185,1,1,false), mkBox(0.22,0.1,7.6,236.7,Y+0.05,185,1,1,false)];
+    const feM=new THREE.Mesh(mergeGeos(feB),clubNeonMat); feM.castShadow=false; scene.add(feM);
+    // ковролин у входа (на плите 0.16; розовая лужа pool лежит выше ковра — аддитив)
+    const carpM=new THREE.Mesh(mkBox(4.6,0.04,6.4,233,Y+0.02,198.4,1,1,false),
+      new THREE.MeshStandardMaterial({color:0x5a1220,roughness:0.95}));
+    carpM.receiveShadow=true; scene.add(carpM);
+    // посетители: у бара, двое у дивана, один на антресоли к рулетке (idle)
+    const JC=[0x8a4a6a,0x4a6a8a,0x6a8a5a,0x8a6a4a,0x5a5a8a];
+    for(const [px,pz,ry,fy] of [[224.5,171.7,Math.PI,Y],[223.4,181.2,-Math.PI/2,Y],[224.4,182.0,Math.PI/2,Y],[236.2,171.8,Math.PI/2,CY2]]){
+      const {g,parts}=makeHuman(true); scene.add(g);
+      const jm=stdMat(CH(JC),0.85);
+      const tm=g.children.find(c=>c.isMesh&&c.geometry===torsoGeo); if(tm)tm.material=jm;
+      g.position.set(px,fy,pz); g.rotation.y=ry;
+      peds.push({g,parts,x0:px,x1:px,z0:pz,z1:pz,per:1,s:0,spd:0,phase:Math.random()*9,down:0,fall:0,y:fy,idle:true,vis:true,sh:true});
+    }
+    // охрана у входа (двое, очки-не-очти: просто строгий костюм крупнее) + очередь
+    for(const [px,pz,ry] of [[230.2,196.8,0],[235.8,196.8,0]]){
+      const {g,parts}=makeHuman(true); scene.add(g);
+      const suit=stdMat(0x14161c,0.85);
+      const tm=g.children.find(c=>c.isMesh&&c.geometry===torsoGeo); if(tm)tm.material=suit;
+      for(const ap of [parts.armL,parts.armR]) if(ap.children[0]) ap.children[0].material=suit;
+      g.scale.set(1.18,1.18,1.18); g.position.set(px,PLAT_H,pz); g.rotation.y=ry;
+      peds.push({g,parts,x0:px,x1:px,z0:pz,z1:pz,per:1,s:0,spd:0,phase:Math.random()*9,down:0,fall:0,y:PLAT_H,idle:true,vis:true,sh:true});
+    }
+    for(const [px,pz,ry] of [[232.4,198.2,Math.PI],[234.0,199.0,Math.PI]]){
+      const {g,parts}=makeHuman(true); scene.add(g);
+      const jm=stdMat(CH(JC),0.85);
+      const tm=g.children.find(c=>c.isMesh&&c.geometry===torsoGeo); if(tm)tm.material=jm;
+      g.position.set(px,PLAT_H,pz); g.rotation.y=ry;
+      peds.push({g,parts,x0:px,x1:px,z0:pz,z1:pz,per:1,s:0,spd:0,phase:Math.random()*9,down:0,fall:0,y:PLAT_H,idle:true,vis:true,sh:true});
+    }
+  }
   // П.16: по одному merged-мешу на бакет (castShadow=true — все структурные боксы его имели; receiveShadow внутри addMerged)
   for(const [mat,bk] of clubBuckets) addMerged(bk,mat,true);
 })();
@@ -11809,6 +12954,8 @@ function dropCash(x,z,val,y){
 }
 function updateCash(dt,now){
   if(casinoRoulette) casinoRoulette.rotation.y+=dt*0.5;   // п.17: рулетка крутится на месте (геометрия отцентрована, позиция на меше)
+  if(clubMirror) clubMirror.rotation.y+=dt*0.9;   // ФБ29: зеркальный шар над танцполом
+  if(AMB.bar){ const k=Math.floor(now*0.004)%2; AMB.bar[0].visible=(k===0); AMB.bar[1].visible=(k!==0); }   // ФБ29: мигалка скорой поочерёдно
   for(let i=cash.length-1;i>=0;i--){
     const c=cash[i]; c.t+=dt;
     c.m.rotation.y+=2.4*dt;
@@ -16686,6 +17833,14 @@ function eCap(){
     return (race.state==='idle'&&raceNear(p.x,p.z)&&driving.type!=='heli'&&
     performance.now()>=race.cdUntil&&money>=RACE.BET)?'СТАРТ':'ВЫЙТИ'; }
   if(ELEV.atDoors(p.x,p.z)||AELEV.atDoors(p.x,p.z)) return 'ЛИФТ';
+  if(window.STHAVEN){   // ФБ31/ФБ33: STARHAVEN — касса/лифт смотровой/посадка
+    if(STHAVEN.ride) return 'НА БОРТУ';   // ФБ33: в полёте E «съеден» (starhavenInteract)
+    if(Math.hypot(p.x-STHAVEN.cash.x,p.z-STHAVEN.cash.z)<2.6&&p.y>1.7&&p.y<6) return 'КАССА';   // ФБ33: пол плато 2.0 — гейт 1.7 (фикс (д))
+    if(STHAVEN.bought&&Math.hypot(p.x-STHAVEN.lift.x,p.z-STHAVEN.lift.z)<2.4&&p.y<6) return 'СМОТРОВАЯ';
+    if(p.y>19.6&&p.y<22&&Math.hypot(p.x-STHAVEN.deck.x,p.z-STHAVEN.deck.z)<3.4) return 'ВНИЗ';
+    if(Math.hypot(p.x-729,p.z-75)<3.2&&p.y<6) return 'КПП';   // ФБ33: шлагбаум у подножия рампы (старый (511,127) СНЯТ)
+    if(Math.hypot(p.x-759,p.z-30.5)<3.2&&p.y>1.7&&(STHAVEN.st==='idle'||STHAVEN.st==='dwell')) return 'ПОСАДКА';   // ФБ34: посадка у вышки обслуживания (ракета очищена)
+  }
   if(Math.abs(p.x-casinoSpot.x)<2.6&&Math.abs(p.z-casinoSpot.z)<3&&p.y>PLAT_H+3) return 'КАЗИНО';
   if(Math.abs(p.x-shopSpot.x)<3.2&&Math.abs(p.z-shopSpot.z)<2.8&&p.y<PLAT_H+2) return 'МАГАЗИН';
   if(Math.abs(p.x-missionSpot.x)<2.6&&Math.abs(p.z-missionSpot.z)<2.8&&p.y<PLAT_H+2) return 'БАР';
@@ -16742,6 +17897,27 @@ function collide(x,z,r,y){
 function groundY(x,z,py){
   const ry=riverRampY(x,z); if(ry!==null) return ry;   // шаг 2b: пандусы набережной — ДО скана floorRects (террасная плита лежит под пандусом)
   const dy=desertGroundY(x,z); if(dy!==null) return dy;   // шаг 3a: сухое озеро + осыпь каньона (ФИКС бага 10: дюнные террасы удалены) — ДО скана floorRects (плита озера лежит на дорогах с y=0)
+  // ФБ32 (фикс террасы STARHAVEN + анонс палуб моста): PRE-SCAN высоких floorRects — ДО
+  // terrainGroundY. На старом плато гейт terrainH (2.0) коротал террасу 20.4 РАНЬШЕ скана
+  // floorRects — смотровая была НЕДОСТИЖИМА (после телепорта p.y=20.5 groundY ронял на
+  // 2.0). Теперь: при py>=h-0.6 высокий пол важнее рельефа. На плато (py=2.0) терраса
+  // 20.4>2.6 — НЕ срабатывает (без изменений); после телепорта (py=20.5) groundY=20.4 —
+  // терраса держит, E «ВНИЗ» достижим. ПОБОЧНОЕ (анонсировано): южная палуба моста x=572
+  // floorRect {566,-10.2,578,22.2,h:5.6} (02:4383) была МЁРТВА (terrain short-circuit →
+  // дюна 0.623@(572,0)); после pre-scan СТАНОВИТСЯ ХОДИМОЙ — чинит интент 02:4382 «ходьба/
+  // джетпак: палубы — полы». Щебень h1.4: max дюна 0.153<0.16 — без изменений; северный
+  // останок z<-16 — fast-reject → 0; riverRampY/desertGroundY исполняются ДО (не тронуты);
+  // каньонный мост (02:4833, desertGroundY осыпь раньше) — без изменений.
+  let bestH=-1e9, foundH=false;
+  for(const pr of floorRects){
+    if(pr.h<=PLAT_H+1) continue;
+    if(x<=pr.x0||x>=pr.x1||z<=pr.z0||z>=pr.z1) continue;
+    let holed=false;
+    if(pr.holes) for(const o of pr.holes){ if(x>o.x0&&x<o.x1&&z>o.z0&&z>o.z1) holed=true; }
+    if(holed) continue;
+    if(pr.h<=py+0.6&&pr.h>bestH){ bestH=pr.h; foundH=true; }
+  }
+  if(foundH) return bestH;
   const ty=terrainGroundY(x,z); if(ty!==null) return ty;   // Задание А — рельеф (дюны/холмы): после пустыни, ДО floorRects; в плоских зонах H=0 -> null (всё работает как прежде)
   // ФБ14-10 «идёшь по трамплину — проваливаешься»: клин RAMPS пешеход проходил
   // НАСКВОЗЬ (groundY возвращал асфальт под склоном). Теперь склон трамплина — пол:
@@ -19097,7 +20273,7 @@ function frame(){
   if(eNow&&!ePrev&&!STORY.dlgOn&&!ENDCAM.on&&!busted){   // WASTED/арест: интеракции запрещены (аудит-3)
     if(!driving){
       // E y dverey lifta: vyvoz kabiny na etazh igroka
-      if(!eventInteract() && !ELEV.interact() && !AELEV.interact() && !prisonInteract() && !casinoInteract() && !shopInteract() && !stoInteract() && !storyInteract() && !missionInteract() && !crunInteract() && !raceInteract() && !stashInteract() && !kitchenInteract() && !pearInteract() && !homeInteract() && !fuelInteract()){
+      if(!starhavenInteract() && !eventInteract() && !ELEV.interact() && !AELEV.interact() && !prisonInteract() && !casinoInteract() && !shopInteract() && !stoInteract() && !storyInteract() && !missionInteract() && !crunInteract() && !raceInteract() && !stashInteract() && !kitchenInteract() && !pearInteract() && !homeInteract() && !fuelInteract()){
         const ncar=nearestCar(ps.x,ps.z,6,ps.y);   // ФБ14-13: кузов лишь в пределах ±3 м по высоте
         if(ncar){ driving=ncar; ncar.player=true;
           // Посадка не должна «доворачивать» машину к направлению взгляда:
@@ -19399,9 +20575,10 @@ function frame(){
     }
   } else {
     // в диалоге сюжета игрок не ходит и не стреляет — только обзор мышью/свайпом
-    const sprint=!STORY.dlgOn&&!ENDCAM.on&&(keys['ShiftLeft']||keys['ShiftRight']);
+    const boardB=!!(window.STHAVEN&&window.STHAVEN.boarding);   // ФБ34: загрузка у вышки — ps пишет boardTween, ввод/физика молчат
+    const sprint=!STORY.dlgOn&&!ENDCAM.on&&!boardB&&(keys['ShiftLeft']||keys['ShiftRight']);
     let mx=0,mz=0;
-    if(!STORY.dlgOn&&!ENDCAM.on&&!busted){   // WASTED: лежишь, не ходишь
+    if(!STORY.dlgOn&&!ENDCAM.on&&!busted&&!boardB){   // WASTED: лежишь, не ходишь
       if(keys['KeyW']) mz+=1; if(keys['KeyS']) mz-=1;
       if(keys['KeyA']) mx+=1; if(keys['KeyD']) mx-=1;
     }
@@ -19426,7 +20603,7 @@ function frame(){
     // подъём по пандусам/ступеням набережной плавный (LP, не телепорт).
     const gyC=ps.swimPrev?groundY(ps.x,ps.z,Math.max(ps.y,3.2)):gy;
     const climb=!ps.swim&&ps.swimPrev&&gyC>ps.y+0.3&&gyC-ps.y<4.2;
-    if(ps.swim){
+    if(boardB){ /* ФБ34: ps пишет boardTween после физики — гравитация/земля молчат */ } else if(ps.swim){
       // Плавание: корпус у воды (голова над гладью), плавный вертикальный лерп.
       // Прыжок/джетпак в воде отключены. collide с приподнятым y=wy+3 — иначе
       // парапет набережной (h=0.21, гейт «y>=rh-0.3» в collide) запер бы плывущего
@@ -19444,6 +20621,8 @@ function frame(){
     ps.swimPrev=ps.swim;
     [ps.x,ps.z]=collide(ps.x,ps.z,0.38,ps.swim?wy+3:(climb?Math.max(ps.y,-0.05):ps.y));
     ELEV.carry(ps); AELEV.carry(ps);
+    if(window.STHAVEN&&window.STHAVEN.ride) window.STHAVEN.carry(ps);   // ФБ33: всадник ракеты — ps синкается с ракетой ДО камеры того же кадра (player.g скрыт, гейт ниже)
+    if(window.STHAVEN&&window.STHAVEN.boarding) window.STHAVEN.boardTween(ps,dt);   // ФБ34: подъём по сервисному порталу — ПОСЛЕ физики игрока
     player.g.position.set(ps.x,ps.y,ps.z);
     jetFlame.visible = jetpack && keys['Space'] && !ps.swim;   // в воде джетпак отключён (плавание)
     player.g.rotation.y=ps.yaw;
@@ -19525,6 +20704,27 @@ function frame(){
       else hl.intensity=0;
     } else if(ENDCAM.on){
       endCamTick(dt);   // финальный кадр: отлёт на рассвет над руинами
+    } else if(window.STHAVEN&&window.STHAVEN.ride){
+      // ФБ34: камера ПОЛЁТА на ракете — прежняя «4.4 м за ps» стояла ВНУТРИ корпуса
+      // (r 3.0..3.4): фидбек «отдаляй красиво, иначе ничерта не видно». Орбита-отлёт:
+      // дистанция растёт 10→48 м на burn, камера ниже середины корпуса (взгляд ВВЕРХ на
+      // ракету с факелом), медленная орбита 0.14 рад/с; на посадке — взгляд вверх на снижение.
+      const rk=window.STHAVEN.rocket, stw=window.STHAVEN.st;
+      const rc=window.__rideCam||(window.__rideCam={ang:0,dist:10,init:false});
+      if(!rc.init){ rc.init=true; rc.ang=Math.atan2(camPos.x-rk.position.x,camPos.z-rk.position.z); rc.dist=10; }
+      rc.ang+=dt*0.14;
+      const dT=stw==='burn'?CL(10+((now-window.STHAVEN.t)/1000)*9,10,48):(stw==='landing'?44:48);
+      rc.dist=LP(rc.dist,dT,CL(dt*1.4,0,1));
+      const cx=rk.position.x+Math.sin(rc.ang)*rc.dist, cz=rk.position.z+Math.cos(rc.ang)*rc.dist;
+      const cy=Math.max(groundY(cx,cz)+2.2, rk.position.y*0.55+4);
+      const kk=1-Math.exp(-2.4*dt);
+      camPos.x=LP(camPos.x,cx,kk); camPos.y=LP(camPos.y,cy,kk); camPos.z=LP(camPos.z,cz,kk);
+      camera.position.copy(camPos);
+      if(shake>0){ camera.position.x+=(Math.random()-0.5)*shake*0.35; camera.position.y+=(Math.random()-0.5)*shake*0.35; camera.position.z+=(Math.random()-0.5)*shake*0.35; }
+      if(!camAimOn){ camAim.set(rk.position.x,rk.position.y+7,rk.position.z); camAimOn=true; }
+      const k2=1-Math.exp(-3.5*dt);
+      camAim.x=LP(camAim.x,rk.position.x,k2); camAim.y=LP(camAim.y,rk.position.y+7,k2); camAim.z=LP(camAim.z,rk.position.z,k2);
+      camera.lookAt(camAim.x,camAim.y,camAim.z);
     } else {
     // камера: дистанция пробами от головы к спине; в тесных помещениях (лифт,
     // камера тюрьмы) камера прижимается к плечу игрока, а не упирается в стену
@@ -19567,7 +20767,7 @@ function frame(){
       camPos.set(ps.x, ps.y+1.62, ps.z); camera.position.copy(camPos);
       camera.lookAt(ps.x+pX*10, ps.y+1.62+pY*10, ps.z+pZ*10);
       player.g.visible=false;
-    } else if(!driving&&!window.__poseCam){ player.g.visible=true; }
+    } else if(!driving&&!(window.STHAVEN&&window.STHAVEN.ride)&&!window.__poseCam){ player.g.visible=true; }   // ФБ33: в полёте модель НЕ возвращаем видимой (иначе каждый кадр после carry-хука)
     }
     const fovT=scoped?22:(sprint&&moving&&ps.spd>2?79:71);   // оптика снайперки (п.7)
     camera.fov=LP(camera.fov,fovT,CL(dt*5,0,1)); camera.updateProjectionMatrix();
@@ -20299,6 +21499,9 @@ function frame(){
   SAY.amb-=dt; if(SAY.amb<=0){ SAY.amb=R(9,16); SAY.cd=0; sayNear(ps.x,ps.z,16,'amb'); }
   updatePear(dt,now);   // груша в БОКС-клубе: покачивание/мини-игра
   updateHome(dt,now);   // дом: анимация ворот гаража + авто-закрытие
+  updateStGuard(dt,now);   // ФБ28: КПП станции «ЮЖНАЯ» — ворота/шлагбаум/калитка/маяк по приближению
+  updateStarhaven(dt,now);   // ФБ31: STARHAVEN — цикл взлёта/посадки шаттла, табло, радары, маячки
+  updateStarhavenGate(dt,now);   // ФБ32: STARHAVEN — двери терминала + шлагбаум КПП (авто-open/E-фолбэк)
 
   // ДРИФТ-ОЧКИ (фидбек «5 хрень но давай»): занос копит комбо, серия кончилась —
   // деньги (>=500 очков, $ за 25 очков). Рост по боковой скорости кузова |vl|.
