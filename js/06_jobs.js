@@ -150,14 +150,9 @@ function spawnMissionCar(x,z){
   const spMat=PHOENIX_MAT;
   carModelAdd(M,g,spMat);
   const wheels=carWheelsFrom(M,g);
-  // Конусы света фар (фикс «у нашей машины нет конусов от света фар»): те же
-  // beamGeo/beamMat, что у трафика/копов; реестр allBeams — ночной гейт 14_main
-  // переключит visible автоматически
-  const hl0=M.L*0.5+0.3;
-  for(const zz of [0.55,-0.55]){
-    const beam=new THREE.Mesh(beamGeo,beamMat); beam.position.set(hl0+3.5,0.7,zz); beam.userData.noHit=true; beam.userData.pCar=1;   // ФБ13: конус СВОЕЙ машины — следует за тумблером F (playerLightsOn), гейт 14_main
-    g.add(beam); allBeams.push(beam);
-  }
+  // ФБ49-2: КОНУСОВ У МАШИНЫ ИГРОКА БОЛЬШЕ НЕТ («Феникс» — машина игрока):
+  // аддитивные beam-меши убраны — свет только реальным SpotLight (headLights[0],
+  // форс в 14_main) + эмиссия оптики.
   // световой столб-маяк: тачку видно издалека (геометрия/материал — общие синглтоны)
   const beacon=new THREE.Mesh(PHOENIX_BEACON_GEO,PHOENIX_BEACON_MAT);
   beacon.position.y=14; beacon.userData.beacon=true; g.add(beacon);
