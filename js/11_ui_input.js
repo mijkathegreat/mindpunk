@@ -124,7 +124,7 @@ bindHold('tZ',()=>pressKey('KeyZ'));   // ПРИЦЕЛ — пешком с сн�
   zL.addEventListener('touchend',jend); zL.addEventListener('touchcancel',jend);
 }
 
-// --- правая зона: обзор (те же коэффициенты и кламп pitch, что у мыши) ---
+// --- правая зона: обзор (коэффициенты свои: 0.0026/0.0023; у мыши 0.0021/0.0018 — совпадает только кламп pitch) ---
 { const zR=document.getElementById('tZoneR'), ps=playerState;
   let lid=-1, lx=0, ly=0;
   zR.addEventListener('touchstart',e=>{ e.preventDefault(); e.stopPropagation();
@@ -279,7 +279,9 @@ function touchFrame(){   // из frame(): режим кластера + подп
 // без аллокаций — дистанции считаем в квадратах)
 function eCap(){
   const p=playerState;
-  if(driving){ if(fuelNear(p.x,p.z)&&driving.type!=='heli') return 'ЗАПРАВИТЬ';   // шаг 3b: заправка в пустыне
+  if(driving){   // AUDIT: у стойки TAXI_STAND E сажает пассажира (taxiInteract — ПЕРВАЯ в E-цепочке 14_main.js), а подпись была «ВЫЙТИ» — та же ветка
+    if(TAXI.state==='idle'&&TAXI.cd<=0&&!STORY.on&&driving.type!=='heli'&&Math.hypot(p.x-TAXI_STAND.x,p.z-TAXI_STAND.z)<=8) return 'ТАКСИ';
+    if(fuelNear(p.x,p.z)&&driving.type!=='heli') return 'ЗАПРАВИТЬ';   // шаг 3b: заправка в пустыне
     if(HOME.owned&&!HOME.doorOpen&&driving.type!=='heli'&&homeGarageNear(p.x,p.z,7)) return 'ГАРАЖ';   // E в машине у ворот дома — открыть (ФБ15-11)
     if(inStoBay(p.x,p.z)&&driving.type!=='heli') return 'СТО';
     return (race.state==='idle'&&raceNear(p.x,p.z)&&driving.type!=='heli'&&
@@ -306,10 +308,10 @@ function eCap(){
   if(HOME.owned&&p.y<PLAT_H+2.4){ for(const [bx2,bz2] of HOME.btns) if(Math.hypot(p.x-bx2,p.z-bz2)<1.5) return HOME.doorOpen?'ЗАКРЫТЬ':'ОТКРЫТЬ'; }
   if(!HOME.owned&&Math.hypot(p.x-34.4,p.z-384)<3.2) return 'КУПИТЬ';
   if(HOME.owned&&Math.abs(p.x-31.8)<3.6&&Math.abs(p.z-384)<3.4&&p.y<PLAT_H+2.6&&!HOME.doorOpen) return 'ГАРАЖ';
-  if(fuelNear(p.x,p.z)&&p.y<PLAT_H+2.4){ const nfc=nearestCar(p.x,p.z,6);   // шаг 3b: заправка — подпись, только если кузов требует ремонта (иначе E посадит в машину)
+  if(fuelNear(p.x,p.z)&&p.y<PLAT_H+2.4){ const nfc=nearestCar(p.x,p.z,6,p.y);   // шаг 3b: заправка — подпись, только если кузов требует ремонта (иначе E посадит в машину)
     if(!nfc||(nfc.carHp!==undefined&&nfc.carHp<100)||nfc.fireT!==undefined) return 'ЗАПРАВИТЬ'; }
   { const ec=eventCap(); if(ec) return ec; }   // остановленный фургон-инкассатор: ВСКРЫТЬ (07_police)
-  if(nearestCar(p.x,p.z,6)) return 'СЕСТЬ';
+  if(nearestCar(p.x,p.z,6,p.y)) return 'СЕСТЬ';
   if(!officeHeli.player){
     const hx=officeHeli.g.position.x-p.x, hy=officeHeli.g.position.y-p.y, hz=officeHeli.g.position.z-p.z;
     if(hx*hx+hy*hy+hz*hz<36) return 'ВЕРТ';
@@ -439,7 +441,7 @@ const mm=document.getElementById('mm'), mtx=mm.getContext('2d');
 // тап/клик по миникарте = большая карта. Тач: мм диск лежит ВНУТРИ левой зоны, у него
 // pointer-events:none — тап ловится в touchend ЗОНЫ (ниже: сдвиг <10px и <350 мс); ПК — click здесь
 mm.addEventListener('click',()=>{ if(!BMAP.on) pressKey('KeyM'); });
-const MM=210, M2=MM/2;   // угловая карта крупнее (фидбек «крупный масштаб»)
+const MM=210;   // угловая карта крупнее (фидбек «крупный масштаб»)
 const BSIZE=880;   // большая карта (M): пиксельный размер, CSS растягивает почти на экран
 const base=document.createElement('canvas'); base.width=base.height=MM; const bx=base.getContext('2d');
 const bbase=document.createElement('canvas'); bbase.width=bbase.height=BSIZE; const bbx=bbase.getContext('2d');
@@ -488,7 +490,7 @@ function paintMapBase(g,size,labels){   // статичная «подложка
   if(!arasaka.dead){ g.fillStyle='rgba(208,17,27,.45)'; g.fillRect(W(329),Zc(221.4),21.6*sc,25.2*sc); }   // красный 0xd0111b; после сноса этот квартал накрывает гарь (ветка ниже)
   if(arasaka.dead){ // выжженный квартал Arasaka (6,4) + тлеющий центр кратера
     g.fillStyle='#2b1410'; g.fillRect(W(319),Zc(215),38*sc,38*sc);
-    g.fillStyle='#d0111b'; g.fillRect(W(283),Zc(231),6*sc,6*sc);
+    g.fillStyle='#d0111b'; g.fillRect(W(336.8),Zc(231),6*sc,6*sc);
   }
   // block outlines (sidewalk)
   g.strokeStyle='rgba(255,255,255,.06)';
@@ -577,7 +579,14 @@ const navEl=document.createElement('div'); navEl.id='navhud'; document.body.appe
 navEl.style.cssText='position:fixed;left:14px;bottom:236px;padding:5px 12px;border-radius:10px;background:rgba(8,10,14,.74);border:1px solid #4a3a5a;color:#e6b3ff;font:700 12px Arial,sans-serif;letter-spacing:.5px;display:none;pointer-events:none;z-index:5';
 bmc.style.cursor='crosshair';
 function roadIn(a,b){   // линия дороги, ближайшая к b внутри отрезка [a,b] (a — игрок, b — цель)
-  return b>=a?CL(Math.floor(b/P)*P,a,b):CL(Math.ceil(b/P)*P,b,a);
+  // AUDIT: если внутри отрезка линий дорог НЕТ, старый CL прижимал к КРАЮ отрезка (a или b —
+  // не-дорога), и маршрут шёл сквозь кварталы; теперь — к БЛИЖАЙШЕЙ линии k*P к отрезку
+  let lo,hi,rl;
+  if(b>=a){ lo=a; hi=b; rl=Math.floor(b/P)*P; }   // наибольшая линия <= b — как в старой ветке (ближайшая к b)
+  else { lo=b; hi=a; rl=Math.ceil(b/P)*P; }        // наименьшая линия >= b — как в старой ветке
+  if(rl>=lo&&rl<=hi) return rl;                    // линия внутри отрезка — поведение прежнее
+  const loL=Math.floor(lo/P)*P, hiL=Math.ceil(hi/P)*P;   // линии сразу ниже/выше отрезка
+  return (lo-loL<=hiL-hi)?loL:hiL;                 // AUDIT: ближайшая к отрезку линия вместо края
 }
 const _navS={v:false,line:0,x:0,z:0};   // scratch: navSnap зовётся каждым тиком навигатора — аллокаций на тик нет (п.28)
 function navSnap(x,z){   // ближайшая дорога: вертикаль x=k·P или горизонталь z=k·P
@@ -619,7 +628,6 @@ bmc.addEventListener('click',e=>{
   navSet(wx,wz);
 });
 bmc.addEventListener('contextmenu',e=>{ e.preventDefault(); if(NAV.wp){ navClear(); showMsg('МЕТКА УБРАНА',1.5); } });
-   // mapR в габарит базы: кроп ровно вся канва, край карты не срезан
 const clockEl=document.getElementById('clock'), phaseEl=document.getElementById('phase');
 const fpsEl=document.getElementById('fps'); let fpsN=0, fpsT=performance.now();
 let mmNext=0, hudClock='', hudPhase='', carhudKey='';
