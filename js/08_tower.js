@@ -143,7 +143,7 @@ const ELEV=(function(){
 
   // ---------- состояние ----------
   let cur=0, req=0, st='idle', v=0, cabAmt=1;
-  const doorAmt=LV.map((L,i)=>i===0?1:0);
+  const doorAmt=LV.map((_L,i)=>i===0?1:0);
   const cRect={x0:SH0+0.05,z0:SZ0+0.05,x1:SH1-0.05,z1:SZ1-0.05,h:LV[0].y+FLO};
   floorRects.push(cRect);
 
@@ -249,7 +249,7 @@ const AELEV=(function(){
   const DZ0=ARS.DZ0, DZ1=ARS.DZ1;                 // проём дверей 2 м (западная грань)
   const XF=SH0-0.12, XD=SH0+0.06, XK=SH0+0.22;    // портал / створки шахты / створки кабины
   const LEAF=1.0, DH=2.5, FLO=0.15;
-  const LV=[{y:PLAT_H,label:'H'},{y:ARS.RFLOOR,label:'A'},{y:ARS.MB,label:'M'}];   // H — холл, A — пентхаус, M — Микоши (-1)
+  const LV=[{y:PLAT_H},{y:ARS.RFLOOR},{y:ARS.MB}];   // метки H/A/M не читаются (табло — floorOf(), подсказки — LVN[]), свойство label удалено
   const LVN=['ХОЛЛ','ПЕНТХАУС (АДАМ)','МИКОШИ'];   // human-имена для подсказок (порядок = LV)
   const NL=LV.length;
   const mDoor=stdMat(0x8e979f,0.28,{metalness:0.8});
@@ -356,7 +356,7 @@ const AELEV=(function(){
 
   // ---------- состояние (машина идентична ELEV) ----------
   let cur=0, req=0, st='idle', v=0, cabAmt=1, off=false;   // off: после детонации машина стоит
-  const doorAmt=LV.map((L,i)=>i===0?1:0);
+  const doorAmt=LV.map((_L,i)=>i===0?1:0);
   const cRect={x0:SH0+0.05,z0:SZ0+0.05,x1:SH1-0.05,z1:SZ1-0.05,h:LV[0].y+FLO};
   floorRects.push(cRect);
 
@@ -457,6 +457,10 @@ const AELEV=(function(){
 
   function shutdown(){   // детонация: машина останавливается, кабина и створки убираются, коллайдеры открыты
     off=true;
+    // аудит: если детонация застала кабину в движении — сбросить состояние и погасить подсказку,
+    // иначе update() навсегда выходит по off-гейту и moving()/текст #aelevHint зависают
+    st='idle'; req=cur;
+    hintPrev=''; hintEl.textContent=''; hintEl.style.opacity='0';
     for(const L of leaves){ L.col.open=true; scene.remove(L.a); scene.remove(L.b); }
     scene.remove(cab);
     const fi=floorRects.indexOf(cRect); if(fi>=0) floorRects.splice(fi,1);
@@ -635,7 +639,7 @@ function scheduleStep(s,t){
     o.connect(g); g.connect(ROCK.lp); o.start(t); o.stop(t+0.24);
   }
   if(s%2===0) rockHit(t,150,42,0.13,0.55);                                     // бочка на каждой доле
-  if(s%8===4){ rockHit(t,230,150,0.07,0.16); rockNoise(t,0.16,0.32,'bandpass',1500); }  // снэр на 2 и 4
+  if(s%8===4){ rockHit(t,230,150,0.07,0.16); rockNoise(t,0.16,0.32,'bandpass',1500); }  // AUDIT: снэр на 3-ю долю (шаг=восьмая, 8 шагов/такт; подпись «на 2 и 4» не соответствовала коду — ритм не тронут)
   rockNoise(t,0.03,s%2?0.05:0.026,'highpass',7800);   // хэт: глуше на четвертях, звонче на восьмых
 }
 function updateRock(){
