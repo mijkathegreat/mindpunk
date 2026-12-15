@@ -67,6 +67,7 @@ function fabMat(kind,color,rough){
     m=new THREE.MeshStandardMaterial({color,roughness:rough||K.rough,
       map:t.d,normalMap:t.n,roughnessMap:t.g,
       normalScale:new THREE.Vector2(K.ns,K.ns)});
+    m.userData.pedrKind='fab:'+kind;   // AUDIT-A: вид ткани для бакетов PEDR
     fabMatPool.set(key,m); }
   return m; }
 // ============================================================
@@ -105,8 +106,7 @@ const CLOTH_DRAW={
     x.beginPath(); x.moveTo(20,180); x.quadraticCurveTo(60,210,100,180); x.stroke();          // карман
     x.beginPath(); x.moveTo(156,180); x.quadraticCurveTo(196,210,236,180); x.stroke();
     x.setLineDash([]); },
-  knit(x){ x.fillStyle='#fff'; x.fillRect(0,0,256,256); x.fillStyle='rgba(0,0,0,0.22)';
-    for(let i=0;i<32;i++) x.fillRect(i*8,0,3,256); } };
+};
 function clothTex(kind){ let tx=CLOTH_TEX[kind];
   if(!tx){ const c=document.createElement('canvas'); c.width=c.height=256;
     CLOTH_DRAW[kind](c.getContext('2d'));
@@ -118,6 +118,7 @@ function clothMat(kind,color,rough){ const key=kind+'|'+color+'|'+(rough||0);
   if(!m){ const fn=fabTex('cotton');
     m=new THREE.MeshStandardMaterial({color,roughness:rough||0.88,map:clothTex(kind),
       normalMap:fn.n,normalScale:new THREE.Vector2(0.5,0.5)});
+    m.userData.pedrKind='cloth:'+kind;   // AUDIT-A: узор ФБ39 для бакетов PEDR
     clothPool.set(key,m); }
   return m; }
 const CLOTH_PAT_SHIRT=['solid','solid','solid','vstripe','hstripe','check','dots','block','jacket','jacket','tee','tee'];
@@ -656,7 +657,7 @@ const AMB={bar:null};   // ФБ29: мигалка скорой — два меш
     const mClock=new THREE.Mesh(new THREE.PlaneGeometry(0.9,0.9),
       rawColorMat(new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(cvC),transparent:true}),'hospClock'));
     mClock.position.set(286,Y+4.6,169.06); scene.add(mClock);
-    // постеры на восточной стене (внутренняя грань 298.5) + световые панели потолка
+    // постеры на восточной стене (AUDIT: внутренняя грань 299.0 = X1 — стена СНАРУЖИ footprint 299.0..299.5; было «298.5») + световые панели потолка
     const mkPh=(big,small,accent,z0)=>{ const [c2,x2]=cvw(160,208);
       x2.fillStyle='#eef2f5'; x2.fillRect(0,0,160,208);
       x2.strokeStyle=accent; x2.lineWidth=6; x2.strokeRect(8,8,144,192);
@@ -665,7 +666,7 @@ const AMB={bar:null};   // ФБ29: мигалка скорой — два меш
       x2.fillStyle=accent; x2.fillRect(64,140,32,10); x2.fillRect(75,129,10,32);
       const m=new THREE.Mesh(new THREE.PlaneGeometry(1.5,1.95),
         rawColorMat(new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(c2),side:THREE.DoubleSide}),'hospPo'+z0));
-      m.position.set(298.44,Y+3.2,z0); m.rotation.y=-Math.PI/2; scene.add(m); };
+      m.position.set(298.98,Y+3.2,z0); m.rotation.y=-Math.PI/2; scene.add(m); };   // AUDIT: было 298.44 — постеры висели в 0.56 м от стены; 298.98 = 0.02 перед гранью 299.0 (прецедент: окна Z0+0.02)
     mkPh('ЗДОРОВЬЕ','БЕРЕГИ','#d0111b',174);
     mkPh('СДАЙ КРОВЬ','СПАСИБО','#2a6ad8',180);
     const panG=[]; for(const px of [279,286,293]) panG.push(new THREE.PlaneGeometry(2.4,1.2).rotateX(Math.PI/2).translate(px,Y+7.14,177));
@@ -1247,8 +1248,8 @@ const PEAR={on:false,phase:R(0,6),amp:0.05,lastPh:-1,swings:0,hits:0,need:6,cdUn
   addMerged(roomWarm,warm,false);
   addMerged(ropesG,white,false);
   addMerged(lanternG,redL,false);
-  if(glassDeco.length) scene.add(new THREE.Mesh(mergeGeos(glassDeco),glassMatOff));
-  if(bushB.length) addMerged(bushB,leafBMat,true);
+  scene.add(new THREE.Mesh(mergeGeos(glassDeco),glassMatOff));   // AUDIT: гарды .length убраны — glassDeco (1189/1191/1239) и bushB (1206) наполняются БЕЗУСЛОВНО, ветка false была недостижима
+  addMerged(bushB,leafBMat,true);
   // ---- наличники дверей, навесы над окнами, таблички, тёплое гало витрин ----
   const awnC=[0xd94a5a,0x3a86c8,0xe8c832,0x6a4ac8];
   const VNAME=[['БАР','КОФЕ'],['БОКС','РАМЕН'],['ЛОМБАРД','АРКАДА']];
@@ -1464,7 +1465,7 @@ function pearHit(){
   const ph=((P.phase%(Math.PI*2))+Math.PI*2)%(Math.PI*2);
   const d=Math.abs(Math.atan2(Math.sin(ph-Math.PI/2),Math.cos(ph-Math.PI/2)));
   if(d<0.42){ P.hits++; P.hitThis=true; P.kick=1; thudSound(0.75); showMsg('ХЛОП! '+P.hits+'/'+P.need,1); }
-  else showMsg('МИМО — ЖДИ ПИКА',1);
+  else { P.hitThis=true; showMsg('МИМО — ПОПЫТКА ТРАЧЕНА',1); }   // AUDIT: промах ТРАТИТ попытку раунда (hitThis = «попытка израсходована: ХЛОП или МИМО») — спам E больше не даёт гарантированное попадание в пике
 }
 function updatePear(dt,now){
   const P=PEAR; if(!P.pivot) return;
@@ -1756,7 +1757,7 @@ const DUMP_SITES=[   // [x,z,ry,на-плите]: ВСЕ на тротуарах
   [181.5,216.8,Math.PI/2,true],[180.6,238,Math.PI/2,true],
   [301.5,187.5,0,true],[245,195.8,0,true],[251.5,220,Math.PI/2,true]
 ];
-const dumpBucket=[], dumpLidBucket=[];
+const dumpBucket=[];
 // ВОЛНА 5: крашеный металл с подтеками (green_metal_rust, Poly Haven CC0) на помойки.
 // Альбедо уже крашеное зелёное — цвет-множитель нейтральный (белый), иначе старый
 // тёмно-зелёный умножился бы с альбедо в почти-черноту.
@@ -1765,7 +1766,6 @@ const dumpBucket=[], dumpLidBucket=[];
 // пятна, царапины) с зелёным линейным множителем + metalness/env — крашеная сталь с
 // рельефом, а не цветной бокс. Коллайдеры/footprint/расселение крыс НЕ тронуты.
 const dumpMat=useEnv(new THREE.MeshStandardMaterial({color:new THREE.Color(1.4,1.9,1.2),roughness:0.5,metalness:0.35,map:mp2Map,normalMap:mp2Nrm,roughnessMap:mp2Rgh,normalScale:new THREE.Vector2(1.0,1.0)}),0.5);   // волна 9 доводка: множитель светлее — швы плит читаются и в тени
-const dumpLidMat=dumpMat;   // крышка внутри запечённой модели (dumpLidBucket пуст) — тот же крашеный металл
 const RATS=[], CATS=[];
 for(const [dx,dz,ry,plate] of DUMP_SITES){
   const y=plate?PLAT_H:0;
@@ -1787,7 +1787,6 @@ for(const [dx,dz,ry,plate] of DUMP_SITES){
   }
 }
 addMerged(dumpBucket,dumpMat,true);
-addMerged(dumpLidBucket,dumpLidMat,true);
 
 // --- КРЫСА: merged тело+голова, отдельно глаза/нос/хвост (4 меша на особь) ---
 
@@ -2962,13 +2961,13 @@ function updateSay(dt){
     addMerged(rtB,markYMat,false);   // ФБ33: разметка маршрута
     addMerged(rtN,neonMats[0],false);   // ФБ33: неон маршрута
     // ================= СТАРТОВЫЙ КОМПЛЕКС + ПЕРРОН =================
-    const st2=[], pr2=[], mk2=[], lt2=[], nn2=[];
+    const st2=[], pr2=[], mk2=[], lt2=[];
     const STH={radars:[],spots:[],beacons:[],rocket:null,armPiv:null,fire:null,spotsMat:null,
       cash:{x:751.5,z:74.6},lift:{x:759,z:40.5},deck:{x:759,z:34},bought:false,ride:null,
       rocketAt:{x:759,z:22},
       doorL:sthDoorL,doorR:sthDoorR,doorCol:sthDoorCol,doorT:0,doorOpen:false,
       boarding:false,boardT:0,boardFrom:null,   // ФБ34: анимация загрузки у вышки
-      gate:{open:false,k:0,arm:null,col:null,openedAt:0}};
+      gate:{open:false,k:0,arm:null,col:null,openedAt:0,manual:false}};   // AUDIT: manual — РУЧНОЙ режим шлагбаума (переключает E-тумблер)
     window.STHAVEN=STH;
     // --- ФБ33 СТАРТОВАЯ ПЛОЩАДКА-ДЕКАЛ (ревью-фикс high-1: подиум-пьедестал ФБ32 20x20 h2.2 +
     // парапет h5.1 + коллайдеры h4.2 УДАЛЕНЫ — пешеходная доступность с doors требовала плоского
@@ -2976,6 +2975,11 @@ function updateSay(dt){
     // floorRect — groundY везде 2.0 (плато-terrainH); + декал огневой траншеи. Перепад НУЛЕВОЙ.
     st2.push(mkBox(18,0.12,18,759,Y+0.06,22,1,1,false));
     st2.push(mkBox(3.2,0.05,8.5,759,Y+0.145,22,1,1,false));   // огневая траншея (декал под ракетой)
+    // FB46-3: floorRect стартовой площадки — физический пол = верх декали (2.12): без
+    // него игрок ТОНУЛ на 12 см в декаде («застрять в текстурах»). Pre-scan floorRects
+    // (h>1.16) ловит её ДО terrain-short-circuit; гейты indoorsK/roofOpenSky (f.h>ps.y+1.5)
+    // её НЕ триггерят (2.12 < 2.12+1.5) — дождь на площадке работает.
+    floorRects.push({x0:750,z0:13,x1:768,z1:31,h:Y+0.12});
     mk2.push(mkBox(22,0.03,0.3,759,Y+0.045,10.8,1,1,false), mkBox(22,0.03,0.3,759,Y+0.045,33.2,1,1,false));
     // --- «STARHAVEN-1» ФБ33 на столбах у юго-западного угла площадки (751,29) ---
     { const [c13,x13]=cvw(512,128); x13.fillStyle='#050a10'; x13.fillRect(0,0,512,128);
@@ -3021,9 +3025,9 @@ function updateSay(dt){
       for(const s of [-1,1]){
         const br=new THREE.Mesh(new THREE.CylinderGeometry(1.1,1.3,18,10),sthWhite); br.position.set(s*4.5,9.5,0); br.castShadow=true; rocket.add(br);
         const bc=new THREE.Mesh(new THREE.ConeGeometry(1.1,3,10),sthRed); bc.position.set(s*4.5,20,0); rocket.add(bc);
-        const bf=new THREE.Mesh(new THREE.CylinderGeometry(0.5,0.7,1.2,8),sthDark); bf.position.set(s*4.5,-0.6,0); rocket.add(bf);
+        const bf=new THREE.Mesh(new THREE.CylinderGeometry(0.5,0.7,1.2,8),sthDark); bf.position.set(s*4.5,-0.66,0); rocket.add(bf);   // FB46-5: -6 см — верхняя крышка совпадала по высоте с верхом плиты (z-fight)
       }
-      const nz=new THREE.Mesh(new THREE.CylinderGeometry(1.7,2.3,2.4,12),sthDark); nz.position.y=-1.2; rocket.add(nz);
+      const nz=new THREE.Mesh(new THREE.CylinderGeometry(1.7,2.3,2.4,12),sthDark); nz.position.y=-1.26; rocket.add(nz);   // FB46-5: -6 см (крышка на верху плиты)
       { const [c8,x8]=cvw(256,1024); x8.fillStyle='#e8ecef'; x8.fillRect(0,0,256,1024);
         x8.fillStyle='#b03028'; x8.fillRect(64,0,128,1024);
         x8.save(); x8.translate(128,512); x8.rotate(-Math.PI/2);
@@ -3040,21 +3044,27 @@ function updateSay(dt){
       const f2=new THREE.Mesh(new THREE.ConeGeometry(0.9,4.2,10,1,true),new THREE.MeshBasicMaterial({color:0xffc23a,toneMapped:false,transparent:true,opacity:0.9,depthWrite:false}));
       f2.rotation.x=Math.PI; f2.position.y=-2.2; fire.add(f2);
       fire.visible=false; STH.fire=fire;
+      // FB46-4: НАСТОЯЩИЙ источник света из попы (фидбек «нормальный источник света —
+      // из попы летящей ракеты»). Свет ВСЕГДА в сцене (число светов константно — иначе
+      // recompilляция шейдеров на каждом видимости); в покое intensity=0, позиция
+      // синхронизируется каждый кадр в updateStarhaven.
+      const eng=new THREE.PointLight(0xff8a3a,0,85,1.7);
+      eng.position.set(759,RKB-2.6,22); scene.add(eng); STH.eng=eng;
       const pool=new THREE.Mesh(new THREE.CircleGeometry(11,24).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0xff8a3a,transparent:true,opacity:0,blending:THREE.AdditiveBlending,depthWrite:false}));
       pool.position.set(759,Y+0.12,22); pool.userData.noHit=true; scene.add(pool); STH.pool=pool;   // ФБ35: зарево под ракетой на burn/landing
-      STH.rocket=rocket; }
-    // --- прожектора площадки ---
-    STH.spotsMat=new THREE.MeshBasicMaterial({color:0xbfe6ff,transparent:true,opacity:0.16,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});
+      STH.rocket=rocket;
+      // FB46-3: коллайдеры ракеты (фидбек «застрять в текстурах»): БЕЗ них в корпус можно
+      // было ВОЙТИ, и камера третьего лица зарывалась в белый борт. Корпус + два бустера.
+      // Посадка: гейт boardB глушит физику — ps пишет boardTween; всадник: carry-хук
+      // синкает ps каждый кадр; высадка (762,26) — ВНЕ rects корпуса (z25.5+r).
+      colliderRects.push({x0:755.5,z0:18.5,x1:762.5,z1:25.5,h:Y+26},
+        {x0:753.1,z0:20.6,x1:755.9,z1:23.4,h:Y+19},
+        {x0:762.1,z0:20.6,x1:764.9,z1:23.4,h:Y+19}); }
+    // --- прожектора площадки: FB46-4 конусы УБРАНЫ (фидбек «дурацкие конусы») —
+    // мачты+головы остались декором; свет у ракеты даёт ЕЁ ХВОСТ (STH.eng) ---
     for(const [sxp,szp] of [[748.6,11.6],[769.4,11.6],[748.6,32.4],[769.4,32.4]]){
       pr2.push(CYL(0.09,0.12,4.6,7).translate(sxp,Y+2.3,szp));   // ФБ35: мачты прожекторов
       lt2.push(mkBox(0.7,0.5,0.5,sxp,Y+4.7,szp,1,1,false));   // ФБ35: головы прожекторов (эмиссия)
-      const cone=new THREE.Mesh(new THREE.CylinderGeometry(0.12,2.2,1,10,1,true),STH.spotsMat);   // ФБ35-B: радиус 4.6→3.0 — широкие конусы давали огромные белые плоскости
-      const from=new THREE.Vector3(sxp,Y+4.7,szp), to=new THREE.Vector3(759,2.5,22);
-      const dir=to.clone().sub(from);
-      cone.scale.y=dir.length();   // ФБ35: единичный конус растянут ТОЧНО мачта->подножие (было 30 м мимо цели — «лучи выходят из ракеты»)
-      cone.position.copy(from).add(dir.clone().multiplyScalar(0.5));
-      cone.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),dir.normalize());
-      scene.add(cone); STH.spots.push(cone);
     }
     // --- пассажирский шаттл ФБ33 (771,36) ---
     { const sh=new THREE.Group(); sh.position.set(771,Y,36); scene.add(sh);
@@ -3194,7 +3204,7 @@ function updateSay(dt){
     { const bar=new THREE.Mesh(new THREE.BoxGeometry(9.5,0.14,0.14),sthRed); bar.position.set(4.75,0,0); boomG.add(bar); }
     const sthBoomCol={x0:725.3,z0:75.85,x1:735.2,z1:76.15,h:1.6,open:false};   // ФИКС 04b: поперёк следа
     colliderRects.push(sthBoomCol);
-    STH.gate={open:false,k:0,arm:boomG,col:sthBoomCol,openedAt:0};
+    STH.gate={open:false,k:0,arm:boomG,col:sthBoomCol,openedAt:0,manual:false};   // AUDIT: manual — в РУЧНОМ режиме авто-логика шлагбаум не трогает
     pr2.push(CYL(0.09,0.11,2.6,7).translate(721.6,1.3,83.6));   // ФБ36: шлагбаум №2 — пилон восточного прохода
     const boom2G=new THREE.Group(); boom2G.position.set(721.6,1.25,83.6); scene.add(boom2G);
     { const bar2=new THREE.Mesh(new THREE.BoxGeometry(0.14,0.14,6.6),sthRed); bar2.position.set(0,0,3.3); boom2G.add(bar2); }
@@ -3232,12 +3242,12 @@ function updateSay(dt){
     addMerged(pr2,poleMat,true);
     addMerged(mk2,markYMat,false);
     addMerged(lt2,sthScreen,false);
-    addMerged(nn2,neonMats[2],false);
     addMerged(pkB,sthConc,true);   // ФБ35: асфальт парковки
     addMerged(whlB,stdMat(0x14161a,0.7),true);   // ФБ36: колёса парковочных тачек
     addMerged(glsB,stdMat(0x27384a,0.15),true);   // ФБ36: лобовые
     // ================= ЛОГИКА: цикл взлёта + E-ветка =================
-    STH.st='idle'; STH.t=0; STH.arm=0; STH.smkT=0; STH.roar=null; STH.boardKey='';
+    STH.st='idle'; STH.t=0; STH.arm=0; STH.smkT=0; STH.smkA=0; STH.roar=null; STH.boardKey='';   // FB46: smkA — дым набора высоты
+    sthRedraw('idle');   // idle-табло рисуется сразу: без этого канвас чёрный до первого авто-запуска (40 с)
     function sthRedraw(key){
       STH.boardKey=key;
       const bb=window.__sthBoard; if(!bb) return;
@@ -3283,11 +3293,14 @@ function updateSay(dt){
     function updateStarhaven(dt,now){
       const gE=CL(1-skyMat.uniforms.dayAmt.value+skyMat.uniforms.sunsetAmt.value*0.25,0,1);   // glE — локальная frame, тут своя формула (13:357)
       for(const rv of STH.radars) rv.rotation.y+=dt*0.8;
-      STH.spotsMat.opacity=0.02+gE*0.06;   // ФБ35-C: ещё тише — 0.16 ночью всё равно давало огромные серые плоскости в кадре
+      // FB46-4: конусы прожекторов убраны — spotsMat больше нет
       STH.pool.material.opacity=(STH.st==='burn')?0.18:((STH.st==='landing')?0.15:0);
       const bop=0.25+0.5*Math.max(0,Math.sin(now*0.004));
       for(const bc of STH.beacons) bc.material.opacity=bop;
       const p3=playerState, rk=STH.rocket, d=Math.hypot(p3.x-759,p3.z-22);   // ФБ33: площадка (759,22)
+      // FB46-4: хвостовой свет — позиция за ракетой каждый кадр; интенсивность по фазам
+      STH.eng.position.set(759,rk.position.y-2.6,22);
+      STH.eng.intensity=0;
       if(STH.st==='idle'){
         if(!STH.t) STH.t=now;
         if(now-STH.t>40000&&!STH.ride&&!STH.boarding){ STH.st='count'; STH.t=now; sthRedraw('count'); }
@@ -3302,14 +3315,24 @@ function updateSay(dt){
         rk.position.y=RKB+0.5*4.6*tt*tt;
         STH.fire.scale.set(1.5,1.5*(0.9+0.3*Math.sin(now*0.05)),1.5);   // D: факел крупнее — с земли не читался
         STH.smkT-=dt;
-        if(STH.smkT<=0){ STH.smkT=0.16;
-          spawnSmoke(759+R(-1,1),22+R(-1,1),R(-0.6,0.6),R(-0.6,0.6),false,rk.position.y+2); }
+        if(STH.smkT<=0){ STH.smkT=0.05;   // FB46-4: МНОГО дыма — наземное кольцо + хвостовая колонна, жизни х2.4
+          const a1=R(0,6.283), r1=2.2+R(0,2.2);
+          spawnSmoke(759+Math.cos(a1)*r1,22+Math.sin(a1)*r1,Math.cos(a1)*6,Math.sin(a1)*6,false,2.3,2.4);
+          spawnSmoke(759+R(-1.6,1.6),22+R(-1.6,1.6),R(-0.8,0.8),R(-0.8,0.8),false,rk.position.y+1.5,2.4); }
+        STH.eng.intensity=CL(tt/1.1,0,1)*(3.1+0.5*Math.sin(now*0.031)+0.28*Math.sin(now*0.073));   // FB46-4: хвост
         sthRoar(CL(1-d/240,0,1)*0.5);
         shake=Math.min(1.1,shake+dt*1.3*CL(1-d/180,0,1));
-        if(now-STH.t>9000){ STH.st='away'; STH.t=now; STH.fire.visible=false; sthRedraw('away'); }
+        if(now-STH.t>9000){ STH.st='away'; STH.t=now; sthRedraw('away'); }   // FB46: факел НЕ гасим на переходе — шлейф подъёма
       } else if(STH.st==='away'){
         const tt=(now-STH.t)/1000;
-        if(tt<4) rk.position.y+=dt*35*(1-tt/4);
+        if(tt<4){ rk.position.y+=dt*35*(1-tt/4);
+          // FB46-4: набор высоты — факел, дым из хвоста, затухающий свет
+          STH.fire.scale.set(1.3,1.3*(0.9+0.3*Math.sin(now*0.05)),1.3);
+          STH.eng.intensity=(1-tt/4)*(3.0+0.4*Math.sin(now*0.03));
+          STH.smkA-=dt;
+          if(STH.smkA<=0){ STH.smkA=0.05;   // FB46-4: дым набора высоты — гуще и дольше
+            spawnSmoke(759+R(-1.5,1.5),22+R(-1.5,1.5),R(-0.7,0.7),R(-0.7,0.7),false,rk.position.y-1,2.0); }
+        }
         if(tt>=4&&rk.visible&&!STH.ride) rk.visible=false;
         sthRoar(0.0001);
         { const secA=Math.ceil((110000-(now-STH.t))/1000); if('away'+secA!==STH.boardKey) sthRedraw('away'+secA); }   // ФБ36: тик отсчёта
@@ -3321,8 +3344,11 @@ function updateSay(dt){
         rk.position.y=260+(RKB-260)*k*k;
         STH.fire.scale.set(1.1,1.1*(0.7+0.25*Math.sin(now*0.045)),1.1);
         STH.smkT-=dt;
-        if(STH.smkT<=0){ STH.smkT=0.18;
-          spawnSmoke(759+R(-1,1),22+R(-1,1),R(-0.8,0.8),R(-0.8,0.8),false,rk.position.y+1); }
+        if(STH.smkT<=0){ STH.smkT=0.05;   // FB46-4: МНОГО дыма — ретро-кольцо + колонна, жизни х2.4
+          const a2=R(0,6.283), r2=2.2+R(0,2.2);
+          spawnSmoke(759+Math.cos(a2)*r2,22+Math.sin(a2)*r2,Math.cos(a2)*5,Math.sin(a2)*5,false,2.3,2.4);
+          spawnSmoke(759+R(-1.6,1.6),22+R(-1.6,1.6),R(-0.8,0.8),R(-0.8,0.8),false,rk.position.y+1,2.4); }
+        STH.eng.intensity=2.6+0.4*Math.sin(now*0.027);   // FB46-4: хвост на посадке
         sthRoar(CL(1-d/240,0,1)*0.42);
         shake=Math.min(1.1,shake+dt*1.1*CL(1-d/180,0,1));
         { const secL=Math.ceil((14000-(now-STH.t))/1000); if('land'+secL!==STH.boardKey) sthRedraw('land'+secL); }   // ФБ36: тик отсчёта посадки
@@ -3362,15 +3388,17 @@ function updateSay(dt){
       const v=(driving&&driving.type!=='heli')?driving:null;
       const gx=v?v.g.position.x:playerState.x, gz=v?v.g.position.z:playerState.z;
       const dg=Math.min(Math.hypot(gx-729,gz-75),Math.hypot(gx-722.5,gz-87));   // ФБ36: №2 у прохода парковки — авто-open и по нему
-      if(!g.open){
-        if(v&&dg<13) g.open=true;            // машины <13 м (прецедент HOME 04:844)
-        else if(!v&&dg<6) g.open=true;       // пешеходы <6 м
-      }
-      if(g.open&&!g._was) g.openedAt=now;
-      g._was=g.open;
-      if(g.open&&g.k>0.95&&now-(g.openedAt||0)>6000){
-        const near=(v&&dg<16)||(!v&&dg<8);
-        if(!near) g.open=false;
+      if(!g.manual){   // AUDIT: РУЧНОЙ режим (E-тумблер в starhavenInteract) — авто-открытие/авто-закрытие НЕ перебивают ручное состояние; было: E-зона (3.2/2.6 м) внутри авто-open (6 м) — тумблер перекрывался авто-логикой на следующем же кадре
+        if(!g.open){
+          if(v&&dg<13) g.open=true;            // машины <13 м (прецедент HOME 04:844)
+          else if(!v&&dg<6) g.open=true;       // пешеходы <6 м
+        }
+        if(g.open&&!g._was) g.openedAt=now;
+        g._was=g.open;
+        if(g.open&&g.k>0.95&&now-(g.openedAt||0)>6000){
+          const near=(v&&dg<16)||(!v&&dg<8);
+          if(!near) g.open=false;
+        }
       }
       const tgt=g.open?1:0;
       if(g.k!==tgt){ g.k=CL(g.k+(tgt?1:-1)*dt*1.7,0,1); g.arm.rotation.z=g.k*1.35; }   // ФИКС 04b: bar по +x — подъём rotation.z
@@ -3433,11 +3461,11 @@ function updateSay(dt){
         return true;
       }
       if(Math.hypot(p.x-729,p.z-75)<3.2&&p.y<6){
-        c.gate.open=!c.gate.open; showMsg(c.gate.open?'ШЛАГБАУМ ОТКРЫТ':'ШЛАГБАУМ ЗАКРЫТ',2);
+        c.gate.manual=!c.gate.manual; showMsg(c.gate.manual?'ШЛАГБАУМ · РУЧНОЙ РЕЖИМ — АВТО ОТКЛЮЧЁН':'ШЛАГБАУМ · АВТОРЕЖИМ',2);   // AUDIT: было open=!open — тумблер мгновенно перебивался авто-open; E переключает РУЧНОЙ режим (гейт в updateStarhavenGate)
         return true;
       }
       if(Math.hypot(p.x-722.9,p.z-87)<2.6&&p.y<6){   // ФБ36: E у шлагбаума №2 — тот же гейт
-        c.gate.open=!c.gate.open; showMsg(c.gate.open?'ШЛАГБАУМ ОТКРЫТ':'ШЛАГБАУМ ЗАКРЫТ',2);
+        c.gate.manual=!c.gate.manual; showMsg(c.gate.manual?'ШЛАГБАУМ · РУЧНОЙ РЕЖИМ — АВТО ОТКЛЮЧЁН':'ШЛАГБАУМ · АВТОРЕЖИМ',2);   // AUDIT: тот же РУЧНОЙ режим, что и у шлагбаума №1
         return true;
       }
       return false;
@@ -3834,7 +3862,8 @@ function updateWild(dt,now){
 // Замер кадра 2026-12-11 (temp/prof_frame): педы — ГЛАВНАЯ статья ночью (~800 draw
 // calls из 1626, ~2.4 мс кадра). Части тел щелятся по 9 ОБЩИМ геометциям
 // (torsoGeo/torsoGeoF/headGeo/hairGeo/legGeo/armGeo/breastGeo/hairLongGeo/bikiniBottomGeo)
-// -> 18 InstancedMesh (9 геометрий x 2 корзины теней A/B по флагу p.sh <25м).
+// -> InstancedMesh (9 геометрий x 2 корзины теней A/B по флагу p.sh <25м x бакеты
+// видов ткани — AUDIT-A: см. комментарий внутри IIFE).
 // КАК РАБОТАЕТ: каноничные меши педов прячутся (visible=false) КВАЖДЫЙ кадр — иначе
 // LOD-петля setPedVisible (js/08) возвращает hairM/breasts/hairLong для близких педов.
 // Рендер идёт инстансами (мировые матрицы composing'ом из ЖИВЫХ локальных трансформов
@@ -3856,33 +3885,44 @@ const PEDR=(function(){
   const GEOS=[torsoGeo,torsoGeoF,headGeo,hairGeo,legGeo,armGeo,breastGeo,hairLongGeo,bikiniBottomGeo];
   const SLOT=new Map(); for(let i=0;i<GEOS.length;i++) SLOT.set(GEOS[i],i);
   const LODGEO=new Set([hairGeo,breastGeo,hairLongGeo]);   // direct-дети из LOD-списка (>45м не рисуем)
-  const ROUGH=[0.85,0.85,0.9,0.9,0.9,0.85,0.85,0.9,0.5];   // шероховатость по типу част (торс/голова/волокно/бики)
   const CAP_A=320, CAP_B=800;   // A: педы <25м (тень); B: 25..100м. Ноги/руки x2 инстанса на педа
-  const meshes=[];   // [slot][0=A тень,1=B] -> InstancedMesh
+  // AUDIT-A (вариант A): БАКЕТЫ ПО ТИПУ ТКАНИ. Было: материал на слот с map:detailTex —
+  // PBR-ткани fabMat (skin/hair) и узоры ФБ39 (clothMat) на толпе не рендерились
+  // (instanceColor переносит только .color-тинт). Теперь каждый вид ткани
+  // (fab:skin/fab:hair/cloth:<узор>/std) — свой InstancedMesh с материалов, склонированного
+  // из источника пула (color->белый; тинт по-прежнему instanceColor — все свапы банд/
+  // копов/курьеров подхватываются). Бакеты ЛЕНИВЫЕ (первый инстанс), пустые скрыты
+  // (count=0 — draw calls не жгут). Маршрутизация — по ТЕКУЩЕМУ m.material каждый кадр.
+  const BUCKETS=new Map();   // 'slot|basket|kind' -> InstancedMesh
+  const SRCMAT=new Map();    // kind -> источник для клона (первый увиденный; color не важен — белится)
+  const KINDM=new Map();     // material -> kind (объекты пула стабильны — кэш)
+  function pedrKind(m){
+    if(!m) return 'std';
+    let k=KINDM.get(m);
+    if(k===undefined){ k=(m.userData&&m.userData.pedrKind)||'std'; KINDM.set(m,k); }
+    return k;
+  }
+  function getBUCK(slot,sh,kind,dbl){
+    const key=slot+'|'+sh+'|'+kind;
+    let im=BUCKETS.get(key);
+    if(!im){
+      const cap=(sh?CAP_B:CAP_A)*dbl;
+      const bm=SRCMAT.get(kind).clone(); bm.color.setHex(0xffffff);   // тинт — instanceColor
+      im=new THREE.InstancedMesh(GEOS[slot],bm,cap);
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(cap*3),3);   // ПРЕД-аллокация
+      im.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      im.count=0; im.frustumCulled=false; im.castShadow=!sh;
+      im.userData.noHit=true;   // noHit: в рейкаст-списки не попасть; пед ищется по скрытому оригиналу
+      scene.add(im); BUCKETS.set(key,im);
+    }
+    return im;
+  }
   let init=false;
   const stats={a:0,b:0,skip:0,of:0};
   const _mg=new THREE.Matrix4(), _me=new THREE.Matrix4(), _mp=new THREE.Matrix4(), _m=new THREE.Matrix4();
   const _s1=new THREE.Vector3(1,1,1), _col=new THREE.Color();
-
-  function mkIM(geo,rough,cap,shadow){
-    const mat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:rough,metalness:0,map:detailTex,normalMap:detailNrm});   // ФБ21: рельеф у ИНСТАНС-педов — каноничные части рисуются через PEDR, до stdMat им дело не доходит
-    const im=new THREE.InstancedMesh(geo,mat,cap);
-    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    im.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(cap*3),3);   // ПРЕД-аллокация: ленивая в setColorAt создала бы Float32Array(3*count=0)
-    im.instanceColor.setUsage(THREE.DynamicDrawUsage);
-    im.count=0; im.frustumCulled=false; im.castShadow=shadow;
-    im.userData.cap=cap; im.userData.noHit=true;   // noHit: в рейкаст-списки (smallTargets) не попасть; пед ищется по скрытому оригиналу
-    scene.add(im);
-    return im;
-  }
-  function pedrInit(){
-    if(init) return; init=true;
-    for(let s=0;s<GEOS.length;s++){
-      const dbl=(GEOS[s]===legGeo||GEOS[s]===armGeo)?2:1;   // ноги/руки — по 2 инстанса на педа (legL+legR)
-      meshes[s]=[mkIM(GEOS[s],ROUGH[s],CAP_A*dbl,true),mkIM(GEOS[s],ROUGH[s],CAP_B*dbl,false)];
-    }
-  }
-  // ленивый дескриптор: каноничные меши педа (direct-дети + pivot-дети ног/рук). Строится ОДИН раз
+  // ленивый дескриптор: каноничные меши педов (direct-дети + pivot-дети ног/рук). Строится ОДИН раз
   // на педа (p._pedr); рантайм-спавны (driverFlee/кордон) получают его при первой встрече.
   function pedrBuild(p){
     const g=p.g, parts=p.parts, D={ok:false,direct:[],pivots:[]};
@@ -3901,8 +3941,8 @@ const PEDR=(function(){
     return D.ok?D:null;
   }
   function frame(){
-    pedrInit();
-    for(let s=0;s<9;s++){ meshes[s][0].count=0; meshes[s][1].count=0; }
+    init=true;
+    for(const im of BUCKETS.values()) im.count=0;
     stats.a=0; stats.b=0; stats.skip=0; stats.of=0;
     const px=playerState.x, pz=playerState.z;
     for(let i=0;i<peds.length;i++){
@@ -3911,7 +3951,7 @@ const PEDR=(function(){
       if(!p.g.visible||!p.g.parent) continue;    // не в сцене / скрыт (далеко >100м) — рендера нет
       if(p._pedr===undefined) p._pedr=pedrBuild(p);
       const D=p._pedr; if(!D){ stats.skip++; continue; }
-      const sh=p.sh?0:1;                         // корзина теней: p.sh (проставляет setPedShadow по порогу 25м)
+      const sh=p.sh?0:1;                         // корзина теней: p.sh (порог 25м)
       const dx=p.g.position.x-px, dz=p.g.position.z-pz;
       const far=dx*dx+dz*dz>2025;                // LOD >45м — мелочь (волосы/грудь/руки) не инстансим
       _mg.compose(p.g.position,p.g.quaternion,p.g.scale);
@@ -3920,27 +3960,32 @@ const PEDR=(function(){
         if(e.lod&&far){ m.visible=false; continue; }   // LOD: спрятать, не инстансить
         _me.compose(m.position,m.quaternion,m.scale);
         _m.multiplyMatrices(_mg,_me);
-        const im=meshes[e.slot][sh];
-        if(im.count<im.userData.cap){ im.setMatrixAt(im.count,_m); _col.copy(m.material.color); im.setColorAt(im.count,_col); im.count++; m.visible=false; if(sh)stats.b++; else stats.a++; }
-        else { m.visible=true; stats.of++; }   // ПЕРЕПОЛНЕНИЕ: не прятать — дорендеривается обычным мешем (fallback, без «бесголовых» педов)
+        const kind=pedrKind(m.material);
+        if(!SRCMAT.has(kind)) SRCMAT.set(kind,m.material);
+        const dbl=(e.slot===4||e.slot===5)?2:1;   // ноги/руки — по 2 инстанса на педа
+        const im=getBUCK(e.slot,sh,kind,dbl);
+        if(im.count<im.instanceMatrix.count){ im.setMatrixAt(im.count,_m); _col.copy(m.material.color); im.setColorAt(im.count,_col); im.count++; m.visible=false; if(sh)stats.b++; else stats.a++; }
+        else { m.visible=true; stats.of++; }   // ПЕРЕПОЛНЕНИЕ: не прятать — дорендеривается обычным мешем (fallback)
       }
       for(let k=0;k<D.pivots.length;k++){
         const e=D.pivots[k], m=e.mesh;
         if(e.lod&&far){ m.visible=false; continue; }
         _mp.compose(e.piv.position,e.piv.quaternion,_s1);   // pivot без масштаба; меш в нуле pivot'а
         _m.multiplyMatrices(_mg,_mp);
-        const im=meshes[e.slot][sh];
-        if(im.count<im.userData.cap){ im.setMatrixAt(im.count,_m); _col.copy(m.material.color); im.setColorAt(im.count,_col); im.count++; m.visible=false; if(sh)stats.b++; else stats.a++; }
+        const kind=pedrKind(m.material);
+        if(!SRCMAT.has(kind)) SRCMAT.set(kind,m.material);
+        const dbl=(e.slot===4||e.slot===5)?2:1;
+        const im=getBUCK(e.slot,sh,kind,dbl);
+        if(im.count<im.instanceMatrix.count){ im.setMatrixAt(im.count,_m); _col.copy(m.material.color); im.setColorAt(im.count,_col); im.count++; m.visible=false; if(sh)stats.b++; else stats.a++; }
         else { m.visible=true; stats.of++; }
       }
     }
-    for(let s=0;s<9;s++) for(let b=0;b<2;b++){
-      const im=meshes[s][b];
-      im.visible=im.count>0;   // count=0 (нет видимых педов) — спрятать меш: пустые инстансы не жгут draw calls (пригород/день)
+    for(const im of BUCKETS.values()){
+      im.visible=im.count>0;   // пустой бакет — спрятать: draw calls не жжёт
       if(im.count>0){ im.instanceMatrix.needsUpdate=true; im.instanceColor.needsUpdate=true; }
     }
   }
-  return {frame:frame, stats:function(){return stats;}, meshes:function(){return meshes;}, inited:function(){return init;}};
+  return {frame:frame, stats:function(){return stats;}, meshes:function(){return Array.from(BUCKETS.values());}, inited:function(){return init;}};
 })();
 
 // =====================================================================
