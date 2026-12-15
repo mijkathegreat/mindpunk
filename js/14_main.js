@@ -112,7 +112,7 @@ function frame(){
         '\ndraw calls '+ri.render.calls+'   tri '+ri.render.triangles+
         '\npeds near '+activePeds.length+'   shadow 2048->'+sun.shadow.mapSize.x+
         '\ngeoms '+ri.memory.geometries+'   tex '+ri.memory.textures; }
-    if(now>qHoldUntil){
+    if(!WARM.on&&now>qHoldUntil){   // ФБ48-3: прогревочные кадры (медленные) адаптивное качество не роняют
       if(f<40 && qLevel<Q_STEPS.length-1){ qLevel++; applyQuality(); qHoldUntil=now+7000; }
       else if(f>=58 && qLevel>0){ qLevel--; applyQuality(); qHoldUntil=now+20000; }
     }
@@ -1635,7 +1635,7 @@ function frame(){
     camera.fov=PHOTO.fov; camera.updateProjectionMatrix();
   }
   renderFrame(glE);   // единый вывод кадра: ночью/в сумерках — со свечением (BLOOM), днём — напрямую
-  requestAnimationFrame(frame);
+  if(!WARM.on) requestAnimationFrame(frame);   // ФБ48-3: в прогреве кадрами рулит warmStep (двойной цикл запрещён)
 }
 // ============================================================
 // ДИНАМИЧЕСКИЙ СЛОЙ КАРТЫ — общий для угловой миникарты и большой карты (M):
@@ -1946,7 +1946,26 @@ function drawMapDynamic(g,size,src,cxm,czm,mapR,labels){
 // загрузчика): compile() при денных настройках и при форснутых ночных, затем
 // возврат. frame() не дёргаем (он сам вешает rAF — двойной цикл).
 // ============================================================
-(function prewarmNight(){
+// ФБ48-3 ПРОГРЕВ НА ЗАГРУЗКЕ — пункт «16/16» (фидбек «дико лагает весь первый
+// день, сделай прогревы»): замер temp/probe_fps_day.py — число шейдерных программ
+// растёт 150 -> 217 УЖЕ В ИГРЕ (пики на закате и ночью), а геометрии/текстуры
+// дальних кварталов грузятся в GPU при первом появлении в кадре. compile() это не
+// покрывает (только программы, без загрузки буферов). Теперь за экраном загрузки:
+//  (1) прежний ФБ41-3 (compile день + форсированная ночь);
+//  (2) ПРОКАТ СУТОК: 8 РЕАЛЬНЫХ кадров frame() со сдвинутым startTime (рассвет ->
+//      день -> закат -> ночь -> предрассвет -> утро) — все состояния дня, включая
+//      ночную подсветку, гоняются настоящим кодом кадра; WARM.on гасит самоподписку
+//      frame() (двойной цикл запрещён) и адаптивное качество;
+//  (3) ОБЗОРНЫЙ ПРОГОН: город целиком из верхней камеры в клочок 16x16 пикселей
+//      (scissor) в день/закат/ночь — каждый меш рисуется хотя бы раз => все
+//      геометрии/текстуры уходят в GPU, все программы компилируются ДО первого кадра.
+// startTime в конце восстанавливается (прокат ровно по кругу — время суток то же),
+// бюджет 9 с (потом — сразу в игру), экран загрузки гаснет по готовности.
+const WARM={on:false};
+(function prewarmAll(){
+  const t0=performance.now(), base=startTime;
+  const lbl=document.getElementById('bootlbl'), fill=document.getElementById('bootfill');
+  const say=function(s,p){ if(lbl) lbl.textContent='16/16 · ПРОГРЕВ ГРАФИКИ · '+s; if(fill) fill.style.width=p+'%'; };
   try{
     if(renderer.compile) renderer.compile(scene,camera);
     carEnvFrame(1.0);
@@ -1956,9 +1975,38 @@ function drawMapDynamic(g,size,src,cxm,czm,mapR,labels){
     for(const L of lampAllLights) if(L.intensity===0.8) L.intensity=0;
     carEnvFrame(0.0);
   }catch(e){ /* преднагрев не обязателен для игры */ }
+  const ov=new THREE.PerspectiveCamera(72,16/9,1,1400);
+  ov.position.set(CX,430,CZ+2); ov.lookAt(CX,0,CZ); ov.updateMatrixWorld();
+  const vp=new THREE.Vector4(), sc=new THREE.Vector4();
+  function overview(){   // весь город с высоты 430 м в клочок 16x16: пиксели не важны, важны draw calls
+    renderer.getViewport(vp); renderer.getScissor(sc);
+    const st=renderer.getScissorTest();
+    renderer.setViewport(0,0,16,16); renderer.setScissor(0,0,16,16); renderer.setScissorTest(true);
+    renderer.render(scene,ov);
+    renderer.setScissorTest(st); renderer.setScissor(sc); renderer.setViewport(vp);
+  }
+  // смещения старта, мс: t = 0 / 0.2 / 0.45 / 0.517 (закат) / 0.6 (ночь) / 0.8 / 0.9 (предрассвет) / 1.0
+  const STAMPS=[0,12000,27000,31000,36000,48000,54000,60000];
+  const OVPASS={12000:1,31000:1,36000:1};   // обзорный прогон: день / закат / ночь
+  let k=0;
+  function finish(){
+    startTime=base; WARM.on=false; qHoldUntil=performance.now()+4000;
+    if(window.__bootDone) setTimeout(window.__bootDone,80);   // FB43: экран гаснет по готовности
+    requestAnimationFrame(frame);
+  }
+  function warmStep(){
+    try{
+      const st=STAMPS[k];
+      startTime=base-st; WARM.on=true; frame(); WARM.on=false;   // один настоящий кадр этого времени суток
+      if(OVPASS[st]) overview();
+      say('СУТКИ '+Math.round(st/600)+'% · '+ (k+1)+'/'+STAMPS.length, 90+Math.round((k+1)/STAMPS.length*10));
+    }catch(e){ startTime=base; finish(); return; }   // прогрев не обязателен для игры
+    k++;
+    if(k>=STAMPS.length||performance.now()-t0>9000) finish(); else requestAnimationFrame(warmStep);
+  }
+  say('СТАРТ',90);
+  requestAnimationFrame(warmStep);
 })();
-if(window.__bootDone) setTimeout(window.__bootDone,80);   // FB43: загрузочный экран гаснет по ПЕРВОМУ кадру игры
-requestAnimationFrame(frame);
 
 // ?pose=1 — режим фотосессии для отладки моделей: игрок невидим, камера
 // каждый кадр ставится из window.__poseCam {pos,tgt,fov}. На игру не влияет.
