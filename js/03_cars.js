@@ -360,6 +360,7 @@ for(const k in CARMETA){ const m=CARMETA[k];
                  wp:m.wp, roof:m.roof, side:m.side, L:m.L, W:m.W, H:m.H,
                  sc:m.sc, wheel:m.wheel};   // FB45-4: были потеряны — колёса шли по fallback
   if(m.wr!==undefined){ CAR_MODELS[k].wr=m.wr; CAR_MODELS[k].ww=m.ww; }   // ФБ48-9: истинные колёса кита race (CARMETA.wr/ww); у прочих полей нет   // ФБ48-9: истинные колёса кита race (CARMETA.wr/ww); у прочих полей нет
+  if(m.nt) CAR_MODELS[k].noTail=true;   // ФБ49-1: у болида нет стоп-сигнала — фолбэк-панель фонарей (FB43-4) не ставится
   CAR_SHARED_GEO.add(geo);
   if(gl) CAR_SHARED_GEO.add(gl); if(lf) CAR_SHARED_GEO.add(lf); if(lr) CAR_SHARED_GEO.add(lr); if(pl) CAR_SHARED_GEO.add(pl);
 }
@@ -388,7 +389,7 @@ function carModelAdd(M,g,mat){
   // заднего торца (пояс -> низ заднего окна), светлые полосы на носу
   if(!M.lfGEO) for(const s of [-1,1]){ const lamp=new THREE.Mesh(lampBlockGeo,headLampMat);
     lamp.scale.set(0.06,0.13,0.46); lamp.position.set(M.L*0.5-0.04,0.5,s*(M.W*0.5-0.34)); g.add(lamp); }
-  if(!M.lrGEO){
+  if(!M.lrGEO&&!M.noTail){   // ФБ49-1: noTail (болид) — фолбэк НЕ ставится: стоп-сигнала у него нет вовсе (красные кормовые ячейки ушли в Body)
     // FB45-4: планка ПО изгибу задней двери (fb44_tail2.py), нормаль НАЗАД:
     // rot.z = наклон_двери + π/2 (прежняя планка лежала «лицом вверх» — сзади
     // видна лишь тонкая грань, «оптики нет»). Дверь изогнута — ДВА сегмента:
@@ -1196,14 +1197,10 @@ const showCar=(function(){
   limeMat.userData.bodyFlag=true;   // СТО: кузов для перекраски (материал у шоу-кара личный, не из пула)
   carModelAdd(M,g,limeMat);
   const wheels=(WHEELS_PROC?procWheelsFrom:carWheelsFrom)(M,g);
-  // Конусы света фар (фикс «у нашей машины нет конусов от света фар»): те же
-  // beamGeo/beamMat, что у трафика/копов; реестр allBeams — ночной гейт 14_main
-  // переключит visible автоматически
-  const hl0=M.L*0.5+0.3;
-  for(const zz of [0.55,-0.55]){
-    const beam=new THREE.Mesh(beamGeo,beamMat); beam.position.set(hl0+3.5,0.7,zz); beam.userData.noHit=true; beam.userData.pCar=1;   // ФБ13: конус СВОЕЙ машины — следует за тумблером F (playerLightsOn), гейт 14_main
-    g.add(beam); allBeams.push(beam);
-  }
+  // ФБ49-2: КОНУСОВ У МАШИНЫ ИГРОКА БОЛЬШЕ НЕТ (фидбек «убери конусы у машины
+  // игрока. Только нормальный свет»): аддитивные beam-меши убраны — свет только
+  // реальным SpotLight (headLights[0], форс в 14_main) + эмиссия оптики. Эмбиентные
+  // beam-конусы остались у трафика/копов (ночной гейт beamOn, 14_main).
   const {bg,doorL,doorR}=tuneCarBody(g,-0.425,limeMat,M.side+0.03);
   const X=228, Z=214.2;                    // у бордюра напротив входа (дорога 201–215)
   g.position.set(X,0,Z); g.rotation.y=0;   // мордой на +X
@@ -1221,14 +1218,10 @@ function makeCoupeCar(){
   const M=CAR_MODELS.sedan_sports;   // KITBACK: силуэт кита sedan_sports
   const g=new THREE.Group();
   carModelAdd(M,g,coupeMat);
-  // Конусы света фар (фикс «у нашей машины нет конусов от света фар»): те же
-  // beamGeo/beamMat, что у трафика/копов; реестр allBeams — ночной гейт 14_main
-  // переключит visible автоматически
-  const hl0=M.L*0.5+0.3;
-  for(const zz of [0.55,-0.55]){
-    const beam=new THREE.Mesh(beamGeo,beamMat); beam.position.set(hl0+3.5,0.7,zz); beam.userData.noHit=true; beam.userData.pCar=1;   // ФБ13: конус СВОЕЙ машины — следует за тумблером F (playerLightsOn), гейт 14_main
-    g.add(beam); allBeams.push(beam);
-  }
+  // ФБ49-2: КОНУСОВ У МАШИНЫ ИГРОКА БОЛЬШЕ НЕТ (фидбек «убери конусы у машины
+  // игрока. Только нормальный свет»): аддитивные beam-меши убраны — свет только
+  // реальным SpotLight (headLights[0], форс в 14_main) + эмиссия оптики. Эмбиентные
+  // beam-конусы остались у трафика/копов (ночной гейт beamOn, 14_main).
   const {bg,doorL,doorR}=tuneCarBody(g,-0.45,coupeMat,M.side+0.03);
   const wheels=(WHEELS_PROC?procWheelsFrom:carWheelsFrom)(M,g);
   const X=180.6, Z=182.4;                 // второй слот в боксе СТО (шоу-кар — у Mindbox)
