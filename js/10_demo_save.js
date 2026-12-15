@@ -1222,7 +1222,7 @@ addEventListener('keydown',e=>{ initAudio(); keys[e.code]=true;
     else if(dn===0) ELEV.selectKey(ELEV.lv-1);   // 0 — крыша (офисный лифт)
   }
   if(e.code==='KeyF'){   // пешком — фонарик, в машине — свои фары (фидбек: кнопка как у фонарика)
-    if(driving&&driving.type!=='heli'){ playerLightsOn=!playerLightsOn; showMsg(playerLightsOn?'ФАРЫ: ВКЛ':'ФАРЫ: ВЫКЛ',1.5); }
+    if(driving&&driving.type!=='heli'){ playerLightsOn=!playerLightsOn; driving.lightsOn=playerLightsOn; showMsg(playerLightsOn?'ФАРЫ: ВКЛ':'ФАРЫ: ВЫКЛ',1.5); }   // ФБ49-2: состояние фар живёт на МАШИНЕ — покидая её, она его СОХРАНЯЕТ; посадка грузит его обратно (14_main)
     else playerState.flashOn=!playerState.flashOn;
   }
   if(e.code==='KeyV'&&!e.repeat&&!PHOTO.on){ fpOn=!fpOn; showMsg(fpOn?'ВИД: ОТ ПЕРВОГО ЛИЦА':'ВИД: ОТ ПЛЕЧА',1.5); }
