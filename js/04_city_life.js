@@ -2719,7 +2719,16 @@ function updateSay(dt){
     const sthDark=new THREE.MeshStandardMaterial({color:0x15171a,roughness:0.7});
     const sthGlass=new THREE.MeshStandardMaterial({color:0x9fc4cf,roughness:0.15,metalness:0.4,transparent:true,opacity:0.34,emissive:0x123039,emissiveIntensity:0.55,side:THREE.DoubleSide});
     const sthDoorGlass=new THREE.MeshStandardMaterial({color:0xaad4e2,roughness:0.12,metalness:0.4,transparent:true,opacity:0.5,emissive:0x2a7a94,emissiveIntensity:0.8,side:THREE.DoubleSide});   // ФБ33: створки — СВОЙ материал (фикс doorBugs #4: копланарность с фасадом делала состояние неразличимым)
-    const sthWall=new THREE.MeshStandardMaterial({color:0x7d858c,roughness:0.8,metalness:0.15});   // ФБ34: торцы терминала — СПЛОШНАЯ стена (фидбек «в стене нет выреза»: стекло 0.34 делало вход нечитаемым)
+    const sthWall=new THREE.MeshStandardMaterial({color:0x7d858c,roughness:0.8,metalness:0.15,side:THREE.DoubleSide});   // ФБ48-4c: двусторонняя — торцы видны и изнутри зала   // ФБ34: торцы терминала — СПЛОШНАЯ стена (фидбек «в стене нет выреза»: стекло 0.34 делало вход нечитаемым)
+    // ФБ48-5 (фидбек «К РАКЕТЕ зеркалит из зала»): таблички порта — плоскости DoubleSide,
+    // с тыла текст зеркален. sthSignBoth ставит вторую плоскость тем же материалом лицом
+    // НАЗАД (на 0.01 м позади): с обеих сторон читается прямо.
+    function sthSignBoth(sm){
+      const bk=new THREE.Mesh(sm.geometry,sm.material);
+      bk.position.copy(sm.position); bk.quaternion.copy(sm.quaternion);
+      bk.rotateY(Math.PI); bk.translateZ(0.01); bk.userData.noHit=true;
+      sm.userData.noHit=true; scene.add(sm); scene.add(bk); return sm;
+    }
     const sthScreen=new THREE.MeshStandardMaterial({color:0x0c2028,emissive:0x1a5a70,emissiveIntensity:0.85});
     // --- ФБ33 след-подход: L-тропа от торца h104 (712,104): восточное колено z=104 x712..729,
     // северное колено x=729 z75..104; КПП (729,75); рампа x731..746 × z70..80. Грунт плоский —
@@ -2779,10 +2788,10 @@ function updateSay(dt){
       x9.font='700 62px Arial'; x9.fillText('КОСМОПОРТ  ↑',512,204);
       const smTex=rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c9),side:THREE.DoubleSide}),'sthSign');
       const sm1=new THREE.Mesh(new THREE.PlaneGeometry(5.6,1.4),smTex);
-      sm1.position.set(664,2.6,146.5); sm1.rotation.y=-Math.PI/2; sm1.userData.noHit=true; scene.add(sm1);   // ФБ36: нормаль на запад (водитель едет на восток); π/2 зеркалил
+      sm1.position.set(664,2.6,146.5); sm1.rotation.y=-Math.PI/2; sthSignBoth(sm1);   // ФБ36: нормаль на запад (водитель едет на восток); π/2 зеркалил
       postB.push(CYL(0.09,0.12,2.6,7).translate(664,1.3,143.9), CYL(0.09,0.12,2.6,7).translate(664,1.3,149.1));
       const sm2=new THREE.Mesh(new THREE.PlaneGeometry(5.6,1.4),smTex);
-      sm2.position.set(726,2.6,110); sm2.rotation.y=-Math.PI/2; sm2.userData.noHit=true; scene.add(sm2);   // ФБ36: нормаль на запад; СДВИНУТ с (713,94) — FOOTPRINT попал ВНУТРЬ забора парковки ФБ35
+      sm2.position.set(726,2.6,110); sm2.rotation.y=-Math.PI/2; sthSignBoth(sm2);   // ФБ36: нормаль на запад; СДВИНУТ с (713,94) — FOOTPRINT попал ВНУТРЬ забора парковки ФБ35
       postB.push(CYL(0.09,0.12,2.6,7).translate(726,1.3,107.4), CYL(0.09,0.12,2.6,7).translate(726,1.3,112.6));
     }
     addMerged(concB,sthConc,true);
@@ -2820,10 +2829,12 @@ function updateSay(dt){
       faceE.position.set(770,Y,74); faceE.rotation.y=Math.PI/2; scene.add(faceE);
       const faceNShape=new THREE.Shape(); faceNShape.absarc(0,0,11.5,0,Math.PI*2,false);
       const holeG=new THREE.Path();
-      holeG.moveTo(3.0,0); holeG.lineTo(3.0,3.5); holeG.lineTo(10.0,3.5); holeG.lineTo(10.0,0); holeG.closePath();
+      // ФБ48-4: торец развёрнут на π (нормаль наружу, на север) — локальный x зеркалится,
+      // поэтому проём в -10..-3 (мир x761.5..768.5 без изменений)
+      holeG.moveTo(-3.0,0); holeG.lineTo(-3.0,3.5); holeG.lineTo(-10.0,3.5); holeG.lineTo(-10.0,0); holeG.closePath();
       faceNShape.holes.push(holeG);
       const faceN=new THREE.Mesh(new THREE.ShapeGeometry(faceNShape,32),sthWall);
-      faceN.position.set(758.5,Y,60); scene.add(faceN);
+      faceN.position.set(758.5,Y,60); faceN.rotation.y=Math.PI; scene.add(faceN);   // ФБ48-4: без поворота нормаль смотрела внутрь — стена была невидима снаружи
       const faceSShape=new THREE.Shape(); faceSShape.absarc(0,0,11.5,0,Math.PI*2,false);   // юг — сплошной
       const faceS=new THREE.Mesh(new THREE.ShapeGeometry(faceSShape,32),sthWall);
       faceS.position.set(758.5,Y,88); scene.add(faceS);
@@ -2865,7 +2876,7 @@ function updateSay(dt){
       x5.fillText('STARHAVEN · КОСМОПОРТ',512,132);   // авто-кегль (фиксированные 96px резали края — образец ПОСАДКА 04:3095)
       const sm=new THREE.Mesh(new THREE.PlaneGeometry(9,2.2),
         rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c5),side:THREE.DoubleSide}),'sthNeon'));
-      sm.position.set(746.55,Y+5.4,75); sm.rotation.y=-Math.PI/2; sm.userData.noHit=true; scene.add(sm); }   // ФБ34: вывеска ВЫШЕ козырька и УЖЕ (краила арку и вход)
+      sm.position.set(746.55,Y+5.4,75); sm.rotation.y=-Math.PI/2; sthSignBoth(sm); }   // ФБ34: вывеска ВЫШЕ козырька и УЖЕ (краила арку и вход)
     neonB.push(new THREE.TorusGeometry(11.9,0.1,6,26,Math.PI).translate(758.5,Y,60),
                new THREE.TorusGeometry(11.9,0.1,6,26,Math.PI).translate(758.5,Y,88),
                mkBox(0.1,0.1,28,758.5,Y+11.9,74,1,1,false));
@@ -2896,7 +2907,7 @@ function updateSay(dt){
       x12.font='700 60px Arial'; x12.fillText('К РАКЕТЕ  ↑',256,66);
       const sm=new THREE.Mesh(new THREE.PlaneGeometry(4.4,1.1),
         rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c12),side:THREE.DoubleSide}),'sthToRocket'));
-      sm.position.set(765,Y+3.9,60.7); sm.userData.noHit=true; scene.add(sm); }   // ФБ33: изнутри над воротами, лицом на подход
+      sm.position.set(765,Y+3.9,60.7); sthSignBoth(sm); }   // ФБ33: изнутри над воротами, лицом на подход
     // интерьер
     for(const sx of [751,755.5,760]){
       propB.push(mkBox(3.6,1.15,1.2,sx,Y+0.575,62.5,1,1,false));   // D: дерево — стойки у северной юбки
@@ -2911,11 +2922,11 @@ function updateSay(dt){
       x6.fillText('КАССА · СМОТРОВАЯ $2000',256,66);
       const sm=new THREE.Mesh(new THREE.PlaneGeometry(4.4,1.1),
         rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c6),side:THREE.DoubleSide}),'sthCash'));
-      sm.position.set(751.5,Y+2.35,76.2); sm.rotation.y=-Math.PI/2; sm.userData.noHit=true; scene.add(sm); }
+      sm.position.set(751.5,Y+2.35,76.2); sm.rotation.y=-Math.PI/2; sthSignBoth(sm); }
     { const [c7,x7]=cvw(1024,512);
       const sm=new THREE.Mesh(new THREE.PlaneGeometry(7,3.5),
         rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c7),side:THREE.DoubleSide}),'sthBoard'));
-      sm.position.set(758.5,Y+6.5,74.5); sm.rotation.y=-Math.PI/2; sm.userData.noHit=true; scene.add(sm);
+      sm.position.set(758.5,Y+6.5,74.5); sm.rotation.y=-Math.PI/2; sthSignBoth(sm);
       steelB.push(CYL(0.06,0.06,4,6).translate(759.3,Y+8.5,71.8), CYL(0.06,0.06,4,6).translate(759.3,Y+8.5,77.2));
       window.__sthBoard={cv:c7,ctx:x7,mesh:sm}; }
     function sbBench(bk,x,z,yaw){
@@ -2988,7 +2999,7 @@ function updateSay(dt){
       x13.font='700 72px Arial'; x13.fillText('STARHAVEN-1',256,66);
       const sm=new THREE.Mesh(new THREE.PlaneGeometry(5.6,1.4),
         rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c13),side:THREE.DoubleSide}),'sthPad1'));
-      sm.position.set(746.4,Y+2.6,24); sm.rotation.y=Math.PI/2; sm.userData.noHit=true; scene.add(sm);
+      sm.position.set(746.4,Y+2.6,24); sm.rotation.y=Math.PI/2; sthSignBoth(sm);
       pr2.push(CYL(0.09,0.12,2.6,7).translate(746.4,Y+1.3,21.8), CYL(0.09,0.12,2.6,7).translate(746.4,Y+1.3,26.2)); }   // ФБ34: знак с площадки на западную кромку, лицом на восток
     // --- башня обслуживания ФБ33 (759,34) ---
     for(const [cx4,cz4] of [[757.4,32.4],[760.6,32.4],[757.4,35.6],[760.6,35.6]])
@@ -3114,7 +3125,7 @@ function updateSay(dt){
       x10.font='700 36px Arial'; x10.fillText('ГИДРАЗИН · ОГНЕОПАСНО',256,66);
       const sm=new THREE.Mesh(new THREE.PlaneGeometry(3.4,0.85),
         rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c10),side:THREE.DoubleSide}),'sthHyd'));
-      sm.position.set(774,Y+2.9,60.5); sm.userData.noHit=true; scene.add(sm); }
+      sm.position.set(774,Y+2.9,60.5); sthSignBoth(sm); }
     // --- радары ---
     function makeRadar(rx,rz){
       const g=new THREE.Group(); g.position.set(rx,Y,rz); scene.add(g);
@@ -3135,10 +3146,14 @@ function updateSay(dt){
       fl.position.set(746.8,Y+10.9,38.85); fl.userData.noHit=true; scene.add(fl); }
     // --- ангар ФБ33 (753,49) r7 — восточная стена <=760.4 (вне коридора x762..768); фасадом
     // (разрез) на юг z41, задником на север z57
-    { const shell=new THREE.Mesh(new THREE.CylinderGeometry(7,7,16,16,1,true,Math.PI/2,Math.PI).rotateX(Math.PI/2),sthSteel);
+      // ФБ48-4: оболочка и задник — ДВУСТОРОННЯЯ копия стали (односторонняя изнутри не
+      // рисовалась: «ангар изнутри невидимый»). Тор/дуги и балки — обычный sthSteel.
+      const sthSteel2=sthSteel.clone(); sthSteel2.side=THREE.DoubleSide;
+      sthSteel2.emissive.setHex(0x2a2f36); sthSteel2.emissiveIntensity=0.55;   // ФБ48-4b: внутренние грани смотрят вниз (только groundColor hemi) — внутри читался пустотой
+    { const shell=new THREE.Mesh(new THREE.CylinderGeometry(7,7,16,16,1,true,Math.PI/2,Math.PI).rotateX(Math.PI/2),sthSteel2);
       shell.position.set(753,Y,49); shell.castShadow=true; scene.add(shell);
       const rim=new THREE.Mesh(new THREE.TorusGeometry(7.2,0.3,6,26,Math.PI),sthSteel); rim.position.set(753,Y,41); scene.add(rim);
-      const back=new THREE.Mesh(new THREE.CircleGeometry(7,18,0,Math.PI).rotateY(Math.PI),sthSteel); back.position.set(753,Y,57); scene.add(back);
+      const back=new THREE.Mesh(new THREE.CircleGeometry(7,18,0,Math.PI).rotateY(Math.PI),sthSteel2); back.position.set(753,Y,57); scene.add(back);
       for(let i2=0;i2<6;i2++){
         const ang2=Math.PI*(0.15+0.7*i2/5);
         const beam=new THREE.Mesh(CYL(0.14,0.14,6,6),sthSteel);
@@ -3188,7 +3203,7 @@ function updateSay(dt){
       x15.font='700 64px Arial'; x15.fillText('ПАРКОВКА',256,66);
       const sm=new THREE.Mesh(new THREE.PlaneGeometry(3.6,0.9),
         rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c15),side:THREE.DoubleSide}),'sthPark'));
-      sm.position.set(713,2.4,97.6); sm.rotation.y=0; sm.userData.noHit=true; scene.add(sm);   // ФБ36: нормаль +z на след (прибытие); π смотрела в интерьер и зеркалила
+      sm.position.set(713,2.4,97.6); sm.rotation.y=0; sthSignBoth(sm);   // ФБ36: нормаль +z на след (прибытие); π смотрела в интерьер и зеркалила
       pr2.push(CYL(0.09,0.12,2.4,7).translate(711.2,1.2,97.6), CYL(0.09,0.12,2.4,7).translate(714.8,1.2,97.6)); }
     // --- КПП ФБ33 у подножия рампы (729,75) — ЯВНАЯ Y-ПЕРЕБАЗИРОВКА на грунт 0: FLAT-зона
     // [706,64,752,112] ensures дюна 0.000. Будка западнее следа (722.5,81.5); шлагбаум ПОПЕРЁК
@@ -3231,7 +3246,7 @@ function updateSay(dt){
       x14.fillText('ПОСАДКА · STARHAVEN-1',256,66);   // ФБ36: авто-кегль (фиксированные 52px резали края)
       const sm=new THREE.Mesh(new THREE.PlaneGeometry(4.4,1.1),
         rawColorMat(new THREE.MeshBasicMaterial({map:texPot(c14),side:THREE.DoubleSide}),'sthBoard2'));
-      sm.position.set(763,Y+4.2,30.8); sm.userData.noHit=true; scene.add(sm); }   // ФБ36-B: плоскость на СЕВЕРЕ колонн (з30.8) — подход с коридора видит её ПЕРЕД колоннами (камера на большем z)
+      sm.position.set(763,Y+4.2,30.8); sthSignBoth(sm); }   // ФБ36-B: плоскость на СЕВЕРЕ колонн (з30.8) — подход с коридора видит её ПЕРЕД колоннами (камера на большем z)
       // ФБ35-B: БЕЗ rotation.y=π — плоскость с нормалью +z уже смотрит на север (подход с коридора); π зеркалил текст
     sthPed(748.5,73.8,Math.PI/2); sthPed(748.5,76.2,Math.PI/2);   // очередь у западной двери
     sthPed(751.5,73.2,0); sthPed(751.5,76.8,Math.PI);   // касса: покупатель и продавец
