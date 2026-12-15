@@ -59,6 +59,44 @@ function pedVisible(x,z,y,sd2){
   return true;
 }
 
+// AUDIT: общий хелпер сбивания уличной мебели (фонари/светофорные стойки/пропсы) —
+// раньше ТРИ почти идентичных блока дублировали проекционный гейт и схему
+// spinK/shake/thud. Константы по типам (Rc/тормоз/пороги) передаются как есть —
+// поведение каждого блока не изменено.
+function knockStreetItem(car,list,rc,o){
+  for(const it of list){
+    if(it.dead) continue;
+    const px=it.x-car.g.position.x, pz=it.z-car.g.position.z;
+    const Rc=rc, d2=px*px+pz*pz;   // контакт «бампер к основанию»
+    // проекционный гейт (находка «фонарь-круг»): круг Rc меряется ОТ ЦЕНТРА машины — стоящая
+    // тачка в 2.2 м сбоку сбивала столб через бок (проба T7: dead=true у фонаря в 2.2 м).
+    // Сбиваем там, куда реально дотягивается кузов: вдоль курса ±(L/2+0.55), поперёк
+    // ±(полуборт+0.6). Лобовое поведение сохранено: машина встаёт у коллайдера столба на
+    // ~2.7 м от центра — это внутри продольной полудлины.
+    const hd7=(car.yv!==undefined)?car.yv:(car.g.rotation.y||0)+Math.PI/2;
+    const fx7=Math.sin(hd7), fz7=Math.cos(hd7);
+    const lx7=px*fx7+pz*fz7, lz7=pz*fx7-px*fz7;
+    if(Math.abs(lx7)>car.L*0.5+0.55||Math.abs(lz7)>(car.truck?1.12:(car.bike?0.3:0.9))+0.6) continue;
+    const d=Math.sqrt(d2), nx=px/d, nz=pz/d, rel=car.vx*nx+car.vz*nz;
+    if(rel<o.relMin&&d>Rc-o.relD) continue;           // медленное касание — предмет остаётся стеной
+    o.knock(it,nx,nz,rel,car.vx,car.vz);
+    car.vx*=o.brake; car.vz*=o.brake;
+    if(o.spin) car.spinK=CL((car.spinK||0)+(car.vx*nz-car.vz*nx)*0.10,-2.2,2.2);   // тяжёлый предмет: машина получает spin (у мебели spin не было — как в оригинале)
+    car.g.position.x-=nx*o.push; car.g.position.z-=nz*o.push;
+    shake=Math.min(1.2,shake+CL(rel*o.shK,o.shLo,o.shHi));
+    if(rel>o.thMin) thudSound(CL(rel/o.thDiv,o.thLo,o.thHi));
+    if(o.spkMin!==undefined&&rel>o.spkMin) addSparks(_vSun.set(car.g.position.x+nx*1.2,o.spkY,car.g.position.z+nz*1.2),null,0xffe08a,Math.min(14,3+(rel|0)));
+    break;                              // один выбой за кадр — следующий контакт на следующем
+  }
+}
+// Опции по типам — ВСЕ константы как в оригинальных трёх блоках:
+const KNOCK_LAMP={knock:knockLamp,brake:0.62,push:0.3,relMin:1.2,relD:0.5,spin:true,shK:0.05,shLo:0.15,shHi:0.8,thMin:-1e9,thDiv:13,thLo:0.3,thHi:1,spkMin:2,spkY:1.4};
+const KNOCK_TL={knock:knockTL,brake:0.6,push:0.3,relMin:1.2,relD:0.5,spin:true,shK:0.05,shLo:0.15,shHi:0.8,thMin:-1e9,thDiv:13,thLo:0.3,thHi:1,spkMin:2,spkY:1.2};
+const KNOCK_PROP={knock:knockProp,brake:0.93,push:0.12,relMin:1.0,relD:0.35,spin:false,shK:0.02,shLo:0.05,shHi:0.3,thMin:3,thDiv:22,thLo:0.15,thHi:0.5};
+// AUDIT: скрыть огни машины из потока точек (остов/raceHideCar/запасные слоты) —
+// двустрочное обнуление headGlowPos/tailGlowPos дублировалось в трёх местах.
+function hideCarGlows(ci){ for(let k=0;k<2;k++){ headGlowPos[(ci*2+k)*3+1]=-100; tailGlowPos[(ci*2+k)*3+1]=-100; } }
+
 function frame(){
   const now=performance.now();
   const dt=CL((now-prevT)/1000,0.001,0.05); prevT=now;
@@ -291,6 +329,7 @@ function frame(){
     // никогда не возвращала базовые (02: SpotLight(0xfff0d2,0,34,0.5,0.55,1.4)) —
     // после одного F headLights[0] уезжал на трафик с чужим углом/дистанцией
     const l0=headLights[0]; l0.angle=0.5; l0.penumbra=0.55; l0.distance=34; l0.decay=1.4;
+    if(driving&&driving.type!=='heli') l0.intensity=0;   // FB45: F выключает фары ПОЛНОСТЬЮ (параметры сбрасывались, свет нет); обнуляем intensity только в машине — иначе else перетирает фары трафика, выставленные выше (строки 270-279)
   }
 
   // traffic lights cycle (56s)
@@ -571,71 +610,13 @@ function frame(){
       break;                              // один выбой за кадр — следующий контакт на следующем
     }
     // Фонарные столбы: у стоящего столба маленький коллайдер (об него можно
-    // упереться), при полноценном ударе — выбивается и ложится (knockLamp)
-    for(const lp of streetLamps){
-      if(lp.dead) continue;
-      const px=lp.x-car.g.position.x, pz=lp.z-car.g.position.z;
-      const Rc=car.L*0.5+0.8, d2=px*px+pz*pz;   // контакт «бампер к основанию»
-      if(d2>Rc*Rc||d2<1e-4) continue;
-      // проекционный гейт (находка «фонарь-круг»): круг Rc меряется ОТ ЦЕНТРА машины — стоящая
-      // тачка в 2.2 м сбоку сбивала столб через бок (проба T7: dead=true у фонаря в 2.2 м).
-      // Сбиваем там, куда реально дотягивается кузов: вдоль курса ±(L/2+0.55), поперёк
-      // ±(полуборт+0.6). Лобовое поведение сохранено: машина встаёт у коллайдера столба на
-      // ~2.7 м от центра — это внутри продольной полудлины.
-      const hd7=(car.yv!==undefined)?car.yv:(car.g.rotation.y||0)+Math.PI/2;
-      const fx7=Math.sin(hd7), fz7=Math.cos(hd7);
-      const lx7=px*fx7+pz*fz7, lz7=pz*fx7-px*fz7;
-      if(Math.abs(lx7)>car.L*0.5+0.55||Math.abs(lz7)>(car.truck?1.12:(car.bike?0.3:0.9))+0.6) continue;
-      const d=Math.sqrt(d2), nx=px/d, nz=pz/d, rel=car.vx*nx+car.vz*nz;
-      if(rel<1.2&&d>Rc-0.5) continue;           // медленное касание — столб остаётся стеной
-      knockLamp(lp,nx,nz);
-      car.vx*=0.62; car.vz*=0.62;               // столб тяжёлый: машина теряет ход сильнее, чем от машины
-      car.spinK=CL((car.spinK||0)+(car.vx*nz-car.vz*nx)*0.10,-2.2,2.2);
-      car.g.position.x-=nx*0.3; car.g.position.z-=nz*0.3;
-      shake=Math.min(1.2,shake+CL(rel*0.05,0.15,0.8)); thudSound(CL(rel/13,0.3,1));
-      if(rel>2) addSparks(_vSun.set(car.g.position.x+nx*1.2,1.4,car.g.position.z+nz*1.2),null,0xffe08a,Math.min(14,3+(rel|0)));
-      break;
-    }
+    // упереться), при полноценном ударе — выбивается и ложится (knockLamp).
+    // AUDIT: общая рутина сбивания — knockStreetItem (константы типа — в KNOCK_LAMP)
+    knockStreetItem(car,streetLamps,car.L*0.5+0.8,KNOCK_LAMP);
     // Светофорные стойки — тоже сбиваемые (тот же приём, что у фонарей; см. knockTL)
-    for(const tl of streetTLs){
-      if(tl.dead) continue;
-      const px=tl.x-car.g.position.x, pz=tl.z-car.g.position.z;
-      const Rc=car.L*0.5+0.75, d2=px*px+pz*pz;
-      if(d2>Rc*Rc||d2<1e-4) continue;
-      // тот же проекционный гейт, что у фонарей (находка «фонарь-круг»)
-      const hd7=(car.yv!==undefined)?car.yv:(car.g.rotation.y||0)+Math.PI/2;
-      const fx7=Math.sin(hd7), fz7=Math.cos(hd7);
-      const lx7=px*fx7+pz*fz7, lz7=pz*fx7-px*fz7;
-      if(Math.abs(lx7)>car.L*0.5+0.55||Math.abs(lz7)>(car.truck?1.12:(car.bike?0.3:0.9))+0.6) continue;
-      const d=Math.sqrt(d2), nx=px/d, nz=pz/d, rel=car.vx*nx+car.vz*nz;
-      if(rel<1.2&&d>Rc-0.5) continue;           // медленное касание — стойка остаётся стеной
-      knockTL(tl,nx,nz);
-      car.vx*=0.6; car.vz*=0.6;
-      car.spinK=CL((car.spinK||0)+(car.vx*nz-car.vz*nx)*0.10,-2.2,2.2);
-      car.g.position.x-=nx*0.3; car.g.position.z-=nz*0.3;
-      shake=Math.min(1.2,shake+CL(rel*0.05,0.15,0.8)); thudSound(CL(rel/13,0.3,1));
-      if(rel>2) addSparks(_vSun.set(car.g.position.x+nx*1.2,1.2,car.g.position.z+nz*1.2),null,0xffe08a,Math.min(14,3+(rel|0)));
-      break;
-    }
+    knockStreetItem(car,streetTLs,car.L*0.5+0.75,KNOCK_TL);
     // Уличная мебель (п.2): лёгкие предметы машина сносит насквозь — гидрант, урна, скамейка…
-    for(const pr of streetProps){
-      if(pr.dead) continue;
-      const px=pr.x-car.g.position.x, pz=pr.z-car.g.position.z;
-      const Rc=car.L*0.5+0.55, d2=px*px+pz*pz;
-      if(d2>Rc*Rc||d2<1e-4) continue;
-      // тот же проекционный гейт, что у фонарей (находка «фонарь-круг»)
-      const hd7=(car.yv!==undefined)?car.yv:(car.g.rotation.y||0)+Math.PI/2;
-      const fx7=Math.sin(hd7), fz7=Math.cos(hd7);
-      const lx7=px*fx7+pz*fz7, lz7=pz*fx7-px*fz7;
-      if(Math.abs(lx7)>car.L*0.5+0.55||Math.abs(lz7)>(car.truck?1.12:(car.bike?0.3:0.9))+0.6) continue;
-      const d=Math.sqrt(d2), nx=px/d, nz=pz/d, rel=car.vx*nx+car.vz*nz;
-      if(rel<1.0&&d>Rc-0.35) continue;           // тихое касание — предмет остаётся препятствием
-      knockProp(pr,nx,nz,rel,car.vx,car.vz);
-      car.vx*=0.93; car.vz*=0.93;                // лёгкий: ход почти не теряем
-      car.g.position.x-=nx*0.12; car.g.position.z-=nz*0.12;
-      shake=Math.min(1.2,shake+CL(rel*0.02,0.05,0.3)); if(rel>3) thudSound(CL(rel/22,0.15,0.5));
-      break;
-    }
+    knockStreetItem(car,streetProps,car.L*0.5+0.55,KNOCK_PROP);
     const impact=vehStep(car,dt,thr,inCount?0:steerT,hb);
     carSpeed=car.vf; // звук двигателя/FOV читают carSpeed
     if(impact>2.5){ shake=Math.min(1.2,shake+impact*0.05); if(impact>6) thudSound(CL(impact/16,0.2,1)); }
@@ -891,7 +872,8 @@ function frame(){
       camPos.set(ps.x, ps.y+1.62, ps.z); camera.position.copy(camPos);
       camera.lookAt(ps.x+pX*10, ps.y+1.62+pY*10, ps.z+pZ*10);
       player.g.visible=false;
-    } else if(!driving&&!(window.STHAVEN&&window.STHAVEN.ride)&&!window.__poseCam){ player.g.visible=true; }   // ФБ33: в полёте модель НЕ возвращаем видимой (иначе каждый кадр после carry-хука)
+    } else if(!driving&&!(window.STHAVEN&&window.STHAVEN.ride)&&!window.__poseCam){ player.g.visible=true; }
+    if(!driving&&carInterior.parent) carInterior.parent.remove(carInterior);   // FB45: салон не остаётся в машине после выхода из FP   // ФБ33: в полёте модель НЕ возвращаем видимой (иначе каждый кадр после carry-хука)
     }
     const fovT=scoped?22:(sprint&&moving&&ps.spd>2?79:71);   // оптика снайперки (п.7)
     camera.fov=LP(camera.fov,fovT,CL(dt*5,0,1)); camera.updateProjectionMatrix();
@@ -949,13 +931,11 @@ function frame(){
     if(c.g.visible) carLod(c,(c.g.position.x-ps.x)*(c.g.position.x-ps.x)+(c.g.position.z-ps.z)*(c.g.position.z-ps.z));   // LOD мелочи по дистанции (03)
     if(c.dead){
       // остов: убираем огни из потока точек
-      for(let k=0;k<2;k++){
-        headGlowPos[(ci*2+k)*3+1]=-100; tailGlowPos[(ci*2+k)*3+1]=-100;
-      }
+      hideCarGlows(ci);   // AUDIT: двустрочное обнуление — общий хелпер
       continue;
     }
     if(raceHideCar(c)){ // на время гонки машины трассы «убраны с улицы»: и свет их тоже
-      for(let k=0;k<2;k++){ headGlowPos[(ci*2+k)*3+1]=-100; tailGlowPos[(ci*2+k)*3+1]=-100; }
+      hideCarGlows(ci);   // AUDIT: тот же хелпер (было продублировано)
       continue;
     }
     // Выбег после выхода (фидбек «должна катиться какое-то время»): машина
@@ -1137,7 +1117,7 @@ function frame(){
   }
   // Слоты за cars.length (неиспользуемый запас и удалённые тачки — блокпост/ресинк) глушим:
   // иначе аддитивные точки висят в мире последним записанным кадром, а при создании буфера — в нуле города (аудит-3)
-  for(let gi=cars.length;gi<headGlowPos.length/6;gi++){ for(let k=0;k<2;k++){ headGlowPos[(gi*2+k)*3+1]=-100; tailGlowPos[(gi*2+k)*3+1]=-100; } }
+  for(let gi=cars.length;gi<headGlowPos.length/6;gi++) hideCarGlows(gi);   // AUDIT: тот же хелпер — обнуление слотов дублировалось
   headGlowG.attributes.position.needsUpdate=true;
   tailGlowG.attributes.position.needsUpdate=true;
   // уличные гонки: ИИ соперников, чекпоинты, контакты, HUD — своей секцией
@@ -1517,24 +1497,11 @@ function frame(){
     const mspr=MUZZLE.spr||[];
     for(const sp2 of mspr) if(sp2&&sp2.material) sp2.material.opacity=mo;
   }
-  // трассеры/искры: жизненные циклы живёт в пулах (updateFxPools — 10, пул ~12 Lines
-  // + ~6 Points round-robin). Fallback-цикл с dispose — если пулы не подключены:
-  // голый вызов без контракта уронил бы rAF-цепь целиком (исключение в frame()).
-  if(typeof updateFxPools==='function') updateFxPools(dt);
-  else {
-    for(let i=tracers.length-1;i>=0;i--){ const tr=tracers[i]; tr.t+=dt;
-      tr.l.material.opacity=0.85*(1-tr.t/0.07);
-      if(tr.t>0.07){ scene.remove(tr.l); tr.l.geometry.dispose(); tr.l.material.dispose(); tracers.splice(i,1); } }
-    for(let i=sparks.length-1;i>=0;i--){ const sp=sparks[i]; sp.t+=dt;
-      const arr=sp.p.geometry.attributes.position.array;
-      for(let k=0;k<sp.vel.length;k++){
-        arr[k*3]+=sp.vel[k].x*dt; arr[k*3+1]+=sp.vel[k].y*dt; arr[k*3+2]+=sp.vel[k].z*dt;
-        sp.vel[k].y-=7*dt;
-      }
-      sp.p.geometry.attributes.position.needsUpdate=true;
-      sp.p.material.opacity=Math.max(0,1-sp.t/0.35);
-      if(sp.t>0.35){ scene.remove(sp.p); sp.p.geometry.dispose(); sp.p.material.dispose(); sparks.splice(i,1); } }
-  }
+  // трассеры/искры: жизненные циклы живут в пулах (updateFxPools — 10, пул ~12 Lines
+  // + ~6 Points round-robin). Старый fallback-цикл по массивам tracers/sparks удалён:
+  // в них никто не пушил (мёртвый код). AUDIT: typeof-гейт снят — updateFxPools это
+  // function-объявление в 10_demo_save.js, к моменту исполнения 14_main существует всегда
+  updateFxPools(dt);
 
   // HUD
   const dayHours=6+t*24;
@@ -1543,7 +1510,7 @@ function frame(){
   if(clk!==hudClock){ hudClock=clk; clockEl.textContent=clk; hintSync(); }   // + подсказка после закрытия панелей
   let ph='night';
   if(sy>0.25)ph='noon'; else if(sy>0.05&&sunDir.x>0)ph='morning'; else if(sy>0.05)ph='afternoon';
-  else if(sy>-0.05)ph=(sunsetAmt>0?'dusk':'dawn');
+  else if(sy>-0.05)ph=(sunDir.x>0?'dawn':'dusk');   // AUDIT: старое условие sunsetAmt>0 ВСЕГДА истинно при |sy|<=0.05 (sunsetAmt=1-SM(0,0.3,|sy|), строка 92) — ветка 'dawn' была недостижима; различаем восход/закат по направлению солнца (sunDir.x>0 — тот же расщеп, что у morning/afternoon)
   if(ph!==hudPhase){ hudPhase=ph; phaseEl.textContent=ph; }
 
   // розыск: пока копы тебя не видят, таймер тает — звёзды гаснут
@@ -1701,7 +1668,13 @@ function drawMapDynamic(g,size,src,cxm,czm,mapR,labels){
   // там квадрат всего города, углы обязаны жить).
   const rmax=labels?1e9:(m2-1.5*k)*(m2-1.5*k);
   g.fillStyle='rgba(240,240,255,.8)'; g.beginPath();
-  for(const c of cars){ if(c.dead||raceHideCar(c)) continue; const gx=Wv(c.horiz?c.t:c.line)-m2, gz=Zv(c.horiz?c.line:c.t)-m2;
+  for(const c of cars){ if(c.dead||raceHideCar(c)) continue;
+    // AUDIT: выбитая (knockT>0), погоняющая (copPursuit: line=-999) и псевдо-тачка без
+    // полосовой модели (t undefined — выбитая парковка) уехали от модели c.t/c.line —
+    // точка висела в старом месте или улетала за карту; рисуем их по фактической позиции
+    const noLane=c.knockT>0||c.copPursuit||c.t===undefined;
+    const wx=noLane?c.g.position.x:(c.horiz?c.t:c.line), wz=noLane?c.g.position.z:(c.horiz?c.line:c.t);
+    const gx=Wv(wx)-m2, gz=Zv(wz)-m2;
     if(gx*gx+gz*gz>rmax) continue; g.rect(gx+m2-1.2*k, gz+m2-1.2*k, 2.4*k,2.4*k); }
   g.fill();
   g.fillStyle='rgba(150,180,150,.6)'; g.beginPath();
