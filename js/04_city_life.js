@@ -12,6 +12,40 @@ const SKIN=[0xb9835a,0x96603a,0x6e4326];   // 3 насыщенных тани (�
 const SHIRTS=[0xc0392b,0x2e86c1,0xf0f0e8,0x27ae60,0x8e44ad,0xe5b042,0xdd5296,0x3a3a3a,0x1a8f8f,0xe67e22,0x16a085];
 const PANTS=[0x2c3e50,0x22252a,0x566573,0x6e4b2a,0x1e2b3a,0x7f8c8d,0x3e2723];
 const HAIRS=[0x1c1512,0x3d2b1e,0x5a3b22,0x8a8a8a,0x222];
+// ФБ48-6: ЛИЦА педов (фидбек «у людей нет лиц и странная текстура кожи»):
+// нарисованные альфа-плоскости перед головой — 4 варианта (нейтральный рот /
+// улыбка / рот открыт / борода), выбор случайный на педа. Материал ОБЩИЙ на все
+// варианты, alphaTest (без прозрачности — сортировка не нужна), тень не бросаем.
+// Плоскость вне PEDR (не каноничная геометрия) — рендерится обычным мешем педа.
+const faceGeo=new THREE.PlaneGeometry(0.15,0.13);
+const FACE_MATS=(function(){
+  const out=[];
+  for(let v=0;v<4;v++){
+    const [c,x]=cvw(128,128);
+    x.clearRect(0,0,128,128);
+    x.strokeStyle='#241a12'; x.lineWidth=6; x.lineCap='round';   // брови
+    x.beginPath(); x.moveTo(30,42); x.quadraticCurveTo(46,34,62,42); x.stroke();
+    x.beginPath(); x.moveTo(66,42); x.quadraticCurveTo(82,34,98,42); x.stroke();
+    for(const ex of [46,82]){   // глаза: белок + радужка
+      x.fillStyle='#f4f2ee'; x.beginPath(); x.ellipse(ex,56,11,7,0,0,7); x.fill();
+      x.fillStyle='#2a1f18'; x.beginPath(); x.arc(ex,56,4.5,0,7); x.fill();
+    }
+    x.strokeStyle='rgba(90,60,40,0.45)'; x.lineWidth=4;   // нос — тень
+    x.beginPath(); x.moveTo(64,60); x.lineTo(62,74); x.stroke();
+    if(v===3){   // борода: низ лица — тёмный, рот поверх
+      x.fillStyle='#33241a'; x.beginPath(); x.ellipse(64,94,22,15,0,0,7); x.fill();
+      x.strokeStyle='#8a5a44'; x.lineWidth=5; x.beginPath(); x.moveTo(52,92); x.quadraticCurveTo(64,97,76,92); x.stroke();
+    } else if(v===1){   // улыбка
+      x.strokeStyle='#5a3a2c'; x.lineWidth=5; x.beginPath(); x.arc(64,84,13,0.15*Math.PI,0.85*Math.PI); x.stroke();
+    } else if(v===2){   // рот открыт
+      x.fillStyle='#4a2a22'; x.beginPath(); x.ellipse(64,90,9,6,0,0,7); x.fill();
+    } else {   // нейтрально
+      x.strokeStyle='#5a3a2c'; x.lineWidth=5; x.beginPath(); x.moveTo(52,89); x.lineTo(76,89); x.stroke();
+    }
+    const tx=new THREE.CanvasTexture(c); tx.encoding=THREE.sRGBEncoding;
+    out.push(new THREE.MeshStandardMaterial({map:tx,alphaTest:0.4,roughness:0.9,metalness:0}));
+  }
+  return out; })();
 function limb(len,r){ return new THREE.CylinderGeometry(r*0.85,r,len,6).clone().translate(0,-len/2,0); }
 const legGeo=limb(0.9,0.075), torsoGeo=new THREE.CylinderGeometry(0.24,0.16,0.56,8).translate(0,0.28,0), headGeo=new THREE.SphereGeometry(0.14,8,6);
 // рука с ПЛЕЧОМ: сверху шарик, сливающийся с торсом. Раньше рука (голый цилиндр) висела
@@ -49,7 +83,7 @@ const FAB_KIND={   // ФБ38: normalScale усилен — фактура чит
   denim:{u:ATEX.fdnDiff,v:ATEX.fdnNor,w:ATEX.fdnRough,r:2.5,rough:0.9,ns:1.6},
   cotton:{u:ATEX.fctDiff,v:ATEX.fctNor,w:ATEX.fctRough,r:2.5,rough:0.85,ns:1.5},
   knit:{u:ATEX.fkntDiff,v:ATEX.fkntNor,w:ATEX.fkntRough,r:2.5,rough:0.92,ns:1.6},
-  skin:{u:ATEX.sknDiff,v:ATEX.sknNor,w:ATEX.sknRough,r:3,rough:1.0,ns:0.8},
+  skin:{u:ATEX.sknDiff,v:ATEX.sknNor,w:ATEX.sknRough,r:2,rough:1.0,ns:0.55},   // ФБ48-6: repeat 3->2, normalScale 0.8->0.55 — pores на маленькой голове читались «чешуёй» (фидбек «странная текстура кожи»)
   hair:{u:ATEX.hfrDiff,v:ATEX.hfrNor,w:ATEX.hfrRough,r:3,rough:0.8,ns:1.2}};
 const FAB_TEX={};
 function fabTex(kind){
@@ -155,6 +189,9 @@ function makeHuman(male,forceF,forceBik){
   parts.armL=mk(armGeo,bikini?skinMat:shirtMat,-ax,1.455);   // плечо прижато к торсу (см. armGeo)
   parts.armR=mk(armGeo,bikini?skinMat:shirtMat, ax,1.455);
   for(const c of g.children) c.traverse(o=>{if(o.isMesh){o.castShadow=true;}});
+  // ФБ48-6: лицо — после цикла теней (тень не бросает), вариант случайный на педа
+  const face=new THREE.Mesh(faceGeo,FACE_MATS[RI(0,FACE_MATS.length)]);
+  face.position.set(0,1.70,0.147); face.userData.noHit=true; g.add(face);
   g.userData.lod=[hairM,parts.armL,parts.armR,...extraLod];   // дальним (>45 м) не рисуем мелочь (см. setPedVisible); у женщин — ещё грудь и длинные волосы
   // ФБ38: разброс фигур по педам — рост/ширина ±6-8% + ширина торса: толпа на
   // игровой дистанции читается РАЗНОЙ (силуэт был единым — «педы как были»);
@@ -562,8 +599,12 @@ const AMB={bar:null};   // ФБ29: мигалка скорой — два меш
     // 0x9db8a6). PlaneGeometry UV 0..1 — масштабируем в метры сами (тайл 2 м).
     const flG=new THREE.PlaneGeometry(X1-X0-0.4,Z1-Z0-0.4);
     { const uv=flG.attributes.uv; for(let i=0;i<uv.count;i++) uv.setXY(i,uv.getX(i)*(X1-X0-0.4)/2,uv.getY(i)*(Z1-Z0-0.4)/2); }
-    const flMap=ppwMap.clone(); flMap.repeat.set(1,1); flMap.needsUpdate=true;
-    const flNrm=ppwNrm.clone(); flNrm.repeat.set(1,1); flNrm.needsUpdate=true;
+    // ФБ48-6-fix3: НЕ ppwMap.clone() — aTex это TextureLoader().load(), image грузится
+    // АСИНХРОННО; клон, снятый сразу после load(), получал image=null и пол рендерился
+    // ЧЁРНЫМ (инспекция: floorMap.img=NOIMG, wallMap=512x512 loaded). Свежий aTex от
+    // того же data-URI грузится сам — repeat у пола свой (1,1) при UV в метрах/2.
+    const flMap=aTex(ATEX.ppwDiff,true); flMap.repeat.set(1,1);
+    const flNrm=aTex(ATEX.ppwNor,false); flNrm.repeat.set(1,1);
     const fl2=new THREE.Mesh(flG,
       new THREE.MeshStandardMaterial({color:0x9db8a6,roughness:0.8,map:flMap,normalMap:flNrm,normalScale:new THREE.Vector2(0.5,0.5)}));
     fl2.rotation.x=-Math.PI/2; fl2.position.set((X0+X1)/2,Y+0.03,(Z0+Z1)/2); fl2.receiveShadow=true; scene.add(fl2);
@@ -616,6 +657,25 @@ const AMB={bar:null};   // ФБ29: мигалка скорой — два меш
   const mBM=new THREE.Mesh(mergeGeos(bedsM),bedMat); mBM.castShadow=true; mBM.receiveShadow=true; scene.add(mBM);
   const mB0=new THREE.Mesh(mergeGeos(blanks[0]),blA); mB0.castShadow=true; scene.add(mB0);
   const mB1=new THREE.Mesh(mergeGeos(blanks[1]),blB); mB1.castShadow=true; scene.add(mB1);
+  // ФБ48-6: ПАЦИЕНТ на средней койке (фидбек «положи в больнице кого-то на койку»):
+  // лёжа на спине, голова у северной стенки, лицо (та же альфа-плоскость) смотрит
+  // вверх, ноги под одеялом. Декор — коллайдера нет (как у самих коек).
+  {
+    const bx2=283.5, top=Y+0.48;   // верх матраса
+    const skinP=fabMat('skin',CH(SKIN)), gownP=stdMat(0xeef2f5,0.9), hairP=fabMat('hair',CH(HAIRS));
+    const pB=[mkBox(0.44,0.09,0.30,bx2,top+0.045,170.75,1,1,false),           // подушка
+              mkBox(0.44,0.20,0.66,bx2,top+0.10,171.35,1,1,false),            // торс — больничная рубашка
+              mkBox(0.10,0.09,0.50,bx2-0.27,top+0.055,171.45,1,1,false),      // руки вдоль тела
+              mkBox(0.10,0.09,0.50,bx2+0.27,top+0.055,171.45,1,1,false)];
+    addMerged(pB,gownP,false);
+    const ph=new THREE.Mesh(headGeo,skinP); ph.position.set(bx2,top+0.19,170.62); scene.add(ph);
+    const phh=new THREE.Mesh(hairGeo,hairP); phh.position.set(bx2,top+0.19,170.62); phh.scale.setScalar(1.04); scene.add(phh);
+    const pf=new THREE.Mesh(faceGeo,FACE_MATS[RI(0,FACE_MATS.length)]);
+    pf.position.set(bx2,top+0.325,170.62); pf.rotation.x=-Math.PI/2; scene.add(pf);   // лицо ВВЕРХ (текстурный верх — на север, от тела)
+    const pbl=new THREE.Mesh(mergeGeos([mkBox(0.88,0.13,1.05,bx2,top+0.065,172.05,1,1,false)]),
+      new THREE.MeshStandardMaterial({color:0x7fa8c8,roughness:0.9}));   // одеяло: ноги
+    pbl.castShadow=true; scene.add(pbl);
+  }
   // ФБ29: «живее» зал и крыльцо. СВЕТОВ НЕ добавлено: панели/постеры эмиссивные
   // (toneMapped:false), мигалка скорой — MeshBasic. Образец idle-педа — медик выше.
   {
@@ -676,7 +736,7 @@ const AMB={bar:null};   // ФБ29: мигалка скорой — два меш
     const binM=new THREE.Mesh(CYL(0.26,0.22,0.7,10).translate(290.6,Y+0.35,178.8),trimMat);
     binM.castShadow=true; scene.add(binM);
     const potG=[],folG=[];
-    for(const [px,pz] of [[274.6,175.6],[274.6,178.4],[271.6,173.0],[271.6,181.0]]){
+    for(const [px,pz] of [[271.6,173.0],[271.6,181.0]]){   // ФБ48-6: растения — только СНАРУЖИ вдоль фасада (внутри у входа «кринж», фидбек); два горшка с листвой убраны
       potG.push(CYL(0.34,0.28,0.42,10).translate(px,Y+0.21,pz));
       folG.push(new THREE.IcosahedronGeometry(0.42,1).translate(px,Y+0.78,pz));
     }
