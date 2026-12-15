@@ -1027,6 +1027,9 @@ function doShoot(){
       // dmgCar раньше не звался вовсе — пожар/взрыв от стрельбы недостижимы.
       // Пистолет 8/пуля, автомат 10 (темп вдвое выше — dps выше).
       dmgCar(cars[carI], carDmg, hits[0].point.x-cars[carI].g.position.x, hits[0].point.z-cars[carI].g.position.z);   // пуля мнёт с той стороны, куда попала
+      // ФБ48-6: ОГОНЬ ПО КОП-МАШИНЕ — РОЗЫСК (фидбек «стрелял в машину копов, розыск не начался»):
+      // как убийство копа — 2 звезды; таймер «копы потеряли» обновляется, STORY не тронут (звёзд нет)
+      if(cars[carI].cop&&!STORY.on){ copCarHits++; wantedTimer=WANTED_HOLD; recomputeWanted(); }
     }
     const nrm=hits[0].face?hits[0].face.normal.clone().transformDirection(hits[0].object.matrixWorld).multiplyScalar(2.5):null;
     addSparks(end,nrm,W.scope?0xffe9a8:0xffd27a,W.scope?18:10);   // у снайперки попадание ярче и гуще
@@ -1086,6 +1089,7 @@ function bulletImpact(h,pw,carDmg){
   if(carI!==undefined && cars[carI] && !cars[carI].dead){
     cars[carI].spd=Math.max(2.5,cars[carI].spd*0.9);
     dmgCar(cars[carI], carDmg, end.x-cars[carI].g.position.x, end.z-cars[carI].g.position.z);
+    if(cars[carI].cop&&!STORY.on){ copCarHits++; wantedTimer=WANTED_HOLD; recomputeWanted(); }   // ФБ48-6: дробовик — тот же розыск
   }
   const nrm=h.face?h.face.normal.clone().transformDirection(h.object.matrixWorld).multiplyScalar(2.5):null;
   addSparks(end,nrm);
