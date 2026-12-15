@@ -112,9 +112,15 @@ function stoInteract(){
   scene.add(new THREE.Mesh(mergeGeos(geos),gm));
   const sign=new THREE.Mesh(new THREE.BoxGeometry(2.6,0.55,0.1),
     new THREE.MeshBasicMaterial({color:0x39ff70,toneMapped:false}));
-  sign.position.set(178,4.6,213.1); scene.add(sign);
-  const pg=new THREE.BoxGeometry(0.09,4.6,0.09); pg.translate(177,2.3,213.05);
-  const pg2=new THREE.BoxGeometry(0.09,4.6,0.09); pg2.translate(179,2.3,213.05);
+  // AUDIT-STO-SIGN: столбы вывески СТО стояли В ПОЛОСЕ авеню z=208 (z=213.05 — проезжая
+  // часть [201,215]; та же ошибка, что уже исправлена у стартовых столбиков гонки ниже).
+  // Вывеска со столбами перенесена на тротуар перед аллеей «КИССИНТЕН»: плита квартала (3,4)
+  // начинается с z=215, основание столбов на PLAT_H (образец — стартовые столбики, CYL отцентрован).
+  // Сдвиг по x на 1 м к западу: вывеска «КИССИНТЕН» аллеи занимает x 178.9-185.1 при z=216.6 —
+  // пересечения нет. Парковка бровки (z=214, кузов до ~215.03) и угловые фонари (x 163.5/200.5) не задеты.
+  sign.position.set(177,4.6,216.2); scene.add(sign);
+  const pg=new THREE.BoxGeometry(0.09,4.6,0.09); pg.translate(176,PLAT_H+2.3,216.15);
+  const pg2=new THREE.BoxGeometry(0.09,4.6,0.09); pg2.translate(178,PLAT_H+2.3,216.15);
   scene.add(new THREE.Mesh(mergeGeos([pg,pg2]),new THREE.MeshBasicMaterial({color:0x14161a})));
 })();
 // ---------- миссия «Феникс»: угнать особую тачку и пригнать к клубу ----------
@@ -135,7 +141,7 @@ const missionZoneMesh=(function(){
 // Синглтоны «Феникс»: краску и маяк-столб НЕ аллоцировать на каждый вызов — замена старой
 // машины (missionKey) снимает группу со сцены без dispose: всё общее диспозить нельзя
 // (инвариант CAR_SHARED_GEO, 03:212). paintCar этот материал не матчит (нет bodyFlag) — клон не появляется.
-const PHOENIX_MAT=new THREE.MeshStandardMaterial({color:0xd8b23a,metalness:0.7,roughness:0.24,emissive:0x3a2600,emissiveIntensity:0.6,map:carMapTex,normalMap:grungeNrm,normalScale:new THREE.Vector2(0.3,0.3)});   // KITBACK: атлас кита под золотым листом — миссионная тачка «Феникс»
+const PHOENIX_MAT=new THREE.MeshStandardMaterial({color:0xd8b23a,metalness:0.7,roughness:0.24,emissive:0x3a2600,emissiveIntensity:0.6,normalMap:grungeNrm,normalScale:new THREE.Vector2(0.3,0.3)});   // FB45-livery: БЕЗ атласа — чистый цвет краски (ливрея кита = «блямба» на личных машинах)
 const PHOENIX_BEACON_GEO=new THREE.CylinderGeometry(0.4,0.4,26,8,1,true);
 const PHOENIX_BEACON_MAT=new THREE.MeshBasicMaterial({color:0xffd24a,transparent:true,opacity:0.28,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});
 function spawnMissionCar(x,z){
@@ -331,6 +337,7 @@ function taxiInteract(){
   return true;
 }
 function taxiFail(why){
+  if(TAXI.state==='idle') return;   // смерть без активного заказа (dieByCops) не срывает стойку
   TAXI.state='leaving'; TAXI.walkT=2.2; TAXI.drop=null; TAXI.streak=0; TAXI.cd=6;
   if(TAXI.pass&&TAXI.pass.g){ TAXI.pass.g.visible=true; TAXI.pass.g.position.set(playerState.x+2,groundY(playerState.x+2,playerState.z,PLAT_H),playerState.z+2); }
   TAXI_BEACON.visible=false;
@@ -341,7 +348,7 @@ function taxiDeliver(){
   money+=got; updateMoneyHUD(); coinSound();
   TAXI.streak=Math.min(5,TAXI.streak+1); TAXI.cd=5;
   TAXI.state='leaving'; TAXI.walkT=2.5;
-  if(TAXI.pass&&TAXI.pass.g){ TAXI.pass.g.visible=true; TAXI.pass.g.position.set(TAXI.drop.x+1.4,PLAT_H,TAXI.drop.z+1.4); }
+  if(TAXI.pass&&TAXI.pass.g){ TAXI.pass.g.visible=true; TAXI.pass.g.position.set(TAXI.drop.x+1.4,groundY(TAXI.drop.x+1.4,TAXI.drop.z+1.4,PLAT_H),TAXI.drop.z+1.4); }
   TAXI.drop=null; TAXI_BEACON.visible=false;
   showMsg('ВЫСАДКА · +$'+got+(bonus?' · СЕРИЯ ×'+TAXI.streak:''),4);
 }
@@ -364,6 +371,7 @@ function updateTaxi(dt,now){
       TAXI.tLeft=dDrop/8.5+20;
       TAXI_BEACON.position.set(TAXI.drop.x,5,TAXI.drop.z); TAXI_BEACON.visible=true;
       showMsg('ПАССАЖИР В МАШИНЕ — ЯНТАРНАЯ МЕТКА НА КАРТЕ',3.5);
+      return;   // посадка: HUD «пассажир идёт» в ветке ходьбы больше не показывается
     } else {
       const sp=1.7*dt;
       const cc=collide(p.g.position.x+dx/d*sp, p.g.position.z+dz/d*sp, 0.32, PLAT_H);
@@ -573,12 +581,17 @@ function endRace(resultHtml){
   raceChevrons.visible=false;
   // traffic «returns to the street» by itself: raceHideCar stops reacting to bbox
 }
-function finishRace(){
+// таблица зачётов (игрок + соперники, отсортированная) — общая для finishRace и HUD
+function raceStandings(){
   const ent=[{me:true,cp:race.cp,dist:race.distP,fin:race.pfin}];
   for(const r of race.rivals) ent.push({me:false,cp:r.cp,dist:r.distNext,fin:r.cpt});
   ent.sort((a,b)=>{ if(a.cp>=4&&b.cp>=4) return a.fin-b.fin;
     if(a.cp>=4) return -1; if(b.cp>=4) return 1;
     if(b.cp!==a.cp) return b.cp-a.cp; return a.dist-b.dist; });
+  return ent;
+}
+function finishRace(){
+  const ent=raceStandings();
   const rank=ent.findIndex(e=>e.me)+1, pr=RACE.PRIZES[rank-1];
   let txt;
   if(rank===1){ money+=pr; updateMoneyHUD(); coinSound();
@@ -688,12 +701,7 @@ function raceUpdate(dt,now){
   // ----- HUD 8 times/sec: rank, CP, time, speed -----
   race.hudT-=dt;
   if(race.hudT<=0){ race.hudT=0.13;
-    const ent=[{me:true,cp:race.cp,dist:race.distP,fin:race.pfin}];
-    for(const r of race.rivals) ent.push({me:false,cp:r.cp,dist:r.distNext,fin:r.cpt});
-    ent.sort((a,b)=>{ if(a.cp>=4&&b.cp>=4) return a.fin-b.fin;
-      if(a.cp>=4) return -1; if(b.cp>=4) return 1;
-      if(b.cp!==a.cp) return b.cp-a.cp; return a.dist-b.dist; });
-    const rank=ent.findIndex(e=>e.me)+1;
+    const rank=raceStandings().findIndex(e=>e.me)+1;
     const kmh=Math.round(Math.abs((race.pc&&race.pc.vf)||0)*3.6);
     raceHudEl.innerHTML='<b>STREET RACING</b> · CP '+race.cp+'/4 · rank <b>'+rank+'</b>/4 · '+race.t.toFixed(1)+' s · <b>'+kmh+' km/h</b>'+
       '<div style="font-size:11px;opacity:.8">Shift — sprint · Space — handbrake (drift)</div>';
