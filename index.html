@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"/>
-<title>NEON GRID — procedural city</title>
+<title>MINDPUNK — procedural city</title>
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:'Segoe UI',Arial,sans-serif;user-select:none}
   #gl{display:block;width:100%;height:100%}
@@ -35,7 +35,10 @@
       color:#081014;background:rgba(57,255,112,.86);padding:8px 18px;border-radius:20px;border:1px solid rgba(255,255,255,.28);
       text-shadow:0 1px 0 rgba(255,255,255,.22);pointer-events:none;opacity:0;transition:opacity .3s;white-space:nowrap}
   /* подсказка лифта Арасаки — красная (цвет башни), ниже офисной: зоны лифтов далеко друг от друга, но пусть не сливаются */
-  #aelevHint{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);font-size:14px;font-weight:700;letter-spacing:1px;
+  /* AUDIT: bottom 88→14 px — прежнее 88 перекрывалось с #msg (bottom:96px, высота ~36px): у лифта Арасаки обе подсказки
+     могли быть видимы одновременно и наезжали друг на друга; новая позиция — НИЖЕ #elevHint (56px), зоны офисного и
+     арасака-лифтов взаимоисключены, поэтому подсказки не сливаются */
+  #aelevHint{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);font-size:14px;font-weight:700;letter-spacing:1px;
       color:#0c0406;background:rgba(233,42,58,.9);padding:8px 18px;border-radius:20px;border:1px solid rgba(255,255,255,.28);
       text-shadow:0 1px 0 rgba(255,255,255,.22);pointer-events:none;opacity:0;transition:opacity .3s;white-space:nowrap}
   #fade{position:fixed;inset:0;background:#000;pointer-events:none;transition:opacity 2s}
@@ -85,7 +88,7 @@
   #sto .sw.on{border-color:#fff;box-shadow:0 0 10px rgba(255,255,255,.8)}
   #sto .sw.goff{width:auto;padding:0 10px;font:700 11px/30px 'Segoe UI',Arial;color:#9fb0c4;background:#161d22}
   #mission{background:radial-gradient(ellipse at 50% 0%,#2b2010,#150e07 72%);border:3px solid #d8b23a;color:#f0e6d2}
-  #mission h2{color:#ffd94a;text-shadow:0 0 14px rgba(255,200,40,.6)}
+  #mission h2,#casino h2{color:#ffd94a;text-shadow:0 0 14px rgba(255,200,40,.6)}
   #crun{background:radial-gradient(ellipse at 50% 0%,#0a2b2e,#071416 72%);border:3px solid #2fd8c8;color:#d9fff8}
   #crun h2{color:#4dffc3;text-shadow:0 0 14px rgba(60,255,190,.6)}
   /* ниже счётчика ФПС (top 44) и, при F3, — ниже блока отладки (4 строки до ~132): фидбек «перекрывает фпс» */
@@ -110,7 +113,6 @@
       color:#ffe9a8;background:rgba(10,9,4,.78);padding:8px 16px;border-radius:18px;border:1px solid rgba(216,178,58,.55);
       text-shadow:0 1px 4px #000;pointer-events:none;display:none;white-space:nowrap}
   .panel h2{margin:0 0 12px;font-size:26px;letter-spacing:4px;text-align:center;text-transform:uppercase}
-  #casino h2{color:#ffd94a;text-shadow:0 0 14px rgba(255,200,40,.6)}
   #shop h2{color:#39ff70;text-shadow:0 0 14px rgba(57,255,112,.5)}
   .cd{display:inline-block;min-width:30px;text-align:center;background:#fff;color:#111;border-radius:6px;
       padding:5px 8px;margin:3px 4px 3px 0;font:bold 19px Arial;box-shadow:0 2px 6px rgba(0,0,0,.5)}
@@ -249,14 +251,17 @@
 <body>
 <canvas id="gl"></canvas>
 <canvas id="mm" width="210" height="210"></canvas>
-<div id="brand">NEON&nbsp;GRID</div>
+<div id="brand">MINDPUNK</div>
 <div id="clock">06:00</div>
 <div id="phase">dawn</div>
 <div id="fps"></div>
 <div id="dbg"></div>
 <div id="wanted"></div>
 <div id="hit"></div>
-  <div id="hint"><div><b>ПЕШКОМ</b> <span>WASD — ДВИЖЕНИЕ</span> · <span>SHIFT — БЕГ</span> · <span>SPACE — ПРЫЖОК (С ДЖЕТПАКОМ — ВВЕРХ)</span> · <span>E — ДЕЙСТВИЕ: СЕСТЬ / ЛИФТ / КАЗИНО / МАГАЗИН / БАР / КУХНЯ / ГОНКА / КУРЬЕР / ГРУША</span> · <span>ЛКМ — ОГОНЬ</span> · <span>Q / 1-5 — ОРУЖИЕ</span> · <span>Z / ПКМ — ПРИЦЕЛ (СНАЙПЕРКА)</span> · <span>F — ФОНАРИК</span> · <span>V — ВИД</span></div>
+  <!-- AUDIT: слотов оружия 7 (WEAPONS, js/05_economy.js:19): цифры 1-5 выбирают лишь первые пять, 6/7 — читы
+       (ядерка/отладка сюжета, js/10_demo_save.js:1214), СНАЙПЕРКА и ГРАНАТЫ доступны только циклом Q
+       (cycleWeapon, js/09_player.js:215) — текст подсказки уточнён -->
+  <div id="hint"><div><b>ПЕШКОМ</b> <span>WASD — ДВИЖЕНИЕ</span> · <span>SHIFT — БЕГ</span> · <span>SPACE — ПРЫЖОК (С ДЖЕТПАКОМ — ВВЕРХ)</span> · <span>E — ДЕЙСТВИЕ: СЕСТЬ / ЛИФТ / КАЗИНО / МАГАЗИН / БАР / КУХНЯ / ГОНКА / КУРЬЕР / ГРУША</span> · <span>ЛКМ — ОГОНЬ</span> · <span>Q / 1-5 — ОРУЖИЕ (СНАЙПЕРКА И ГРАНАТЫ — ТОЛЬКО Q)</span> · <span>Z / ПКМ — ПРИЦЕЛ (СНАЙПЕРКА)</span> · <span>F — ФОНАРИК</span> · <span>V — ВИД</span></div>
   <div><b>В МАШИНЕ · НА МОТОЦИКЛЕ · В ВЕРТОЛЁТЕ</b> <span>E — СЕСТЬ / ВЫЙТИ (У СТО — ПАНЕЛЬ)</span> · <span>W/S — ГАЗ / ТОРМОЗ</span> · <span>A/D — РУЛЬ</span> · <span>МЫШЬ — ОБЗОР И ПРИЦЕЛ</span> · <span>SHIFT — СПОРТ / НИТРО</span> · <span>SPACE — РУЧНИК (В ВЕРТОЛЁТЕ — ВВЕРХ, SHIFT — ВНИЗ)</span> · <span>H — ГУДОК</span> · <span>F — ФАРЫ</span> · <span>V — ВИД</span></div>
   <div><b>КАРТА И РЕЖИМЫ</b> <span>M — БОЛЬШАЯ КАРТА (КЛИК — МЕТКА МАРШРУТА · ПРАВЫЙ КЛИК — УБРАТЬ)</span> · <span>N — РАДИО</span> · <span>R — ДОЖДЬ</span> · <span>B — СВЕЧЕНИЕ</span> · <span>P — ФОТОРЕЖИМ (ENTER — СНИМОК, СТРЕЛКИ — ВЫСОТА)</span> · <span>L — ВСЕ ФОНАРИ</span></div>
   <div><b>ЛИФТЫ</b> <span>ОФИС: 1-9 — ЭТАЖ, 0 — КРЫША</span> · <span>АРАСАКА: 1 — ХОЛЛ, 2 — ПЕНТХАУС, 3 — МИКОШИ</span> · <span>В ПАНЕЛЯХ ESC / Q — ЗАКРЫТЬ</span></div>
@@ -285,7 +290,9 @@
     <span><i class="dot" style="background:#39ff70"></i>СТО</span>
     <span><i class="dot" style="background:#ffffff"></i>СВОЯ ТАЧКА</span>
     <span><i class="dot" style="background:#e6b3ff"></i>МЕТКА — КЛИК ПО КАРТЕ</span>
-    <span><i class="dot" style="background:#d0111b"></i>БОЛЬНИЦА</span>
+    <!-- AUDIT: точка была #d0111b — ТАК ЖЕ как у АРАСАКА, в легенде неотличимы; маркер больницы на карте — белый диск
+         (#eef1f4, js/11_ui_input.js:474) с красным крестом, Арасака — красный блок (:488) — точка больницы перекрашена в цвет диска -->
+    <span><i class="dot" style="background:#eef1f4"></i>БОЛЬНИЦА</span>
     <span><i class="dot" style="background:#7fe0ff"></i>МИНДБОКС</span>
     <span><i class="dot" style="background:#d0111b"></i>АРАСАКА</span>
   </div>
@@ -305,7 +312,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <!-- BOOT-LOADER V2: загрузочный экран с этапами; build_single.py знает маркер -->
 <div id="boot">
-  <div id="bootlogo">NEON&nbsp;GRID</div>
+  <div id="bootlogo">MINDPUNK</div>
   <div id="bootbar"><div id="bootfill"></div><div id="bootglint"></div></div>
   <div id="bootlbl">ЗАГРУЗКА…</div>
   <div id="bootsub">процедурный город · three.js r128 · вся графика запечена в файлы игры</div>
@@ -320,7 +327,7 @@
     fill.style.width='100%'; lbl.textContent='ГОТОВО';
     box.style.opacity='0'; setTimeout(function(){box.style.display='none';},500); };
   setTimeout(window.__bootDone,15000);   // фоллбек: игра обязана скрыть экран сама (первый кадр)
-  function fail(msg){ lbl.textContent='ОШИБКА ЗАГРУЗКИ: '+msg; fill.style.background='#c0392b'; }
+  function fail(msg){ done=true; lbl.textContent='ОШИБКА ЗАГРУЗКИ: '+msg; fill.style.background='#c0392b'; }
   function next(){
     if(i>=BOOT_FILES.length){ lbl.textContent='СТАРТ…'; fill.style.width='100%'; return; }
     const f=BOOT_FILES[i].slice(3,-3);
