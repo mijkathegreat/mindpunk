@@ -43,10 +43,6 @@ const carEnvMats=[]; let carEnvNightOn=false;
 function useCarEnv(m,i){ m.envMap=carEnvDay; m.userData.envI=i; envMats.push(m); carEnvMats.push(m); return m; }
 function carEnvFrame(glE){ const night=glE>0.55; if(night===carEnvNightOn) return; carEnvNightOn=night;
   for(const m of carEnvMats){ m.envMap=night?carEnvNight:carEnvDay; m.needsUpdate=true; } }
-// FB40-ROLLBACK «тачки-модели»: кузова СНАВА процедурные (merged carGeoS/carGeoT +
-// спорт-формы carGeoSport/carGeoCoupe). Запечённые GLB-кузова Kenney Car Kit удалены
-// из сборки build_assets.py: оси/арки кита не сходились с габаритами 4 классов,
-// бюджет js/00_assets.js был занят. Пул красок carBodyMats снова с detailTex/grungeNrm.
 // FB40-FIX3: «текстур нет, кузова однотонные» — краска-канвас ПОВЕРХ белого (map
 // умножается на цвет материала): швы дверей/капота по четвертям face-UV, линия
 // плеча, металлическая крошка, затемнение к низу — рисунок виден, а не «плоский
@@ -197,13 +193,9 @@ function carGeos(truck){
   return {L, body:mergeGeos(body), cabin:mergeGeos(cabin),
           lightsF:mergeGeos(lf), lightsR:mergeGeos(lr), trim:mergeGeos(trim)};
 }
-const carGeoS=carGeos(false), carGeoT=carGeos(true);
+const carGeoS=carGeos(false);
 // wheels: tire + rim (shared geos, rims spin on moving cars)
-// Колёса: у проезжающих машин детальная геометрия, у сотен припаркованных —
-// урезанная (торус 10x20 = 400 трей на одно колесо, а машин ~370 по всему городу).
 const wheelTireGeo=new THREE.TorusGeometry(0.27,0.09,8,16);
-const wheelTireGeoP=new THREE.TorusGeometry(0.27,0.09,4,10);
-const wheelRimGeoP=new THREE.CylinderGeometry(0.19,0.19,0.17,7).rotateX(Math.PI/2);
 const wheelRimGeo=(function(){
   const parts=[new THREE.TorusGeometry(0.19,0.045,6,14),
                (new THREE.CylinderGeometry(0.065,0.065,0.22,8)).rotateX(Math.PI/2)];
@@ -212,9 +204,6 @@ const wheelRimGeo=(function(){
 })();
 const rimMat=useEnv(new THREE.MeshStandardMaterial({color:0xc8ccd4,roughness:0.25,metalness:0.9}),0.7);
 const charredMat=new THREE.MeshStandardMaterial({color:0x1a1b1d,roughness:0.95});
-// FB40-FIX3: z=±0.84 — наружка колеса (0.84+0.09=0.93) вровень борту кузова (0.925):
-// колёса НЕ торчат за плоскость борта (жалоба «насажены снаружи, выступают»)
-const wheelPos=L=>[[L*0.32,0.84],[L*0.32,-0.84],[-L*0.32,0.84],[-L*0.32,-0.84]];
 // headlight beams (visible at night); световое пятно на земле рисуют
 // настоящие прожекторы headLights — фейковые прямоугольники выпилены
 const beamMat=new THREE.MeshBasicMaterial({color:0xffe9b0,transparent:true,opacity:0,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});
@@ -303,18 +292,11 @@ function carDoorSide(c){
   // +1=дверьR открывала противоположную дверь (фидбек); dz*fx-dx*fz = dot(d,правый).
   return (dz*fx-dx*fz)>=0?1:-1;   // +1 — игрок у правой двери, -1 — у левой
 }
-// Силуэт водителя — один merged-меш за стеклом кабины (слева, как у FP-салона).
 const doorGeo=new THREE.BoxGeometry(1.15,0.58,0.06);
 // KITBACK3: UV двери — константа в БЕЛОЙ ячейке атласа (центр 32-пиксельной
 // ячейки (12,8) colormap.png); BoxGeometry UV 0..1 сэмпловал случайные ячейки
 // = «шахматная» заплата на борту; дверь = чистый цвет пула красок
 (function(){ const uv=doorGeo.attributes.uv; for(let i=0;i<uv.count;i++) uv.setXY(i,0.78125,0.53125); uv.needsUpdate=true; })();
-const driverGeo=(function(){
-  const t=new THREE.BoxGeometry(0.3,0.42,0.24); t.translate(0,0.86,0);
-  const h=new THREE.SphereGeometry(0.115,7,6); h.translate(0,1.16,0);
-  return mergeGeos([t,h]);
-})();
-const driverMat=new THREE.MeshStandardMaterial({color:0x22262c,roughness:0.9});
 function tuneCarBody(g,doorCx,bodyMat,doorZ){   // KITBACK: doorZ — полуширина борта (M.side из CARMETA), по умолчанию 0.93 как у юбки процедурного кузова
   const bg=new THREE.Group(); g.add(bg);
   for(let i=g.children.length-1;i>=0;i--){
@@ -349,14 +331,12 @@ const crackMat=(function(){ const [c,x]=cvw(128,128); x.clearRect(0,0,128,128);
   x.fillStyle='rgba(255,255,255,0.95)'; x.beginPath(); x.arc(64,64,5,0,7); x.fill();
   return new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(c),transparent:true,depthWrite:false,toneMapped:false,opacity:0.9});
 })();
-// Общие геометрии деталей кузова (двери/водитель/бампер/трещины) + общие геометрии самих машин
+// Общие геометрии деталей кузова (двери/бампер/трещины) + общие геометрии самих машин
 // (кузов/кабина/огни/колёса/beam-конусы/табличка такси) — пул на все машины. При разборке ОДНОЙ
 // машины (parkLand, roadblockDespawn) диспозить их НЕЛЬЗЯ: буфер улетит у всех остальных (аудит-3)
-const CAR_SHARED_GEO=new Set([doorGeo,driverGeo,bumperGeo,crackGeo,
+const CAR_SHARED_GEO=new Set([doorGeo,bumperGeo,crackGeo,
   carGeoS.body,carGeoS.cabin,carGeoS.lightsF,carGeoS.lightsR,carGeoS.trim,
-  carGeoT.body,carGeoT.cabin,carGeoT.lightsF,carGeoT.lightsR,carGeoT.trim,
-  carGeoSport.trim,carGeoCoupe.trim,   // FB40-FIX3: trim спорт-форм — тоже общие
-  wheelTireGeo,wheelTireGeoP,wheelRimGeoP,wheelRimGeo,beamGeo,taxiSignGeo]);
+  wheelTireGeo,wheelRimGeo,beamGeo,taxiSignGeo]);
 // ---------- KITBACK: запечённые low-poly кузова Kenney Car Kit 3.1 (CC0) ----------
 // Геометрия ОБЩАЯ для всех машин (включая клоны паркованных/выбитых) — в
 // CAR_SHARED_GEO: диспозить при разборке ОДНОЙ машины нельзя (инвариант выше).
@@ -376,7 +356,8 @@ for(const k in CARMETA){ const m=CARMETA[k];
   const fl=new THREE.BoxGeometry(m.L*0.72,0.05,m.W*0.8); fl.translate(0,0.42,0);
   CAR_SHARED_GEO.add(fl);
   CAR_MODELS[k]={geo, glassGEO:gl, lfGEO:lf, lrGEO:lr, floorGEO:fl,
-                 wp:m.wp, roof:m.roof, side:m.side, L:m.L, W:m.W, H:m.H};
+                 wp:m.wp, roof:m.roof, side:m.side, L:m.L, W:m.W, H:m.H,
+                 sc:m.sc, wheel:m.wheel};   // FB45-4: были потеряны — колёса шли по fallback
   CAR_SHARED_GEO.add(geo);
   if(gl) CAR_SHARED_GEO.add(gl); if(lf) CAR_SHARED_GEO.add(lf); if(lr) CAR_SHARED_GEO.add(lr);
 }
@@ -404,17 +385,21 @@ function carModelAdd(M,g,mat){
   if(!M.lfGEO) for(const s of [-1,1]){ const lamp=new THREE.Mesh(lampBlockGeo,headLampMat);
     lamp.scale.set(0.06,0.13,0.46); lamp.position.set(M.L*0.5-0.04,0.5,s*(M.W*0.5-0.34)); g.add(lamp); }
   if(!M.lrGEO){
-    // FB44-4: ПЛАНКА вдоль наклонной задней двери (fb44_tail2.py: низ двери
-    // x=-2.17/y0.34, верх x=-1.62/y0.92 -> угол -0.76, центр -1.895/0.63):
-    // тёмная панель через торец + красные фонари в её концах — единый элемент
-    const ANG=-0.76, PCX=-1.895, PCY=0.63, PLEN=0.83;
-    const panel=new THREE.Mesh(lampBlockGeo,tailPanelMat);
-    panel.scale.set(0.08,PLEN,M.W*0.78); panel.rotation.z=ANG;   // FB44-4b: борт ±0.87
-    panel.position.set(PCX,PCY,0); g.add(panel);
-    for(const s of [-1,1]){ const lamp=new THREE.Mesh(lampBlockGeo,tailLampMat);
-      lamp.scale.set(0.1,0.34,0.16); lamp.rotation.z=ANG;
-      lamp.position.set(PCX-Math.sin(ANG)*PLEN*0.26, PCY+Math.cos(ANG)*PLEN*0.26, s*(M.W*0.5-0.34));
-      g.add(lamp); }
+    // FB45-4: планка ПО изгибу задней двери (fb44_tail2.py), нормаль НАЗАД:
+    // rot.z = наклон_двери + π/2 (прежняя планка лежала «лицом вверх» — сзади
+    // видна лишь тонкая грань, «оптики нет»). Дверь изогнута — ДВА сегмента:
+    // нижний длинный (−2.24,0.405)->(−1.544,0.70), верхний (−1.544,0.70)->(−1.39,1.02)
+    const seg1=new THREE.Mesh(lampBlockGeo,tailPanelMat);
+    seg1.scale.set(0.08,0.756,M.W*0.78); seg1.rotation.z=0.399+Math.PI/2;
+    seg1.position.set(-1.903,0.578,0); g.add(seg1);   // +0.03 наружу по нормали
+    const seg2=new THREE.Mesh(lampBlockGeo,tailPanelMat);
+    seg2.scale.set(0.08,0.355,M.W*0.6); seg2.rotation.z=0.451+Math.PI/2;
+    seg2.position.set(-1.473,0.868,0); g.add(seg2);
+    // фонари на концах нижнего сегмента (верхний/нижний), тот же наклон
+    for(const pt of [[-1.721,0.656],[-2.085,0.502]]) for(const s of [-1,1]){
+      const lamp=new THREE.Mesh(lampBlockGeo,tailLampMat);
+      lamp.scale.set(0.1,0.34,0.16); lamp.rotation.z=0.399+Math.PI/2;
+      lamp.position.set(pt[0],pt[1],s*(M.W*0.5-0.34)); g.add(lamp); }
   }
 }
 // пул форм трафика/парковки: модель по флагу типа
@@ -436,12 +421,40 @@ function wheelGeo(k){ if(!WHEEL_GEO[k]) WHEEL_GEO[k]=mGeo(k+'Pos',k+'Nrm',k+'Uv'
 const wheelDiscGeo=new THREE.CircleGeometry(1,16);   // FB41-1b: юнит-круг, скейл по арке
 // FB42-2/6: колесо крупнее ×WHEEL_K (радиус Y 0.30*1.2308*1.15=0.42 при арке 0.48)
 const WHEEL_K=1.15;
+// FB46-1: колея ОТ КРОМКИ КРЫЛА (фидбек «внешняя кромка крыла все равно шире»).
+// fw — полуширина кузова по вершинам в колёсной полосе у осей (кромка крыла;
+// замер fb46_diag: 0.888..1.0 — шире старого 0.87*side); hw — честная полуширина
+// колеса В ИГРЕ: локальная X (толщина) после rotation.y становится Z, значит
+// масштабирует sc[2] (s_wid), а НЕ sc[0] (FB45-4 брал s_len — перебор до 28%,
+// колёса утопали). У болида race китовая колея (wp z) шире кузова — max() её
+// хранит (открытые колёса). Кэш в M (геометрия общая на все машины класса).
+function wheelTrack(M){
+  if(M.fw===undefined){
+    const wg0=wheelGeo(M.wheel||'wheelCar');
+    if(!wg0.boundingBox) wg0.computeBoundingBox();
+    const sc=M.sc||[1,1,1];
+    M.hw=(wg0.boundingBox.max.x-wg0.boundingBox.min.x)/2*sc[2]*WHEEL_K;
+    let fw=0; const pos=M.geo.attributes.position.array;
+    for(let i=0;i<pos.length;i+=3){
+      const x=pos[i],y=pos[i+1],z=pos[i+2];
+      if(y<0.05||y>0.95) continue;
+      let near=false;
+      for(const p of M.wp){ if(Math.abs(x-p[0])<0.55){near=true;break;} }
+      if(!near) continue;
+      const az=z<0?-z:z; if(az>fw) fw=az;
+    }
+    M.fw=fw;
+  }
+  return M;
+}
 function carWheelsFrom(M,g){
   const ws=[];
   const wg0=wheelGeo(M.wheel||'wheelCar');
+  wheelTrack(M);
   const sc=M.sc||[1,1,1];
-  const tz=M.side*0.88-0.15;   // FB41-1f: наружная грань шины по кромке фендера
+  const hw=M.hw;
   for(const p of M.wp){ const wg=new THREE.Group();
+    const tz=Math.max(M.fw,Math.abs(p[2]))-hw;   // FB46-1: внешняя грань ВРОВЕНЬ с крылом
     // FB41-1b: колесо скейлится ВЕКТОРОМ КУЗОВА × WHEEL_K в kit-осах (X толщина,
     // Y/Z радиус) — колесо и арка деформируются одинаково, как в ките.
     // FB42-1: ЛЕВЫЕ (p[2]<0) разворачиваются на -π/2 — лицевой гранью НАРУЖУ
@@ -461,8 +474,10 @@ function carWheelsFrom(M,g){
 const PROC_K=1.12;
 function procWheelsFrom(M,g){
   const ws=[];
-  const tz=M.side*0.88-0.15;
+  wheelTrack(M);
+  const th=0.101;   // FB46-1: полуширина процедурной шины (bbox Z ±0.09 x PROC_K)
   for(const p of M.wp){ const wg=new THREE.Group();
+    const tz=Math.max(M.fw,Math.abs(p[2]))-th;   // FB46-1: та же колея, что у китовых
     const tire=new THREE.Mesh(wheelTireGeo,wheelMat); tire.castShadow=true;
     const rim=new THREE.Mesh(wheelRimGeo,rimMat);
     wg.add(tire,rim); wg.scale.setScalar(PROC_K);
@@ -579,7 +594,7 @@ function makeMovingCar(forceTruck){
   const g=new THREE.Group();
   const bm=taxi?taxiMat:CH(carBodyMats);
   carModelAdd(M,g,bm);
-  const wheels=carWheelsFrom(M,g);   // колёса процедурные на CARMETA.wp (арки — вырезы китового кузова)
+  const wheels=carWheelsFrom(M,g);   // колёса китовые (wheelCar/wheelTruck из AMODELS) на CARMETA.wp (арки — вырезы китового кузова)
   const hl0=M.L*0.5+0.3;
   for(const zz of [0.55,-0.55]){
     const beam=new THREE.Mesh(beamGeo,beamMat); beam.position.set(hl0+3.5,0.7,zz); beam.userData.noHit=true;
@@ -786,6 +801,7 @@ function roadblockDespawn(){
   if(RB.car){ RB.car.player=false; RB.car.block=false;
     const i=cars.indexOf(RB.car); if(i>=0) carsRemoveStable(i);   // без сдвига carIdx остальных
     const j=copCars.indexOf(RB.car); if(j>=0) copCars.splice(j,1);
+    RB.car.g.traverse(o=>{ if(o.isMesh&&o.material===beamMat){ const bi=allBeams.indexOf(o); if(bi>=0) allBeams.splice(bi,1); } });   // beam-меши удалённой машины — из реестра allBeams (иначе реестр растёт с каждым спавном блокпоста)
     carTargetsDrop(RB.car.g); scene.remove(RB.car.g);
     // диспозим УНИКАЛЬНЫЕ геометрии этой машины (клон кузова после вмятин): общие закрыты
     // гейтом CAR_SHARED_GEO — тот же паттерн, что у parkLand
@@ -871,7 +887,7 @@ function updateCopCars(dt,now){
     }
   }
   for(const c of copCars){
-    if(c.dead){ if(c.copPursuit){ c.copPursuit=false; } continue; }   // остов не гонится: carBurnOut/vehicleBoomCheck/arbBurnCar copPursuit НЕ сбрасывают — труп навсегда оставался «преследователем» (распуск не срабатывал даже при wanted=0; проба temp/probe_copcar_diag A+B)
+    if(c.dead){ if(c.copPursuit){ c.copPursuit=false; } c.barR.visible=c.barB.visible=c.haloR.visible=c.haloB.visible=false; continue; }   // остов не гонится: carBurnOut/vehicleBoomCheck/arbBurnCar copPursuit НЕ сбрасывают — труп навсегда оставался «преследователем» (распуск не срабатывал даже при wanted=0; проба temp/probe_copcar_diag A+B)
     // мигалка: видимая только в погоне; фазы через visible — материалы константны
     const fl=c.copPursuit&&wanted>0&&c!==driving;
     const ph=((now*0.005|0)%2)===0;
@@ -1001,7 +1017,7 @@ function nearestCar(px,pz,maxD,py){
 let jetpack=false, invertY=false;
 
 // head/tail glow points (updated each frame)
-const headGlowPos=new Float32Array((NCARS+26)*2*3), tailGlowPos=new Float32Array((NCARS+26)*2*3); // запас: копы, шоу-кар, байки, стартер, миссионная, инкассатор, своя тачка, гонщики (аудит: +6 после байков не хватало — огни старших машин выпадали)
+const headGlowPos=new Float32Array((NCARS+40)*2*3), tailGlowPos=new Float32Array((NCARS+40)*2*3); // запас: копы, шоу-кар, байки, стартер, миссионная, инкассатор, своя тачка, гонщики (аудит: +6 после байков не хватало — огни старших машин выпадали)
 const headGlowG=new THREE.BufferGeometry(); headGlowG.setAttribute('position',new THREE.BufferAttribute(headGlowPos,3));
 const tailGlowG=new THREE.BufferGeometry(); tailGlowG.setAttribute('position',new THREE.BufferAttribute(tailGlowPos,3));
 const headGlowP=new THREE.Points(headGlowG,headGlowMat); const tailGlowP=new THREE.Points(tailGlowG,tailGlowMat);
@@ -1012,7 +1028,7 @@ scene.add(headGlowP,tailGlowP);
 const parkedCars=[];
 const parkedMeshes={body:[],detail:{}};
 var smallTargetsReady=false; // после первого scene.traverse можно пушить в smallTargets
-const parkedDetailMats=[['tires',wheelMat],['rims',rimMat],['glass',carGlassMat],['tail',tailMat2]];   // KITBACK: стёкла модельных кузовов — carGlassMat; trim у процедурных кузовов больше нет
+const parkedDetailMats=[['tires',wheelMat],['glass',carGlassMat],['tail',tailMat2]];   // KITBACK: стёкла модельных кузовов — carGlassMat; trim у процедурных кузовов больше нет
 function rebuildParkedMeshes(){
   for(let c=0;c<CAR_COLORS.length;c++){
     const geos=[];
@@ -1062,7 +1078,7 @@ function destroyParkedCar(rec){
   function addParked(x,z,rotY,truck){
     const M=CAR_MODELS[carModelKey(truck,false)];   // KITBACK: кузов кита, merged по цветам
     const rec={colorIdx:RI(0,CAR_COLORS.length-1), x, z, dead:false, truck:!!truck, rotY,
-               body:[], tires:[], rims:[], disks:[], glass:[], tail:[]};
+               body:[], tires:[], disks:[], glass:[], tail:[]};
     function place(src,arr){ const gg=src.clone(); gg.rotateY(rotY); gg.translate(x,0,z); arr.push(gg); }
     place(M.geo, rec.body);
     if(M.glassGEO) place(M.glassGEO, rec.glass);
@@ -1072,13 +1088,14 @@ function destroyParkedCar(rec){
     const cy=Math.cos(rotY), sy=Math.sin(rotY);
     const wg0=wheelGeo(M.wheel||'wheelCar');
     const sc=M.sc||[1,1,1];   // FB41-1b: вектор кузова класса
-    const tz=M.side*0.88-0.15;   // FB41-1f/42: колея от габарита (вровень с фендером)
+    wheelTrack(M);   // FB46-1: колея от кромки крыла — общий хелпер с carWheelsFrom
+    const hw=M.hw;
     for(const p of M.wp){
       // FB42: ×WHEEL_K, ЛЕВЫЕ флип (наружу), диск = полный эллипс арки глубоко
       const t=wg0.clone();
       t.scale(sc[2]*WHEEL_K,sc[1]*WHEEL_K,sc[0]*WHEEL_K);
       t.rotateY((p[2]>0?Math.PI/2:-Math.PI/2)+rotY);
-      const pz=(p[2]>0?tz:-tz);   // FB41-1f
+      const pz=(p[2]>0?1:-1)*(Math.max(M.fw,Math.abs(p[2]))-hw);   // FB46-1: вровень с крылом
       t.translate(x+p[0]*cy+pz*sy, p[1]*WHEEL_K, z-p[0]*sy+pz*cy); rec.tires.push(t);
       const d=wheelDiscGeo.clone();
       d.scale(AR*sc[0]*0.98,AR*sc[1]*0.98,1); d.rotateY((p[2]>0?0:Math.PI)+rotY);
@@ -1086,13 +1103,15 @@ function destroyParkedCar(rec){
       d.translate(x+p[0]*cy+pz*sy+dz*sy, p[1]*WHEEL_K+0.02, z-p[0]*sy+pz*cy+dz*cy);
       rec.disks.push(d);
     }
-    // FB42-4/44: парковка — та же фонарная планка в merged tail
+    // FB42-4/45: парковка — та же двухсегментная планка в merged tail
     if(!M.lrGEO){
-      const panel=mkBox(0.04,0.83,M.W*0.78,-1.895,0.63,0); panel.rotateZ(-0.76);
-      panel.rotateY(rotY); panel.translate(x,0,z); rec.tail.push(panel);
-      for(const s of [-1,1]){
-        const lb=mkBox(0.055,0.3,0.16,-1.895+Math.sin(0.76)*0.83*0.26,0.63+Math.cos(0.76)*0.83*0.26,s*(M.W*0.5-0.34));
-        lb.rotateZ(-0.76); lb.rotateY(rotY); lb.translate(x,0,z); rec.tail.push(lb); }
+      const sg1=mkBox(0.08,0.756,M.W*0.78,-1.903,0.578,0); sg1.rotateZ(0.399+Math.PI/2);
+      sg1.rotateY(rotY); sg1.translate(x,0,z); rec.tail.push(sg1);
+      const sg2=mkBox(0.08,0.355,M.W*0.6,-1.473,0.868,0); sg2.rotateZ(0.451+Math.PI/2);
+      sg2.rotateY(rotY); sg2.translate(x,0,z); rec.tail.push(sg2);
+      for(const pt of [[-1.721,0.656],[-2.085,0.502]]) for(const s of [-1,1]){
+        const lb=mkBox(0.1,0.34,0.16,pt[0],pt[1],s*(M.W*0.5-0.34));
+        lb.rotateZ(0.399+Math.PI/2); lb.rotateY(rotY); lb.translate(x,0,z); rec.tail.push(lb); }
     }
     const hx=truck?3.4:2.3;
     rec.col={x0:x-hx,z0:z-1.0,x1:x+hx,z1:z+1.0,h:1.6};
@@ -1129,132 +1148,13 @@ for(const r of parkedCars){
 }
 rebuildParkedMeshes();
 
-// Спортивный кузов: низкий, широкий, длинный капот, стеклоханза смещена назад,
-// антикрыло и сплитер — читается как «спорт», а не как приподнятый седан.
-// (FB40-rollback: формы восстановлены — GLB-модели sedan_sports/hatchback_sports
-// не сходились по осям/аркам с габаритами класса)
-function carGeoSport(){
-  const body=[],cabin=[],lf=[],lr=[],trim=[];
-  const truck=false;   // FB40-REF2-D: общий цикл бортов ветвится по truck — у спорт-форм его нет
-
-  const L=4.6, bl=4.4, wx=L*0.32, archR=0.50;
-  const tS=0.07, zc=0.89;
-  const panBot=0.28, sillTop=0.40, yCol=0.58, beltTop=0.94, deckTop=0.86;   // FB40-REF2-B: перепад 8 см
-  const gy0=beltTop, gy1=1.18;
-  const cx0=-0.95,cx1=0.55;                       // салон назад: длинный капот
-  body.push(mkBox(bl,sillTop-panBot,1.50,0,(panBot+sillTop)/2,0,1,1,false));
-  const sideSegs=[[wx+archR,bl/2],[-wx+archR,wx-archR],[-bl/2,-wx-archR]];
-  for(const sz of [1,-1]){
-    for(const seg of sideSegs){
-      body.push(mkBox(seg[1]-seg[0],yCol-sillTop,tS,(seg[0]+seg[1])/2,(sillTop+yCol)/2,zc*sz,1,1,false));
-      if(truck) body.push(mkBox(seg[1]-seg[0],beltTop-yCol,tS,(seg[0]+seg[1])/2,(yCol+beltTop)/2,zc*sz,1,1,false));
-    }
-    if(!truck){   // FB40-REF2-C: пояс только на дверях; над капотом/багажником бок до deck
-      body.push(mkBox(2*(wx-archR),beltTop-yCol,tS,0,(yCol+beltTop)/2,zc*sz,1,1,false));   // FB40-REF2-E: до краёв выреза арки
-      for(const hs of [[wx+archR,bl/2],[-bl/2,-wx+archR]])
-        body.push(mkBox(hs[1]-hs[0],deckTop-yCol,tS,(hs[0]+hs[1])/2,(yCol+deckTop)/2,zc*sz,1,1,false));
-    }
-    for(const sx of [1,-1]){
-      const x0=wx*sx;
-      for(const dx of [-0.46,0.46]) body.push(mkBox(0.24,beltTop-yCol,tS,x0+dx,(yCol+beltTop)/2,zc*sz,1,1,false));   // FB40-REF2-C: шире — без щелей
-      body.push(mkBox(0.68,beltTop-0.78,tS,x0,(0.78+beltTop)/2,zc*sz,1,1,false));
-    }
-  }
-  body.push(mkBox(0.07,beltTop-sillTop,1.80,bl/2-0.035,(sillTop+beltTop)/2,0,1,1,false));
-  body.push(mkBox(0.07,beltTop-sillTop,1.80,-bl/2+0.035,(sillTop+beltTop)/2,0,1,1,false));
-  body.push(mkBox(bl/2-cx1,0.04,1.80,(cx1+bl/2)/2,deckTop-0.02,0,1,1,false));          // длинный низкий капот
-  body.push(mkBox(cx0-1.0+bl/2,0.04,1.80,(cx0-1.0-bl/2)/2,deckTop-0.02,0,1,1,false));  // багажник под fastback
-  for(const sz of [1,-1]){   // FB40-REF2-B: остекление НА ДВА ОКНА с B-стойкой
-    cabin.push(mkBox(0.71,gy1-gy0,0.05,cx0+0.355,(gy0+gy1)/2,0.865*sz,1,1,false));
-    cabin.push(mkBox(0.71,gy1-gy0,0.05,cx1-0.355,(gy0+gy1)/2,0.865*sz,1,1,false));
-  }
-  cabin.push(slabSlope(0.377,0.05,1.66,cx1-0.10,1.02,0,122.0));                 // лобовое от deck
-  cabin.push(slabSlope(1.05,0.05,1.66,cx0-0.50,1.02,0,17.7));                   // fastback-стекло
-  body.push(mkBox(0.22,0.08,1.80,cx1-0.11,0.90,0,1,1,false));                    // FB40-REF2-B: cowl deck→лобовое
-  body.push(mkBox(1.34,0.05,1.85,-0.30,gy1+0.025,0,1,1,false));                         // FB40-REF2-B: свес сокращён
-  for(const px of [cx0,cx1]) for(const sz of [1,-1]) body.push(mkBox(0.06,gy1-gy0,0.06,px,(gy0+gy1)/2,0.89*sz,1,1,false));
-  body.push(mkBox(0.30,0.05,1.70,-bl/2+0.15,deckTop+0.025,0,1,1,false));                // ducktail (крыла нет)
-  lf.push(mkBox(0.1,0.14,0.42,bl/2-0.048,0.66,0.62,1,1,false), mkBox(0.1,0.14,0.42,bl/2-0.048,0.66,-0.62,1,1,false));
-  lr.push(mkBox(0.1,0.14,0.5,-bl/2+0.048,0.72,0.55,1,1,false));
-  lr.push(mkBox(0.1,0.14,0.5,-bl/2+0.048,0.72,-0.55,1,1,false));
-  trim.push(mkBox(0.06,0.10,0.9,bl/2-0.02,0.56,0,1,1,false));
-  trim.push(mkBox(1.0,0.08,1.70,bl/2-0.45,0.28,0,1,1,false));
-  trim.push(mkBox(0.14,0.20,1.90,bl/2-0.06,0.36,0,1,1,false));
-  trim.push(mkBox(0.14,0.20,1.90,-bl/2+0.06,0.36,0,1,1,false));
-  for(const sz of [1,-1]) for(const sx of [1,-1]){
-    const x0=wx*sx;
-    const ft=new THREE.CylinderGeometry(0.42,0.42,0.24,10,1,true,0,Math.PI);
-    ft.rotateX(Math.PI/2); ft.rotateZ(Math.PI/2); ft.translate(x0,0.36,0.80*sz); trim.push(ft);
-    trim.push(mkBox(1.10,0.46,0.04,x0,0.51,0.70*sz,1,1,false));
-    const lip=new THREE.TorusGeometry(0.44,0.045,6,12,Math.PI); lip.translate(x0,0.36,0.90*sz); trim.push(lip);
-  }
-  return {L, body:mergeGeos(body), cabin:mergeGeos(cabin),
-          lightsF:mergeGeos(lf), lightsR:mergeGeos(lr), trim:mergeGeos(trim)};
-}
-function carGeoCoupe(){   // спорт-купе СТО: тот же силуэт, другие габариты (лак coupeMat)
-  const body=[],cabin=[],lf=[],lr=[],trim=[];
-  const truck=false;   // FB40-REF2-D: общий цикл бортов ветвится по truck — у спорт-форм его нет
-
-  const L=4.7, bl=4.5, wx=L*0.32, archR=0.50;
-  const tS=0.07, zc=0.89;
-  const panBot=0.28, sillTop=0.40, yCol=0.58, beltTop=0.94, deckTop=0.86;   // FB40-REF2-B: перепад 8 см
-  const gy0=beltTop, gy1=1.18;
-  const cx0=-0.85,cx1=0.65;
-  body.push(mkBox(bl,sillTop-panBot,1.50,0,(panBot+sillTop)/2,0,1,1,false));
-  const sideSegs=[[wx+archR,bl/2],[-wx+archR,wx-archR],[-bl/2,-wx-archR]];
-  for(const sz of [1,-1]){
-    for(const seg of sideSegs){
-      body.push(mkBox(seg[1]-seg[0],yCol-sillTop,tS,(seg[0]+seg[1])/2,(sillTop+yCol)/2,zc*sz,1,1,false));
-      if(truck) body.push(mkBox(seg[1]-seg[0],beltTop-yCol,tS,(seg[0]+seg[1])/2,(yCol+beltTop)/2,zc*sz,1,1,false));
-    }
-    if(!truck){   // FB40-REF2-C: пояс только на дверях; над капотом/багажником бок до deck
-      body.push(mkBox(2*(wx-archR),beltTop-yCol,tS,0,(yCol+beltTop)/2,zc*sz,1,1,false));   // FB40-REF2-E: до краёв выреза арки
-      for(const hs of [[wx+archR,bl/2],[-bl/2,-wx+archR]])
-        body.push(mkBox(hs[1]-hs[0],deckTop-yCol,tS,(hs[0]+hs[1])/2,(yCol+deckTop)/2,zc*sz,1,1,false));
-    }
-    for(const sx of [1,-1]){
-      const x0=wx*sx;
-      for(const dx of [-0.46,0.46]) body.push(mkBox(0.24,beltTop-yCol,tS,x0+dx,(yCol+beltTop)/2,zc*sz,1,1,false));   // FB40-REF2-C: шире — без щелей
-      body.push(mkBox(0.68,beltTop-0.78,tS,x0,(0.78+beltTop)/2,zc*sz,1,1,false));
-    }
-  }
-  body.push(mkBox(0.07,beltTop-sillTop,1.80,bl/2-0.035,(sillTop+beltTop)/2,0,1,1,false));
-  body.push(mkBox(0.07,beltTop-sillTop,1.80,-bl/2+0.035,(sillTop+beltTop)/2,0,1,1,false));
-  body.push(mkBox(bl/2-cx1,0.04,1.80,(cx1+bl/2)/2,deckTop-0.02,0,1,1,false));
-  body.push(mkBox(cx0-1.0+bl/2,0.04,1.80,(cx0-1.0-bl/2)/2,deckTop-0.02,0,1,1,false));
-  for(const sz of [1,-1]){   // FB40-REF2-B: остекление НА ДВА ОКНА с B-стойкой
-    cabin.push(mkBox(0.71,gy1-gy0,0.05,cx0+0.355,(gy0+gy1)/2,0.865*sz,1,1,false));
-    cabin.push(mkBox(0.71,gy1-gy0,0.05,cx1-0.355,(gy0+gy1)/2,0.865*sz,1,1,false));
-  }
-  cabin.push(slabSlope(0.377,0.05,1.66,cx1-0.10,1.02,0,122.0));                 // лобовое от deck
-  cabin.push(slabSlope(1.05,0.05,1.66,cx0-0.50,1.02,0,17.7));                   // fastback-стекло
-  body.push(mkBox(0.22,0.08,1.80,cx1-0.11,0.90,0,1,1,false));                    // FB40-REF2-B: cowl deck→лобовое
-  body.push(mkBox(1.44,0.05,1.85,(cx0+cx1)/2-0.10,gy1+0.025,0,1,1,false));   // FB40-REF2-B: свес сокращён
-  for(const px of [cx0,cx1]) for(const sz of [1,-1]) body.push(mkBox(0.06,gy1-gy0,0.06,px,(gy0+gy1)/2,0.89*sz,1,1,false));
-  body.push(mkBox(0.30,0.05,1.70,-bl/2+0.15,deckTop+0.025,0,1,1,false));
-  lf.push(mkBox(0.1,0.14,0.42,bl/2-0.048,0.66,0.58,1,1,false), mkBox(0.1,0.14,0.42,bl/2-0.048,0.66,-0.58,1,1,false));
-  lr.push(mkBox(0.1,0.14,0.5,-bl/2+0.048,0.72,0.55,1,1,false), mkBox(0.1,0.14,0.5,-bl/2+0.048,0.72,-0.55,1,1,false));
-  trim.push(mkBox(0.06,0.10,0.9,bl/2-0.02,0.56,0,1,1,false));
-  trim.push(mkBox(1.0,0.08,1.70,bl/2-0.45,0.28,0,1,1,false));
-  trim.push(mkBox(0.14,0.20,1.90,bl/2-0.06,0.36,0,1,1,false));
-  trim.push(mkBox(0.14,0.20,1.90,-bl/2+0.06,0.36,0,1,1,false));
-  for(const sz of [1,-1]) for(const sx of [1,-1]){
-    const x0=wx*sx;
-    const ft=new THREE.CylinderGeometry(0.42,0.42,0.24,10,1,true,0,Math.PI);
-    ft.rotateX(Math.PI/2); ft.rotateZ(Math.PI/2); ft.translate(x0,0.36,0.80*sz); trim.push(ft);
-    trim.push(mkBox(1.10,0.46,0.04,x0,0.51,0.70*sz,1,1,false));
-    const lip=new THREE.TorusGeometry(0.44,0.045,6,12,Math.PI); lip.translate(x0,0.36,0.90*sz); trim.push(lip);
-  }
-  return {L, body:mergeGeos(body), cabin:mergeGeos(cabin),
-          lightsF:mergeGeos(lf), lightsR:mergeGeos(lr), trim:mergeGeos(trim)};
-}
 // Салатовая «спорт» у входа Mindbox — угоняемая витрина: полноценный объект
 // cars (флаг showcar): трафик её не подхватывает, но сесть и уехать можно.
 // Kawasaki Lime Green — кислотный жёлто-зелёный, чуть светящийся ночью.
 const showCar=(function(){
   const M=CAR_MODELS.hatchback_sports;   // KITBACK: силуэт кита hatchback_sports
   const g=new THREE.Group();
-  const limeMat=useCarEnv(new THREE.MeshStandardMaterial({color:0x73C90F,roughness:0.14,metalness:0.8,emissive:0x23400a,emissiveIntensity:0.28,map:carMapTex,normalMap:grungeNrm,normalScale:new THREE.Vector2(0.3,0.3)}),1.1);   // KITBACK: личный limeMat НО с атласом+нормалью (жалоба «на шоу-каре текстур нет»)
+  const limeMat=useCarEnv(new THREE.MeshStandardMaterial({color:0x73C90F,roughness:0.14,metalness:0.8,emissive:0x23400a,emissiveIntensity:0.28,normalMap:grungeNrm,normalScale:new THREE.Vector2(0.3,0.3)}),1.1);   // KITBACK: личный limeMat НО с атласом+нормалью (жалоба «на шоу-каре текстур нет»)   // FB45-livery: БЕЗ атласа — чистый цвет краски (ливрея кита = «блямба» на личных машинах)
   limeMat.userData.bodyFlag=true;   // СТО: кузов для перекраски (материал у шоу-кара личный, не из пула)
   carModelAdd(M,g,limeMat);
   const wheels=carWheelsFrom(M,g);
@@ -1277,7 +1177,7 @@ const showCar=(function(){
 
 // Купе СТО: полноценный объект cars (showcar:true — трафик не подхватывает).
 // Покупка — обмен с доплатой (stoCoupe); Ctrl+L при garage.coupe восстанавливает его в боксе.
-const coupeMat=useCarEnv(new THREE.MeshPhysicalMaterial({color:0x2fd8c8,roughness:0.14,metalness:0.8,clearcoat:1,clearcoatRoughness:0.08,map:carMapTex,normalMap:grungeNrm,normalScale:new THREE.Vector2(0.3,0.3)}),1.1);   // KITBACK: атлас кита под лаком   // ЛАК (фидбек «только на нашу машину, которая спортивная»): спорт-купе СТО — единственная машина с clearcoat
+const coupeMat=useCarEnv(new THREE.MeshPhysicalMaterial({color:0x2fd8c8,roughness:0.14,metalness:0.8,clearcoat:1,clearcoatRoughness:0.08,normalMap:grungeNrm,normalScale:new THREE.Vector2(0.3,0.3)}),1.1);   // KITBACK: атлас кита под лаком   // ЛАК (фидбек «только на нашу машину, которая спортивная»): спорт-купе СТО — единственная машина с clearcoat   // FB45-livery2: БЕЗ атласа — чистый бирюзовый лак
 coupeMat.userData.bodyFlag=true;   // СТО: кузов для перекраски
 function makeCoupeCar(){
   const M=CAR_MODELS.sedan_sports;   // KITBACK: силуэт кита sedan_sports
@@ -1465,6 +1365,7 @@ function knockParked(rec,dx,dz,J){ // dx,dz — направление удар�
     // центр группы = центр машины; ориентацию «вокруг своей оси» снимает сам
     // rotation группы (=rec.rotY), поэтому локально геометрию разворачиваем обратно
     const merged=mergeGeos(geos.map(gg=>gg.clone().translate(-rec.x,0,-rec.z).rotateY(-(rec.rotY||0))));
+    merged.userData.modelBody=true;   // кузов — китовая модель (один меш без vertex-групп): капот-задир/висящий бампер отключены, как у модельных машин
     const m=new THREE.Mesh(merged,mat); m.castShadow=true; g.add(m);
   }
   g.position.set(rec.x,0,rec.z); g.rotation.order='YXZ'; scene.add(g);
@@ -1498,7 +1399,7 @@ function parkLand(c){
   for(let j=0;j<=N;j++){ const d=Math.abs(lz-j*P); if(d<bestC){bestC=d;jP=j*P;} }
   if(Math.abs(lz-jP)<4.6) lz=jP+(lz>=jP?5.6:-5.6);
   lx=CL(lx,MINX+3,MAXX-3); lz=CL(lz,MINZ+3,MAXZ-3);
-  for(const key of ['body','glass','tail','tires','rims'])   // KITBACK8: схема rec китового кузова
+  for(const key of ['body','glass','tail','tires'])   // KITBACK8: схема rec китового кузова
     for(const gg of rec[key]){ // геометрии в мире переставляем: старый центр → поворот → новый центр
       gg.translate(-rec.x,0,-rec.z); gg.rotateY(dyaw); gg.translate(lx,0,lz);
     }
@@ -1513,6 +1414,7 @@ function parkLand(c){
   if(c.alarmSpr){ c.alarmSpr.material.dispose(); c.alarmSpr=null; }   // сигнализация смолкла вместе с посадкой
   c.alarmT=0;
   carTargetsDrop(c.g);   // мешы выбранной паркованной — прочь из списка луча
+  c.g.traverse(o=>{ if(o.isMesh&&o.material===beamMat){ const bi=allBeams.indexOf(o); if(bi>=0) allBeams.splice(bi,1); } });   // beam-меши — из реестра allBeams (инвариант roadblockDespawn)
   scene.remove(c.g); c.g.traverse(o=>{ if(o.isMesh&&o.geometry&&!CAR_SHARED_GEO.has(o.geometry)) o.geometry.dispose(); });   // общие геометрии (двери и пр.) — не диспозим: пул всех машин (аудит-3)
   rebuildParkedMeshes();
 }
@@ -2142,8 +2044,9 @@ function skidQuad(ax,az,bx,bz,ox,oz){ // квад ленты: old(A)→new(B), o
 }
 // Дым: кольцевой пул точек со «свечением-картой», цвет гаснет экспонентой →
 // серое облачко тает, альфа материала постоянна (per-vertex alpha в r128 points нет)
-const SMOKE={n:170,i:0,any:false};
+const SMOKE={n:170,i:0};
 SMOKE.pos=new Float32Array(SMOKE.n*3); SMOKE.col=new Float32Array(SMOKE.n*3); SMOKE.vel=new Float32Array(SMOKE.n*3); SMOKE.life=new Float32Array(SMOKE.n);
+SMOKE.inv=new Float32Array(SMOKE.n); SMOKE.inv.fill(1.8);   // FB46-4: темпgaшения цвета на частицу (длинноживые — медленнее)
 (function(){
   for(let i=0;i<SMOKE.n;i++) SMOKE.pos[i*3+1]=-999;            // «мёртвые» частицы под землёй
   const g=new THREE.BufferGeometry();
@@ -2198,25 +2101,25 @@ function updateAccidents(dt,now){
   if(pd2<3600) thudSound(1);
   spawnDriverFlee(rear); spawnDriverFlee(front);
 }
-function spawnSmoke(x,z,vx,vz,dark,y){   // ФБ25: y — необязательная высота старта (труба паровоза)
+function spawnSmoke(x,z,vx,vz,dark,y,lm){   // ФБ25: y — необязательная высота старта (труба паровоза); FB46-4: lm — множитель жизни (дым STARHAVEN)
   const i=SMOKE.i; SMOKE.i=(i+1)%SMOKE.n; const o=i*3;
   SMOKE.pos[o]=x; SMOKE.pos[o+1]=y||0.45; SMOKE.pos[o+2]=z;
   SMOKE.vel[o]=vx*0.3+R(-0.5,0.5); SMOKE.vel[o+1]=(dark?1.3:0.9)+R(0,0.7); SMOKE.vel[o+2]=vz*0.3+R(-0.5,0.5);
-  SMOKE.life[i]=(dark?1.3:0.9)+R(0,0.6);
+  SMOKE.life[i]=((dark?1.3:0.9)+R(0,0.6))*(lm||1);   // FB46-4: долгая жизнь — облако стоит, а не тает за секунду
+  SMOKE.inv[i]=1.8/(lm||1);   // FB46-4: гашение цвета делится на lm — иначе за секунду цвет 0.72->0.12 и частица невидима
   const c=dark?0.24:0.72;   // чёрный масляный дым горящей тачки — видно издалека
   SMOKE.col[o]=SMOKE.col[o+1]=SMOKE.col[o+2]=c;
 }
 function updateSmoke(dt){
-  let any=SMOKE.any;
+  let any=false;
   for(let i=0;i<SMOKE.n;i++){
     if(SMOKE.life[i]<=0) continue; any=true;
     SMOKE.life[i]-=dt; const o=i*3;
     SMOKE.pos[o]+=SMOKE.vel[o]*dt; SMOKE.pos[o+1]+=SMOKE.vel[o+1]*dt; SMOKE.pos[o+2]+=SMOKE.vel[o+2]*dt;
-    const k=Math.exp(-1.8*dt); SMOKE.col[o]*=k; SMOKE.col[o+1]*=k; SMOKE.col[o+2]*=k;
+    const k=Math.exp(-SMOKE.inv[i]*dt); SMOKE.col[o]*=k; SMOKE.col[o+1]*=k; SMOKE.col[o+2]*=k;   // FB46-4: темп на частицу
     if(SMOKE.life[i]<=0) SMOKE.pos[o+1]=-999;
   }
   if(any){ SMOKE.geo.attributes.position.needsUpdate=true; SMOKE.geo.attributes.color.needsUpdate=true; }
-  SMOKE.any=false;
   if(SKID.dirty){ SKID.mesh.geometry.attributes.position.needsUpdate=true; SKID.dirty=false; }
 }
 // =====================================================================
@@ -2287,3 +2190,4 @@ function updateSmoke(dt){
   sgB.position.set(633.0,2.75,216.62); scene.add(sgB);
   LM_MARKS.push({x:650,z:234,label:'КЛАДБИЩЕ',col:'#c9662a'});
 })();
+// PATCH-CARS-DEADCODE-2026-12-15: удалён мёртвый код (carGeoT/carGeoSport/carGeoCoupe/wheelPos/driverGeo/driverMat/wheelTireGeoP/wheelRimGeoP/rims/SMOKE.any), погашение мигалок мёртвой коп-машины, запас огней NCARS+40, allBeams-чистка, modelBody у выбитых паркованных.
