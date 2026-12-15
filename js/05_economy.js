@@ -27,7 +27,7 @@ const WEAPONS=[
   {name:'ГРАНАТЫ',  cd:0.95,  price:600,   owned:false, grenade:true, ammo:0, pack:10, desc:'10 шт · взрыв через 2 с'}
 ];
 let worldHint=null;
-const clubLights=[], shopLights=[];
+const clubLights=[];
 let clubDanceMat=null;
 let clubMirror=null;   // ФБ29: зеркальный шар над танцполом — крутит updateCash
 // клубная подсветка: materials и спрайты, яркость считается каждый кадр
@@ -159,6 +159,13 @@ function makeStripper(){
   }
   return {g,parts};
 }
+// AUDIT: общий пересчёт UV для box() — у BoxGeometry UV 0..1 на грань, фото-плитка
+// должна быть в метрах (тайл 2 м; урок wallTex/detailNrm в 01_core:379). Раньше блок
+// дословно дублировался в buildClub и buildShop.
+function boxUV(g,w,h,d){ const T=2.0, F=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
+  const uv=g.attributes.uv;
+  for(let f=0;f<6;f++) for(let i=0;i<4;i++){ const k=f*4+i;
+    uv.setXY(k, uv.getX(k)*F[f][0]/T, uv.getY(k)*F[f][1]/T); } }
 (function buildClub(){
   const X0=219,X1=247,Z0=167,Z1=195,H=7.2,T=0.6,Y=PLAT_H;
   // Волна 4 (landmarks): фото-PBR тёмного крашеного бетона ribbed_concrete_wall
@@ -176,11 +183,7 @@ function makeStripper(){
   // Все структурные боксы имели castShadow=true — merged-мешу тот же флаг (addMerged(...,true))
   const clubBuckets=new Map();
   const box=(w,h,d,mat,x,y,z)=>{ const g=new THREE.BoxGeometry(w,h,d); g.translate(x,y,z);
-    // Волна 4: UV в метрах (тайл 2 м) — у BoxGeometry UV 0..1 на грань, фото-плитка
-    // растянулась бы на всю стену (урок wallTex/detailNrm в 01_core:379).
-    { const uv=g.attributes.uv, T=2.0, F=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
-      for(let f=0;f<6;f++) for(let i=0;i<4;i++){ const k=f*4+i;
-        uv.setXY(k, uv.getX(k)*F[f][0]/T, uv.getY(k)*F[f][1]/T); } }
+    boxUV(g,w,h,d);   // AUDIT: Волна 4 — UV в метрах (тайл 2 м); общий хелпер boxUV (дубль в buildShop устранён)
     let bk=clubBuckets.get(mat); if(!bk){ bk=[]; clubBuckets.set(mat,bk); } bk.push(g); };
 
   // стены (вход со стороны офиса, z=Z1) + кровля
@@ -497,11 +500,7 @@ function makeStripper(){
   // П.16: как в клубе — box()-геометрия в бакеты по материалу, merge в хвосте IIFE
   const shopBuckets=new Map();
   const box=(w,h,d,mat,x,y,z)=>{ const g=new THREE.BoxGeometry(w,h,d); g.translate(x,y,z);
-    // Волна 4: UV в метрах (тайл 2 м) — у BoxGeometry UV 0..1 на грань, фото-плитка
-    // растянулась бы на всю стену (урок wallTex/detailNrm в 01_core:379).
-    { const uv=g.attributes.uv, T=2.0, F=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
-      for(let f=0;f<6;f++) for(let i=0;i<4;i++){ const k=f*4+i;
-        uv.setXY(k, uv.getX(k)*F[f][0]/T, uv.getY(k)*F[f][1]/T); } }
+    boxUV(g,w,h,d);   // AUDIT: Волна 4 — UV в метрах (тайл 2 м); общий хелпер boxUV (дубль в buildClub устранён)
     let bk=shopBuckets.get(mat); if(!bk){ bk=[]; shopBuckets.set(mat,bk); } bk.push(g); };
   // стены (вход z=Z1, проём x 178..182) + кровля
   box(178-(X0-T),H,T,wallMat,((X0-T)+178)/2,Y+H/2,Z1+T/2);
@@ -621,7 +620,8 @@ function killPed(p,pw,byPlayer){   // byPlayer=false — убил НЕ игро�
   // броня обходится, Адам гибнет вместе со зданием.
   if(p.boss){
     if(p.dead||p.down>0) return;
-    if(p.hitCd>0) return; p.hitCd=0.4;
+    if(p.hitCd>0&&p.hp>0&&byPlayer!==false) return;   // AUDIT: hitCd — кулдаун только для ударов игрока/машины; убийство не игроком (снос башни на Адама, волна обломков) проходит всегда
+    if(byPlayer!==false) p.hitCd=0.4;   // AUDIT: на чужом ударе кулдаун не ставим — иначе он проглотит следующий выстрел игрока в ближайшие 0.4 с
     if(p.hp>0){
       p.hp-=pw>=8?60:(curWeapon===1?10:16);
       drawAdamBar(); adamHitSound();
@@ -1006,7 +1006,7 @@ function buyWeapon(i){
       shop.msg='ГРАНАТЫ ×'+W.ammo+' — жги, но не под ногами.'; buySound(); }
     shopRender(); return;
   }
-  if(W.owned){ shop.msg='Уже куплено — жми Q или 1-3 для смены.'; }
+  if(W.owned){ shop.msg='Уже куплено — жми Q или 1-6 для смены.'; }
   else if(money<W.price){ shop.msg='Не хватает $'+(W.price-money)+'!'; }
   else { money-=W.price; W.owned=true; updateMoneyHUD(); selectWeapon(i);
     shop.msg=W.name+' — твой! Патроны бесконечные.'; buySound(); }
@@ -1166,7 +1166,6 @@ function stoGlowApply(car,idx){
     car.glowMesh.scale.set(w,1,d);
     car.g.add(car.glowMesh);
   } else car.glowMesh.material.color.setHex(hex);
-  car.glowIdx=idx;
 }
 function stoGlow(){
   const car=driving; if(!car) return;
@@ -1199,7 +1198,7 @@ function stoGlowPick(i){   // прямой выбор цвета неона кв
 }
 function stoGlowOff(){
   const car=driving; if(!car||!car.glowMesh) return;
-  car.g.remove(car.glowMesh); car.glowMesh.material.dispose();
+  car.g.remove(car.glowMesh); car.glowMesh.geometry.dispose(); car.glowMesh.material.dispose();
   car.glowMesh=null; car.glowIdx=-1;
   sto.msg='Неон выключен.'; stoRender();
 }
@@ -1209,6 +1208,7 @@ function stoCoupe(){   // обмен с доплатой: текущая тач�
   if(driving.mission){ sto.msg='Миссионную тачку на обмен не примем.'; stoRender(); return; }
   if(driving.cop){ sto.msg='Копскую на обмен не берём — приметы.'; stoRender(); return; }
   if(driving===race.starter){ sto.msg='Стартёр гонки не наш — не меняем.'; stoRender(); return; }
+  if(driving===showCar){ sto.msg='Шоу-кар Mindbox на обмен не выходит.'; stoRender(); return; }
   if(money<6500){ sto.msg='Не хватает $'+(6500-money)+' на купе!'; stoRender(); return; }
   money-=6500; updateMoneyHUD();
   const old=driving;
