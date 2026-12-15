@@ -1208,7 +1208,8 @@ function stoCoupe(){   // обмен с доплатой: текущая тач�
   if(driving.mission){ sto.msg='Миссионную тачку на обмен не примем.'; stoRender(); return; }
   if(driving.cop){ sto.msg='Копскую на обмен не берём — приметы.'; stoRender(); return; }
   if(driving===race.starter){ sto.msg='Стартёр гонки не наш — не меняем.'; stoRender(); return; }
-  if(driving===showCar){ sto.msg='Шоу-кар Mindbox на обмен не выходит.'; stoRender(); return; }
+  // ФБ48-2: шоу-кар Mindbox ОБМЕНЯЕТСЯ на купе как раньше (гейт «на обмен не
+  // выходит» снят по фидбеку «было можно, верни»); garage.coupe закрепит купе
   if(money<6500){ sto.msg='Не хватает $'+(6500-money)+' на купе!'; stoRender(); return; }
   money-=6500; updateMoneyHUD();
   const old=driving;
