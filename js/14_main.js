@@ -35,7 +35,6 @@ let bmapDirty=true;
 addEventListener('resize',()=>{ bmapDirty=true; });
 addEventListener('wheel',function(e){ const S=window.STHAVEN; if(S&&S.ride&&window.__rideCam){ window.__rideCam.dist=CL(window.__rideCam.dist+e.deltaY*0.03,8,90); } },{passive:true});   // ФБ35: колесо — дистанция камеры полёта
 let beamGateOn=null;   // порог видимости лучей фар (п.37): null — состояние ещё не выставлено
-let beamGatePOn=null;  // ФБ13: то же для конусов СВОИХ машин (гейт playerLightsOn, см. блок beamOn)
 
 // Видимость педов меряется в 3D. Раньше радиус был только горизонтальным, и пока
 // игрок в лифте или на 8-м этаже «рядом» считались все пешеходы улицы под зданием:
@@ -204,15 +203,10 @@ function frame(){
   const beamOn=glE>0.04;
   if(beamOn!==beamGateOn&&typeof allBeams!=='undefined'){ beamGateOn=beamOn;
     for(const b of allBeams) if(!b.userData.pCar) b.visible=beamOn&&!b.userData.burned; }   // ФБ13: pCar ведёт блок ниже
-  // ФБ13 (фидбек «конусы света у спорткупе не реагируют на вкл-выкл фар»): конусы СВОИХ
-  // машин (шоу-кар/купэ СТО/миссия — метка userData.pCar в 03/06) следуют за тумблером F
-  // (playerLightsOn): «ФАРЫ: ВКЛ» — горят, «ВЫКЛ» — гаснут. Конусы трафика/копов
-  // остаются эмбиентными (только ночной гейт) — их фары автоматичны, F к ним не относится.
-  // Кэш смены состояния — как у beamGateOn (цикл по всем лучам каждый кадр не нужен);
-  // burned-конусы (09:471/488, 10:172) обратно не включаем.
-  const pBeamOn=beamOn&&playerLightsOn;
-  if(pBeamOn!==beamGatePOn&&typeof allBeams!=='undefined'){ beamGatePOn=pBeamOn;
-    for(const b of allBeams) if(b.userData.pCar) b.visible=pBeamOn&&!b.userData.burned; }
+  // ФБ49-2: ФБ13-гейт pBeamOn УБРАН — конусов у машин игрока больше нет (фидбек
+  // «убери конусы у машины игрока. Только нормальный свет»): аддитивные beam-меши
+  // остались только у трафика/копов (эмбиентный ночной гейт beamOn выше); свет фар
+  // машины игрока — реальный SpotLight (форс headLights[0] ниже по кадру).
   neonFrame(glE,now);   // неон-контуры, витрины, таксофоны, мерцание вывесок (п.2/п.3)
   carEnvFrame(glE);   // краска машин: дневная карта ↔ ночная с огнями (п.4; glE объявлен выше по кадру)
   // гистерезис: заходим в <70 м, выходим из освещённой зоны только за 110 м
@@ -318,12 +312,22 @@ function frame(){
   // СВОИ ФАРЫ (F в машине): headLights[0] форсируется на машину игрока каждый кадр —
   // между тиками выбора (0.3 с) свет едет вместе с кузовом; одна уличная машина
   // временно теряет свет — честная плата, roofCine/heliSpot не трогаем
-  if(driving&&driving.type!=='heli'&&playerLightsOn&&!headLights[0].userData.spot){   // НЕ roofCine: локальная const ниже по frame = TDZ -> фриз rAF-цепи по F в машине (см. урок FP-блоков); spot=true во время крышного кино
+  // ФБ49-2: состояние фар живёт на МАШИНЕ (car.lightsOn): после выхода прожектор остаётся на
+  // брошенной машине — «машина сохраняет фары при покидании» (в радиусе пула 65 м)
+  const lightCar=(driving&&driving.type!=='heli')?(playerLightsOn?driving:null)
+    :((MYCAR&&MYCAR.lightsOn&&!MYCAR.dead&&!MYCAR.bike)?MYCAR:null);   // ФБ49-2: в машине — по тумблеру F; пешком — брошенная машина со светом
+  let forceCar=lightCar;
+  if(forceCar&&!driving){   // брошенная — только в радиусе пула (65 м): иначе прожектор уедет за машиной по всему городу
+    const ldx=forceCar.g.position.x-playerState.x, ldz=forceCar.g.position.z-playerState.z;
+    if(ldx*ldx+ldz*ldz>4225) forceCar=null;
+  }
+  if(forceCar&&!headLights[0].userData.spot){   // НЕ roofCine: локальная const ниже по frame = TDZ -> фриз rAF-цепи по F в машине (см. урок FP-блоков); spot=true во время крышного кино
 
-    const fx2=Math.sin(driving.yv), fz2=Math.cos(driving.yv);
+    const fyv=(forceCar.yv!==undefined)?forceCar.yv:(forceCar.g.rotation.y||0)+Math.PI/2;   // идиома carBox: у машины без vehReset yv нет
+    const fx2=Math.sin(fyv), fz2=Math.cos(fyv);
     const l=headLights[0];
-    l.position.set(driving.g.position.x+fx2*2,0.85,driving.g.position.z+fz2*2);
-    l.target.position.set(driving.g.position.x+fx2*26,0.4,driving.g.position.z+fz2*26);
+    l.position.set(forceCar.g.position.x+fx2*2,0.85,forceCar.g.position.z+fz2*2);
+    l.target.position.set(forceCar.g.position.x+fx2*26,0.4,forceCar.g.position.z+fz2*26);
     l.angle=0.46; l.penumbra=0.5; l.distance=42; l.decay=1.3; l.intensity=1.5;
   } else {   // фикс «фары странно работают»: ветка F меняет параметры прожектора и
     // никогда не возвращала базовые (02: SpotLight(0xfff0d2,0,34,0.5,0.55,1.4)) —
@@ -433,7 +437,7 @@ function frame(){
       // E y dverey lifta: vyvoz kabiny na etazh igroka
       if(!starhavenInteract() && !eventInteract() && !ELEV.interact() && !AELEV.interact() && !prisonInteract() && !casinoInteract() && !shopInteract() && !stoInteract() && !storyInteract() && !missionInteract() && !crunInteract() && !raceInteract() && !stashInteract() && !kitchenInteract() && !pearInteract() && !homeInteract() && !fuelInteract()){
         const ncar=nearestCar(ps.x,ps.z,6,ps.y);   // ФБ14-13: кузов лишь в пределах ±3 м по высоте
-        if(ncar){ driving=ncar; ncar.player=true;
+        if(ncar){ driving=ncar; ncar.player=true; playerLightsOn=!!ncar.lightsOn;   // ФБ49-2: посадка грузит состояние фар ЭТОЙ машины (F пишет его в car.lightsOn — 10_demo_save)
           // Посадка не должна «доворачивать» машину к направлению взгляда:
           // кузов сохраняет своё heading (из визуального rotation), а взгляд
           // и камера подстраиваются под машину (пружина в driving-ветке)
@@ -701,18 +705,24 @@ function frame(){
     // null) — delta 3.5+ > гейта 3.4 и срабатывал МГНОВЕННЫЙ снап. Теперь для решения
     // «вылезание» щупаем землю СВЕРХУ (gyC при py=3.2 видит берег), гейт 4.2 —
     // подъём по пандусам/ступеням набережной плавный (LP, не телепорт).
-    const gyC=ps.swimPrev?groundY(ps.x,ps.z,Math.max(ps.y,3.2)):gy;
-    const climb=!ps.swim&&ps.swimPrev&&gyC>ps.y+0.3&&gyC-ps.y<4.2;
+    // ФБ49-3: зонд земли СВЕРХУ (gyC) — и на непрерывающей подъём (riseT): на 2-м кадре
+    // climb без swimPrev гаснет, и gyC=gy прячет ступени под гейтом pr.h<=py+0.6
+    const gyC=(ps.swimPrev||ps.riseT>0)?groundY(ps.x,ps.z,Math.max(ps.y,3.2)):gy;
+    // ФБ49-3: подъём ИЗ воды держится серией кадров (riseT): swimPrev гаснет на 2-м
+    // кадре, и хвостовые метры прыгали снапом ветки ходьбы («выход — рывком»)
+    const climb=(!ps.swim&&(ps.swimPrev||ps.riseT>0))&&gyC>ps.y+0.3&&gyC-ps.y<4.2;
     if(boardB){ /* ФБ34: ps пишет boardTween после физики — гравитация/земля молчат */ } else if(ps.swim){
       // Плавание: корпус у воды (голова над гладью), плавный вертикальный лерп.
       // Прыжок/джетпак в воде отключены. collide с приподнятым y=wy+3 — иначе
       // парапет набережной (h=0.21, гейт «y>=rh-0.3» в collide) запер бы плывущего
       // в реке; с высоким y низкие ограждения перешагиваются, а на берегу
       // waterYAt=null -> ps.swim=false -> подъём по лестнице (вылезание).
-      ps.vy=0; ps.y=LP(ps.y,wy-0.66,CL(dt*5,0,1));
+      ps.vy=0; ps.y=LP(ps.y,wy-0.66,CL(dt*5,0,1)); ps.riseT=0;   // ФБ49-3: в воде счётчик подъёма гаснет
     } else if(climb){
       ps.vy=0; ps.y=LP(ps.y,gyC,CL(dt*6,0,1));   // ФБ14-9: цель — земля, видимая сверху
+      if(ps.y>gyC-0.06) ps.riseT=0; else ps.riseT=1.5;   // ФБ49-3: непрерывность подъёма; на цели гаснет
     } else {
+      ps.riseT=Math.max(0,(ps.riseT||0)-dt);   // ФБ49-3: таймаут непрерывности подъёма
       if(ps.y<=gy+0.001){ ps.y=gy; ps.vy=0; if(keys['Space']&&!STORY.dlgOn&&!ENDCAM.on&&!busted) ps.vy=jetpack?9:5.4; }
       else { if(jetpack&&keys['Space']&&!STORY.dlgOn&&!ENDCAM.on&&!busted) ps.vy=CL(ps.vy+22*dt,-15,12); else ps.vy-=15.5*dt; }
       ps.y+=ps.vy*dt;
