@@ -326,7 +326,7 @@
   window.__bootDone=function(){ if(done) return; done=true;
     fill.style.width='100%'; lbl.textContent='ГОТОВО';
     box.style.opacity='0'; setTimeout(function(){box.style.display='none';},500); };
-  setTimeout(window.__bootDone,15000);   // фоллбек: игра обязана скрыть экран сама (первый кадр)
+  setTimeout(window.__bootDone,30000);   // фолбэк: игра обязана скрыть экран сама (прогрев 16/16 — до ~9 с, ФБ48-3)
   function fail(msg){ done=true; lbl.textContent='ОШИБКА ЗАГРУЗКИ: '+msg; fill.style.background='#c0392b'; }
   function next(){
     if(i>=BOOT_FILES.length){ lbl.textContent='СТАРТ…'; fill.style.width='100%'; return; }
