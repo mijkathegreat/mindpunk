@@ -4,8 +4,6 @@
 // Порядок подключения в city.html обязателен (общие глобалы).
 // ============================================================
 "use strict";
-
-"use strict";
 // Глобальный хук ошибок — ПЕРВЫМ в первом файле: исключение при загрузке любого
 // из js/01..14 раньше попадало только в консоль (14_main со своим хуком грузился
 // последним, обрыв IIFE молча обрезал половину мира). Теперь всё видно в
@@ -27,10 +25,6 @@ const CH = arr=>arr[Math.floor(Math.random()*arr.length)];
 const CL = (x,a,b)=>Math.max(a,Math.min(b,x));
 const SM = (a,b,x)=>{const t=CL((x-a)/(b-a),0,1);return t*t*(3-2*t);};
 const LP = (a,b,t)=>a+(b-a)*t;
-const LPA=(a,b,t)=>{ // lerp angle
-  let d=(b-a)%(Math.PI*2); if(d>Math.PI)d-=Math.PI*2; if(d<-Math.PI)d+=Math.PI*2;
-  return a+d*t;
-};
 function mulberry(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t^t>>>7;t=Math.imul(t^t>>>4|seed|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
 
 // ---------- renderer / scene ----------
@@ -72,7 +66,7 @@ renderer.shadowMap.needsUpdate = true;
 // renderRaw — без обёртки ?pose=1 (её ставит 14_main в самом конце загрузки):
 // проходы пост-обработки обязаны идти мимо неё, иначе она повернёт ортокамеру.
 const renderRaw=renderer.render.bind(renderer);
-const BLOOM={on:true, user:false, ok:renderer.capabilities.isWebGL2&&!!THREE.WebGLMultisampleRenderTarget,
+const BLOOM={on:true, ok:renderer.capabilities.isWebGL2&&!!THREE.WebGLMultisampleRenderTarget,   // AUDIT: флаг user убран — нигде не читался (запись BLOOM.user в 10_demo_save чистит чинитель того файла)
   th:0.78, base:0.95, k:0, str:0, act:false, debugPass:false, gOff:false,   // ФБ12-4: base 0.72->0.95 — ночной неон ярче (bloom ночью и так единственная сила)
   w:0, h:0, w4:0, h4:0, w8:0, h8:0, rtA:null, rtB:null, rtC:null, rtD:null, rtE:null,
   sc:null, cam:null, q:null, mBright:null, mBlur:null, mComp:null};
@@ -375,12 +369,10 @@ const detailTex=(function(){ const S=256; const [c,x]=cv(S); noiseFill(x,S,S,[24
   x.fillStyle='rgba(255,255,255,0.5)'; for(let i=0;i<40;i++) x.fillRect(R(0,S),R(0,S),1,R(3,10));
   const t=new THREE.CanvasTexture(c); t.wrapS=t.wrapT=THREE.RepeatWrapping; return t; })();
 // ФБ21 (фидбек «нормали скупо развешаны — давай не халявь»): detailNrm — рельеф detailTex
-// для малых предметов (stdMat-пул, PEDR-инстансы педов, герой, кузова, уличная мебель);
-// wallTex/wallNrm — то же с repeat 3 для БОЛЬШИХ BX-стен (тюрьма/забор/маркет): у
-// BoxGeometry UV 0..1 на грань — без повтора шум растянулся бы на всю стену.
+// для малых предметов (stdMat-пул, PEDR-инстансы педов, герой, кузова, уличная мебель).
+// Урок про repeat для БОЛЬШИХ стен сохранён: волна 7 перевела тюрьму/забор/маркет
+// на PBR-карты (wp/cw/mp2) — канвас wallTex/wallNrm удалён как мёртвый.
 const detailNrm=normalTex(blurCanvas(lumCanvas(detailTex.image)),1.0);
-const wallTex=detailTex.clone(); wallTex.repeat.set(3,3); wallTex.needsUpdate=true;
-const wallNrm=normalTex(blurCanvas(lumCanvas(detailTex.image)),1.6); wallNrm.repeat.set(3,3);
 
 // ==== ВОЛНА 2 (PBR-фасады): хелперы внешних стеновых карт ====
 // Наборы запечены в js/00_assets.js (data-URI — file:// безопасен, внешние пути
@@ -395,10 +387,12 @@ const FACADE_WALLS={
   stucco:function(){ return ATEX.cwDiff?{d:ATEX.cwDiff,n:ATEX.cwNor,r:ATEX.cwRough}:null; }
 };
 const FACADE_IMG={};
-function facadeImg(key,uri){ let im=FACADE_IMG[key];
-  if(!im&&uri){ im=FACADE_IMG[key]=new Image(); im.src=uri; } return im; }
-function facadeWallIm(kind){ const f=(typeof FACADE_WALLS!=='undefined')?FACADE_WALLS[kind]:null;
-  const u=f?f():null; return u?facadeImg(kind+'D',u.d):null; }
+// AUDIT: кэш по data-URI вместо имени фасада — concrete/darkstone/stucco/arasaka ссылаются
+// на ОДИН набор ATEX.cw*, и каждое имя заводило свой Image с отдельным декодом той же URI
+// (и своя канва __lin в facadeLin). key сохранён для совместимости сигнатуры (вызовы
+// makeFacade/arasakaWallIm не меняются); все фактические вызовы приходят с непустым uri.
+function facadeImg(key,uri){ let im=uri?FACADE_IMG[uri]:FACADE_IMG[key];
+  if(!im&&uri){ im=FACADE_IMG[uri]=new Image(); im.src=uri; } return im; }
 function arasakaWallIm(){ return (typeof ATEX!=='undefined'&&ATEX.cwDiff)?facadeImg('cwD',ATEX.cwDiff):null; }
 // sRGB->linear LUT по байту (кривая декода шейдера r128)
 const S2L=(function(){ const u=new Uint8Array(256);
