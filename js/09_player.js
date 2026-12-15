@@ -186,7 +186,8 @@ function meleeSwing(){
     const h=hits[0];
     if(h.object.userData.glassPane!==undefined) breakGlass(h.object.userData.glassPane,h.point);
     else { const ci=findTag(h.object,'carIdx');
-      if(ci!==undefined&&cars[ci]&&!cars[ci].dead){ dmgCar(cars[ci],6,h.point.x-cars[ci].g.position.x,h.point.z-cars[ci].g.position.z); addSparks(h.point,null,0xffd27a,5); }   // бита мнёт кузов
+      if(ci!==undefined&&cars[ci]&&!cars[ci].dead){ dmgCar(cars[ci],6,h.point.x-cars[ci].g.position.x,h.point.z-cars[ci].g.position.z); addSparks(h.point,null,0xffd27a,5);
+        if(cars[ci].cop&&!STORY.on){ copCarHits++; wantedTimer=WANTED_HOLD; recomputeWanted(); } }   // ФБ48-6-fix4: бита по коп-машине — тот же розыск, что у пуль
       else { const nrm=h.face?h.face.normal.clone().transformDirection(h.object.matrixWorld).multiplyScalar(2):null;
         addSparks(h.point,nrm,0xcabfa8,6); } }
     hit=true;
