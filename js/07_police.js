@@ -259,7 +259,7 @@ function recomputeWanted(){
     for(const p of activePeds){ if(!p.cop||p.down>0) continue; const dx=p.g.position.x-playerState.x, dz=p.g.position.z-playerState.z, d2=dx*dx+dz*dz; if(d2<bd){bd=d2; bp=p;} }
     if(bp) say(bp,CH(SAY_LINES.cop)); }
   if(wanted>0) wantedTimer=WANTED_HOLD;
-  if(wanted>=3 && !policeHeli){ const h=makeHelicopter(0x2244aa,0xffffff); h.g.position.set(playerState.x,playerState.y+26,playerState.z); scene.add(h.g); policeHeli={g:h.g,rotor:h.rotor,tailRotor:h.tailRotor,disc:h.disc,shootCd:1.5,bx:playerState.x,bz:playerState.z}; }
+  if(wanted>=3 && !policeHeli){ const h=makeHelicopter(0x2244aa,0xffffff); h.g.position.set(playerState.x,playerState.y+26,playerState.z); scene.add(h.g); policeHeli={g:h.g,rotor:h.rotor,tailRotor:h.tailRotor,disc:h.disc,bx:playerState.x,bz:playerState.z}; }
   if(wanted<3 && policeHeli){ scene.remove(policeHeli.g); heliDispose(policeHeli.g); policeHeli=null; }   // П.21: сняли — геометрии уникальны, диспозим
 }
 function clearWanted(){ wanted=0; pedKills=0; copKills=0; sayWant=0; if(policeHeli){ scene.remove(policeHeli.g); heliDispose(policeHeli.g); policeHeli=null; } heliSpotHide(); updateWantedHUD(); }   // П.21: диспоз вертолёта при снятии розыска
@@ -563,11 +563,11 @@ function eventStop(){
     EVENTS.shoot=null;
   }
   if(EVENTS.kind==='drunk'&&EVENTS.drunk){ EVENTS.drunk.drunkT=0; EVENTS.drunk.lane=EVENTS.drunk.lane0; EVENTS.drunk.g.rotation.z=0; EVENTS.drunk=null; }
-  if(EVENTS.kind==='van'&&EVENTS.van){ const c=EVENTS.van; if(!c.dead){ scene.remove(c.g); c.dead=true; c.g.visible=false; } if(c.vanBeacon) c.vanBeacon.visible=false; EVENTS.van=null; }   // ушёл по маршруту: из трафика прочь (вскрытый/сгоревший остов стоит дальше)
+  if(EVENTS.kind==='van'&&EVENTS.van){ const c=EVENTS.van; if(!c.dead){ carTargetsDrop(c.g); const ci=cars.indexOf(c); if(ci>=0) carsRemoveStable(ci); scene.remove(c.g); c.dead=true; c.g.visible=false; } if(c.vanBeacon) c.vanBeacon.visible=false; EVENTS.van=null; }   // ушёл по маршруту: из трафика прочь (вскрытый/сгоревший остов стоит дальше); AUDIT: dispose vanBeacon УБРАН — материал стал ОБЩИМ пулом, диспоз здесь гасил бы его для всех следующих фургонов
   EVENTS.kind=null; EVENTS.mk=null; EVENTS.loot=null; EVENTS.crack=0; EVENTS.t=R(55,95); evHud('');
 }
 // --- ИНКАССАТОР ---
-let vanMat=null, vanTex0=null, vanPlateMat=null;
+let vanMat=null, vanTex0=null, vanPlateMat=null, vanBeaconMat=null;   // AUDIT: vanBeaconMat — маячок фургона: ОДИН материал на все vanSpawn (было: new SpriteMaterial на каждый вызов, диспоз только в живой ветке eventStop — остовы текли утечкой)
 // П.21: пластина «КОЛЛЕКТОР» — ОДИНАКОВАЯ геометрия на обе стороны фургона (было по new на каждый
 // vanSpawn). Записана в CAR_SHARED_GEO (03): фургон — машина из makeMovingCar, при снятии обход
 // диспоза пропускает общие геометрии (03:539/1121) — без записи пластина умирала бы для всех фургонов
@@ -585,7 +585,6 @@ function vanSpawn(){
   c.van=true; c.carHp=110;   // 160 было неубиваемым (пистолетом 40 выстрелов) — 110 при броне ниже (пули ×0.7 в dmgCar)
   c.horiz=horiz; c.line=line; c.t=t; c.dirIdx=t>along?-1:1; c.lane=1.9; c.spd=7.5; c.spd0=7.5; c.turn=null;   // маршрут: дорога игрока, едет К нему (аудит: строка-комментарий съела настройку — фургон ездил по случайной дороге)
   c.vanStops=3; c.vanStopT=0; c.vanT0=t; c.vanPass=Math.abs(t-along)+12;   // первая остановка: у игрока (≤34 м) или сразу за его проекцией
-  c.g.userData.carIdx=cars.length-1;
   if(!vanMat){ vanMat=useCarEnv(new THREE.MeshStandardMaterial({color:0x3a4150,roughness:0.3,metalness:0.85}),0.9);
     const [cvv,cxv]=cvw(256,64); cxv.fillStyle='#1a2440'; cxv.fillRect(0,0,256,64); cxv.font='900 38px Arial'; cxv.textAlign='center'; cxv.textBaseline='middle';
     cxv.fillStyle='#ffd24a'; cxv.fillText('КОЛЛЕКТОР',128,34);
@@ -593,14 +592,14 @@ function vanSpawn(){
     vanPlateMat=new THREE.MeshBasicMaterial({map:vanTex0,toneMapped:false}); }
   const bm=carBodyMesh(c); if(bm) bm.material=vanMat;
   for(const s of [1,-1]){ const pl=new THREE.Mesh(VAN_PLATE_GEO,vanPlateMat); pl.position.set(-0.4,0.9,s*0.94); if(s<0) pl.rotation.y=Math.PI; pl.userData.noHit=true; c.bodyG.add(pl); }
-  const bc=new THREE.Sprite(new THREE.SpriteMaterial({map:glowT,color:0xffc020,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,fog:false,opacity:0.9}));
+  if(!vanBeaconMat) vanBeaconMat=new THREE.SpriteMaterial({map:glowT,color:0xffc020,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,fog:false,opacity:0.9});   // AUDIT: ленивый пул как vanPlateMat (:588-592) — материал маячка один на все фургоны
+  const bc=new THREE.Sprite(vanBeaconMat);
   bc.scale.setScalar(1.3); bc.position.set(1.6,2.05,0); bc.userData.beacon=true; c.g.add(bc); c.vanBeacon=bc;
   EVENTS.van=c; EVENTS.mk={x:c.g.position.x,z:c.g.position.z}; EVENTS.until=performance.now()+180000; EVENTS.loot=null; EVENTS.crack=0;
   showMsg('ИНКАССАТОР ВЫЕХАЛ ПО ТВОЕЙ ДОРОГЕ — ГРОХНИ ФУРГОН ИЛИ ВСКРОЙ НА ОСТАНОВКЕ',4); return true;
 }
 function vanHold(c,flee){   // встал насмерть: водитель убегает (yv нужен бегущему)
   c._vanFled=true; c.spd0=0; c.vanStops=0; c.vanStopT=1e9; c.yv=(c.g.rotation.y||0)+Math.PI/2;
-  if(c.drv){ c.drv.parent.remove(c.drv); c.drv=null; }
   if(flee) spawnDriverFlee(c);
 }
 function vanOpen(how){   // финал: 'boom' (пожар/взрыв, 3 звезды) | 'crack' (E, 2 звезды) — деньги веером, фаза сбора
@@ -643,7 +642,7 @@ function vanTick(dt,now){
   if(EVENTS.crack>0){ head='ВСКРЫТИЕ ФУРГОНА · '+Math.round(EVENTS.crack/2.2*100)+'%'; hint='ДЕРЖИ E И НЕ ОТХОДИ'; }
   else if(c._vanFled){ head='ФУРГОН ОСТАНОВЛЕН · '+Math.round(d)+' М'; hint='ДЕРЖИ E — ВСКРЫТЬ (2 ЗВЕЗДЫ) · ИЛИ ДОЖГИ ДО ВЗРЫВА (3 ЗВЕЗДЫ)'; }
   else if(c.vanStopT>0&&c.vanStopT<1e8){ head='ИНКАССАТОР ЗАБИРАЕТ ВЫРУЧКУ · '+Math.ceil(c.vanStopT)+' С · '+Math.round(d)+' М'; hint='ДЕРЖИ E — ВСКРЫТЬ (2 ЗВЕЗДЫ) · ИЛИ ГРОХНИ (3 ЗВЕЗДЫ)'; }
-  else { head='ИНКАССАТОР · '+Math.round(d)+' М · ОСТАНОВОК: '+c.vanStops; hint=c.vanStops===3?'ЕДЕТ К ТЕБЕ — ОСТАНОВИТСЯ РЯДОМ: ГРОХНИ ИЛИ ВСКРОЙ':'ДОГОНИ — ИЛИ ДОЖДИ ОСТАНОВКИ'; }
+  else { head='ИНКАССАТОР · '+Math.round(d)+' М · ОСТАНОВОК: '+c.vanStops; hint=c.vanStops===3?'ЕДЕТ К ТЕБЕ — ОСТАНОВИТСЯ РЯДОМ: ГРОХНИ ИЛИ ВСКРОЙ':(c.vanStops>0?'ДОГОНИ — ИЛИ ДОЖДИ ОСТАНОВКИ':'ФУРГОН ВСТАЛ — ГРОХНИ ИЛИ ДЕРЖИ E — ВСКРЫТЬ'); }   // AUDIT: после последней остановки spd0=0 — фургон замирает и остановок больше НЕ будет, «ДОЖДИ ОСТАНОВКИ» было ложью
   if((_evHudAcc+=dt)>=0.12){ _evHudAcc=0; evHud(head+'<br>'+hint+evBar(hp,hp>50?'#39ff70':(hp>25?'#ffd94a':'#ff5a5a')),'#ff9f1a'); }   // П.18: троттлинг ~0.12 с
   if(now>EVENTS.until||d>340){ eventStop(); showMsg('ИНКАССАТОР УШЁЛ ПО МАРШРУТУ',2.5); }
 }
@@ -769,6 +768,7 @@ function drunkSpawn(){
 }
 function drunkTick(dt,now){
   const c=EVENTS.drunk; if(!c||c.dead||c.drunkT<=0){ eventStop(); return; }
+  if(c.player){ eventStop(); return; }   // игрок угнал пьяную машину: drunkT больше не тикает — событие гасим
   EVENTS.mk.x=c.g.position.x; EVENTS.mk.z=c.g.position.z;
   if(now>EVENTS.scT){ EVENTS.scT=now+1500; panicAt(c.g.position.x,c.g.position.z,11); }
   const d=Math.hypot(c.g.position.x-playerState.x,c.g.position.z-playerState.z);
