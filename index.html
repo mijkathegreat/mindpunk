@@ -331,8 +331,8 @@
   function next(){
     if(i>=BOOT_FILES.length){ lbl.textContent='СТАРТ…'; fill.style.width='100%'; return; }
     const f=BOOT_FILES[i].slice(3,-3);
-    lbl.textContent=(BOOT_STEP[f]||f)+'… '+(i+1)+'/'+BOOT_FILES.length;
-    fill.style.width=Math.round(i/BOOT_FILES.length*100)+'%';
+    lbl.textContent=(BOOT_STEP[f]||f)+'… '+(i+1)+'/'+(BOOT_FILES.length+1);   // ФБ48-7-3: 16 ступеней = 15 файлов + прогрев WARM («16/16»)
+    fill.style.width=Math.round(i/(BOOT_FILES.length+1)*100)+'%';
     // двойной rAF: этап ГАРАНТИРОВАННО отрисован до блокирующего top-level билда файла
     requestAnimationFrame(function(){ requestAnimationFrame(function(){
       const s=document.createElement('script');
