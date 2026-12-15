@@ -419,8 +419,19 @@ const wheelKitMat=useCarEnv(new THREE.MeshStandardMaterial({map:carMapTex,roughn
 const WHEEL_GEO={};
 function wheelGeo(k){ if(!WHEEL_GEO[k]) WHEEL_GEO[k]=mGeo(k+'Pos',k+'Nrm',k+'Uv',k+'Idx'); return WHEEL_GEO[k]; }
 const wheelDiscGeo=new THREE.CircleGeometry(1,16);   // FB41-1b: юнит-круг, скейл по арке
-// FB42-2/6: колесо крупнее ×WHEEL_K (радиус Y 0.30*1.2308*1.15=0.42 при арке 0.48)
-const WHEEL_K=1.15;
+// ФБ48-1 (фидбек «у китовых гигантские колёса, процедурные узкие»): колесо КРУГЛОЕ
+// и нормального радиуса — p[1]*WHEEL_R (седан 0.40 м = процедурному 0.36*1.12), ОДИН
+// масштаб на все оси (wheelScale). Было с ФБ42: масштаб ВЕКТОРОМ кузова × WHEEL_K —
+// вдоль машины колесо тянулось sc[0]≈1.7..2.2 (эллипс 1.16×0.85 м у седана, 1.4 м у
+// грузовика), по высоте 0.42-0.55. Толщина китового колеса осталась честной
+// (0.35*1.34=0.47 м). Арка кита по-прежнему эллипс — просветы закрывает диск-заглушка.
+const WHEEL_R=1.09;
+function wheelScale(M,p){
+  const wg0=wheelGeo(M.wheel||'wheelCar');
+  if(!wg0.boundingBox) wg0.computeBoundingBox();
+  const bb=wg0.boundingBox;
+  return p[1]*WHEEL_R/((bb.max.y-bb.min.y)/2);   // радиус геометрии -> радиус игры
+}
 // FB46-1: колея ОТ КРОМКИ КРЫЛА (фидбек «внешняя кромка крыла все равно шире»).
 // fw — полуширина кузова по вершинам в колёсной полосе у осей (кромка крыла;
 // замер fb46_diag: 0.888..1.0 — шире старого 0.87*side); hw — честная полуширина
@@ -433,7 +444,7 @@ function wheelTrack(M){
     const wg0=wheelGeo(M.wheel||'wheelCar');
     if(!wg0.boundingBox) wg0.computeBoundingBox();
     const sc=M.sc||[1,1,1];
-    M.hw=(wg0.boundingBox.max.x-wg0.boundingBox.min.x)/2*sc[2]*WHEEL_K;
+    M.hw=(wg0.boundingBox.max.x-wg0.boundingBox.min.x)/2*wheelScale(M,M.wp[0]);   // ФБ48-1: единый масштаб
     let fw=0; const pos=M.geo.attributes.position.array;
     for(let i=0;i<pos.length;i+=3){
       const x=pos[i],y=pos[i+1],z=pos[i+2];
@@ -455,30 +466,42 @@ function carWheelsFrom(M,g){
   const hw=M.hw;
   for(const p of M.wp){ const wg=new THREE.Group();
     const tz=Math.max(M.fw,Math.abs(p[2]))-hw;   // FB46-1: внешняя грань ВРОВЕНЬ с крылом
-    // FB41-1b: колесо скейлится ВЕКТОРОМ КУЗОВА × WHEEL_K в kit-осах (X толщина,
-    // Y/Z радиус) — колесо и арка деформируются одинаково, как в ките.
+    // ФБ48-1: колесо КРУГЛОЕ — единый масштаб wheelScale (радиус p[1]*WHEEL_R);
+    // было: вектор кузова × WHEEL_K по осям — эллипс-гигант вдоль машины.
     // FB42-1: ЛЕВЫЕ (p[2]<0) разворачиваются на -π/2 — лицевой гранью НАРУЖУ
     // (наружная грань кита = -X; у правых +π/2 она смотрит в +Z=наружу)
     const wh=new THREE.Mesh(wg0,wheelKitMat); wh.castShadow=true;
-    wh.scale.set(sc[2]*WHEEL_K,sc[1]*WHEEL_K,sc[0]*WHEEL_K);
+    wh.scale.setScalar(wheelScale(M,p));
     wh.rotation.y=(p[2]>0?Math.PI/2:-Math.PI/2);
     const dg=new THREE.Mesh(wheelDiscGeo,archMat);
     // FB42-2: диск = ПОЛНЫЙ эллипс арки, ГЛУБОКО за колесом (∓0.28 от центра):
     // через проём виден ровным тёмным ободком-нишей, а не серпом над шиной
     dg.scale.set(AR*sc[0]*0.98,AR*sc[1]*0.98,1);
     dg.position.set(0,0.02,(p[2]>0?-0.28:0.28)); if(p[2]<0) dg.rotation.y=Math.PI;
-    wg.add(wh,dg); wg.position.set(p[0],p[1]*WHEEL_K,(p[2]>0?tz:-tz)); g.add(wg); ws.push(wg); }
+    wg.add(wh,dg); wg.position.set(p[0],p[1]*WHEEL_R,(p[2]>0?tz:-tz)); g.add(wg); ws.push(wg); }
   return ws; }
 // FB42-6: процедурные колёса для сравнения (кнопка K): торус+ступица прежние,
 // подогнаны к китовым (радиус 0.36*1.12=0.40), та же колея «вровень с фендером»
 const PROC_K=1.12;
+// ФБ48-1b: широкая процедурная шина — замкнутый профиль вращения (Lathe): беговая
+// r=0.36, скруглённые плечи, ширина 0.36 (x PROC_K = 0.40 м; торус был 0.25 —
+// «очень узкие»; китовое 0.47). Ось Z как у торуса. Диск прежний (wheelRimGeo),
+// сидит в окне r<0.20 чуть утоплен в боковину — растянутый по оси диск выпирал
+// из шины «звездой». Точка (x=радиус, y=ось); обход: наружная сторона вверх => нормали наружу.
+const PROC_W=0.18;   // полуширина шины
+const procTireGeo=(function(){
+  const w=PROC_W, pts=[[0.20,-w+0.03],[0.30,-w],[0.345,-w+0.015],[0.36,-w+0.06],[0.36,w-0.06],
+                       [0.345,w-0.015],[0.30,w],[0.20,w-0.03],[0.20,-w+0.03]];
+  const g=new THREE.LatheGeometry(pts.map(function(p){ return new THREE.Vector2(p[0],p[1]); }),18);
+  g.rotateX(Math.PI/2); return g;
+})();
 function procWheelsFrom(M,g){
   const ws=[];
   wheelTrack(M);
-  const th=0.101;   // FB46-1: полуширина процедурной шины (bbox Z ±0.09 x PROC_K)
+    const th=PROC_W*PROC_K;   // ФБ48-1: полуширина шины
   for(const p of M.wp){ const wg=new THREE.Group();
     const tz=Math.max(M.fw,Math.abs(p[2]))-th;   // FB46-1: та же колея, что у китовых
-    const tire=new THREE.Mesh(wheelTireGeo,wheelMat); tire.castShadow=true;
+    const tire=new THREE.Mesh(procTireGeo,wheelMat); tire.castShadow=true;   // ФБ48-1b: широкий профиль
     const rim=new THREE.Mesh(wheelRimGeo,rimMat);
     wg.add(tire,rim); wg.scale.setScalar(PROC_K);
     wg.position.set(p[0],0.36*PROC_K,(p[2]>0?tz:-tz)); g.add(wg); ws.push(wg); }
@@ -1091,16 +1114,17 @@ function destroyParkedCar(rec){
     wheelTrack(M);   // FB46-1: колея от кромки крыла — общий хелпер с carWheelsFrom
     const hw=M.hw;
     for(const p of M.wp){
-      // FB42: ×WHEEL_K, ЛЕВЫЕ флип (наружу), диск = полный эллипс арки глубоко
-      const t=wg0.clone();
-      t.scale(sc[2]*WHEEL_K,sc[1]*WHEEL_K,sc[0]*WHEEL_K);
+      // ФБ48-1: КРУГЛОЕ колесо единым масштабом (вровень с парковочными «живых»
+      // машин), ЛЕВЫЕ флип (наружу), диск = полный эллипс арки глубоко
+      const t=wg0.clone(); const wsK=wheelScale(M,p);
+      t.scale(wsK,wsK,wsK);
       t.rotateY((p[2]>0?Math.PI/2:-Math.PI/2)+rotY);
       const pz=(p[2]>0?1:-1)*(Math.max(M.fw,Math.abs(p[2]))-hw);   // FB46-1: вровень с крылом
-      t.translate(x+p[0]*cy+pz*sy, p[1]*WHEEL_K, z-p[0]*sy+pz*cy); rec.tires.push(t);
+      t.translate(x+p[0]*cy+pz*sy, p[1]*WHEEL_R, z-p[0]*sy+pz*cy); rec.tires.push(t);
       const d=wheelDiscGeo.clone();
       d.scale(AR*sc[0]*0.98,AR*sc[1]*0.98,1); d.rotateY((p[2]>0?0:Math.PI)+rotY);
       const dz=(p[2]>0?-0.28:0.28);   // FB42-2: глубоко за колесом
-      d.translate(x+p[0]*cy+pz*sy+dz*sy, p[1]*WHEEL_K+0.02, z-p[0]*sy+pz*cy+dz*cy);
+      d.translate(x+p[0]*cy+pz*sy+dz*sy, p[1]*WHEEL_R+0.02, z-p[0]*sy+pz*cy+dz*cy);
       rec.disks.push(d);
     }
     // FB42-4/45: парковка — та же двухсегментная планка в merged tail
