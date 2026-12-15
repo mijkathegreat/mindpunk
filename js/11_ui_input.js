@@ -392,7 +392,13 @@ function groundY(x,z,py){
     let holed=false;
     if(pr.holes) for(const o of pr.holes){ if(x>o.x0&&x<o.x1&&z>o.z0&&z<o.z1) holed=true; }
     if(holed) continue;
-    if(pr.h<=py+0.6 && pr.h>best){ best=pr.h; found=true; }
+    // ФБ49-3: плывущему (py НИЖЕ глади реки) ступени лестниц на воду НЕ должны
+    // пропадать под гейтом pr.h<=py+0.6 — иначе он «плывёт СКВОЗЬ» ступени до
+    // набережной, и climb-ветка 14_main делает вертикальный рывок ~2.5 м за 0.4 с
+    // (фидбек «выход — рывком»). Для _riv-полов гейт считаем ОТ глади: ступени
+    // видны плывущему, climb поднимает его по ступеням плавно (дельта ~1 м).
+    const gpy=(pr._riv&&py<RIVER_WY)?RIVER_WY:py;
+    if(pr.h<=gpy+0.6 && pr.h>best){ best=pr.h; found=true; }
   }
   if(found) return best;
   const rg=riverGroundY(x,z); if(rg!==null) return rg;   // шаг 2b: колонка реки (террасы/вода); мостовые полосы -> null -> арифметика платформы (дорога y=0)
