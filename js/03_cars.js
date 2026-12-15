@@ -352,14 +352,16 @@ for(const k in CARMETA){ const m=CARMETA[k];
   const gl=AMODELS[k+'GlassPos']?mGeo(k+'GlassPos',k+'GlassNrm',null,k+'GlassIdx'):null;
   const lf=AMODELS[k+'LightFPos']?mGeo(k+'LightFPos',k+'LightFNrm',null,k+'LightFIdx'):null;
   const lr=AMODELS[k+'LightRPos']?mGeo(k+'LightRPos',k+'LightRNrm',null,k+'LightRIdx'):null;
+  const pl=AMODELS[k+'PlatePos']?mGeo(k+'PlatePos',k+'PlateNrm',null,k+'PlateIdx'):null;   // ФБ48-10: рамка номера (статичная, без эмиссии)
   // FB42-5: пол кабины — тёмная плита под поясом (общая на модель, в CAR_SHARED_GEO)
   const fl=new THREE.BoxGeometry(m.L*0.72,0.05,m.W*0.8); fl.translate(0,0.42,0);
   CAR_SHARED_GEO.add(fl);
-  CAR_MODELS[k]={geo, glassGEO:gl, lfGEO:lf, lrGEO:lr, floorGEO:fl,
+  CAR_MODELS[k]={geo, glassGEO:gl, lfGEO:lf, lrGEO:lr, plateGEO:pl, floorGEO:fl,
                  wp:m.wp, roof:m.roof, side:m.side, L:m.L, W:m.W, H:m.H,
                  sc:m.sc, wheel:m.wheel};   // FB45-4: были потеряны — колёса шли по fallback
+  if(m.wr!==undefined){ CAR_MODELS[k].wr=m.wr; CAR_MODELS[k].ww=m.ww; }   // ФБ48-9: истинные колёса кита race (CARMETA.wr/ww); у прочих полей нет   // ФБ48-9: истинные колёса кита race (CARMETA.wr/ww); у прочих полей нет
   CAR_SHARED_GEO.add(geo);
-  if(gl) CAR_SHARED_GEO.add(gl); if(lf) CAR_SHARED_GEO.add(lf); if(lr) CAR_SHARED_GEO.add(lr);
+  if(gl) CAR_SHARED_GEO.add(gl); if(lf) CAR_SHARED_GEO.add(lf); if(lr) CAR_SHARED_GEO.add(lr); if(pl) CAR_SHARED_GEO.add(pl);
 }
 // кузов модели = 4 меши (Body-краска, Glass-стёкла, фары/стопы) — как у прежних
 // merged-кузовов (body/cabin/lightsF/lightsR): paintCar/carBodyMesh/addCrack работают
@@ -371,11 +373,13 @@ const tailLampMat=new THREE.MeshStandardMaterial({color:0xa01a22,emissive:0x7a10
 const headLampMat=new THREE.MeshStandardMaterial({color:0xdde3e8,emissive:0x9aa3aa,emissiveIntensity:0.5,roughness:0.3,metalness:0.4});
 // FB44-4: тёмная панель фонарной планки (графит, матовый)
 const tailPanelMat=new THREE.MeshStandardMaterial({color:0x08090c,roughness:0.5,metalness:0.4});
+const plateMat=new THREE.MeshStandardMaterial({color:0xc9ccd2,roughness:0.45,metalness:0.35});   // ФБ48-10: рамка номера — светло-серая, БЕЗ эмиссии (была в LightF: ночью рамка светилась прожектором)
 function carModelAdd(M,g,mat){
   const m=new THREE.Mesh(M.geo,mat); m.castShadow=true; g.add(m);
   if(M.glassGEO){ const gm=new THREE.Mesh(M.glassGEO,carGlassMat); gm.castShadow=true; g.add(gm); }
   if(M.lfGEO){ const lm=new THREE.Mesh(M.lfGEO,headMat2); lm.castShadow=true; g.add(lm); }
   if(M.lrGEO){ const lm=new THREE.Mesh(M.lrGEO,tailMat2); lm.castShadow=true; g.add(lm); }
+  if(M.plateGEO){ const pm=new THREE.Mesh(M.plateGEO,plateMat); pm.castShadow=true; g.add(pm); }   // ФБ48-10
   if(M.floorGEO){ const fm=new THREE.Mesh(M.floorGEO,floorMat); g.add(fm); }   // FB42-5
   // FB42-4: у части моделей запечённой оптики НЕТ (fam-диагностика: hatchback
   // без красных ячеек — LightR=0; race без жёлтых — LightF=0, «машина без фар»).
@@ -430,7 +434,8 @@ function wheelScale(M,p){
   const wg0=wheelGeo(M.wheel||'wheelCar');
   if(!wg0.boundingBox) wg0.computeBoundingBox();
   const bb=wg0.boundingBox;
-  return p[1]*WHEEL_R/((bb.max.y-bb.min.y)/2);   // радиус геометрии -> радиус игры
+  const R=(M.wr!==undefined?M.wr:p[1]*WHEEL_R);   // ФБ48-9: race — истинный радиус колеса кита (CARMETA.wr); прочие как были
+  return R/((bb.max.y-bb.min.y)/2);   // радиус геометрии -> радиус игры
 }
 // FB46-1: колея ОТ КРОМКИ КРЫЛА (фидбек «внешняя кромка крыла все равно шире»).
 // fw — полуширина кузова по вершинам в колёсной полосе у осей (кромка крыла;
@@ -471,14 +476,17 @@ function carWheelsFrom(M,g){
     // FB42-1: ЛЕВЫЕ (p[2]<0) разворачиваются на -π/2 — лицевой гранью НАРУЖУ
     // (наружная грань кита = -X; у правых +π/2 она смотрит в +Z=наружу)
     const wh=new THREE.Mesh(wg0,wheelKitMat); wh.castShadow=true;
-    wh.scale.setScalar(wheelScale(M,p));
+    const wsc=wheelScale(M,p);   // ФБ48-9
+    const fwid=(M.ww!==undefined?M.ww/((wg0.boundingBox.max.x-wg0.boundingBox.min.x)*wsc):1);   // ФБ48-9: ширина кит-типа по CARMETA.ww (race); прочие 1
+    wh.scale.set(wsc*fwid,wsc,wsc);   // ФБ48-9: локальная X = толщина (после rotation.y станет Z)
     wh.rotation.y=(p[2]>0?Math.PI/2:-Math.PI/2);
     const dg=new THREE.Mesh(wheelDiscGeo,archMat);
     // FB42-2: диск = ПОЛНЫЙ эллипс арки, ГЛУБОКО за колесом (∓0.28 от центра):
     // через проём виден ровным тёмным ободком-нишей, а не серпом над шиной
     dg.scale.set(AR*sc[0]*0.98,AR*sc[1]*0.98,1);
     dg.position.set(0,0.02,(p[2]>0?-0.28:0.28)); if(p[2]<0) dg.rotation.y=Math.PI;
-    wg.add(wh,dg); wg.position.set(p[0],p[1]*WHEEL_R,(p[2]>0?tz:-tz)); g.add(wg); ws.push(wg); }
+    wg.add(wh,dg);
+    wg.position.set(p[0],(M.wr!==undefined?M.wr:p[1]*WHEEL_R),(p[2]>0?tz:-tz)); g.add(wg); ws.push(wg); }   // ФБ48-9: центр на радиус-цели (race — wr)
   return ws; }
 // FB42-6: процедурные колёса для сравнения (кнопка K): торус+ступица прежние,
 // подогнаны к китовым (радиус 0.36*1.12=0.40), та же колея «вровень с фендером»
@@ -498,17 +506,23 @@ const procTireGeo=(function(){
 function procWheelsFrom(M,g){
   const ws=[];
   wheelTrack(M);
-    const th=PROC_W*PROC_K;   // ФБ48-1: полуширина шины
+  // ФБ48-10: целевой радиус — race ИСТИННЫЙ китовый (wr=0.553), прочие p[1]*WHEEL_R как были;
+  // скейл и центр от радиуса (ФБ48-9 масштабировал от wp: у race выходило 0.603x0.90 с центром 0.199 —
+  // «колёса гигантские, залезают на корпус» — и посадила ВСЕ процедурные колёса на пол);
+  const Sr=(M.wr!==undefined?M.wr:M.wp[0][1]*WHEEL_R);
+  const S=Sr/0.36;   // радиус геометрии 0.36 -> целевой
+  const Sw=(M.ww!==undefined?(M.ww/2)/PROC_W:1);   // ФБ48-10: ширина по CARMETA.ww БЕЗ деления на Sr (было лишнее: 0.90 вместо 0.50)
+  const th=PROC_W*Sw;   // ФБ48-1: полуширина шины (фактическая, с масштабом)
   for(const p of M.wp){ const wg=new THREE.Group();
     const tz=Math.max(M.fw,Math.abs(p[2]))-th;   // FB46-1: та же колея, что у китовых
     const tire=new THREE.Mesh(procTireGeo,wheelMat); tire.castShadow=true;   // ФБ48-1b: широкий профиль
     const rim=new THREE.Mesh(wheelRimGeo,rimMat);
-    wg.add(tire,rim); wg.scale.setScalar(PROC_K);
-    wg.position.set(p[0],0.36*PROC_K,(p[2]>0?tz:-tz)); g.add(wg); ws.push(wg); }
+    wg.add(tire,rim); wg.scale.set(S,S,Sw);   // ФБ48-9: радиусы X/Y, ширина Z (ось шины); у race Sw<1; прочие Sw=1
+    wg.position.set(p[0],Sr,(p[2]>0?tz:-tz)); g.add(wg); ws.push(wg); }   // ФБ48-10: центр = радиус (колесо стоит на земле); было 0.36*Sr — посадка на пол
   return ws; }
 // FB42-6: тумблер K — пересобрать колёса у всех модельных машин (паркованные
 // слиты в merged, их не трогаем; велосипед — свой wf/wr, мимо)
-let WHEELS_PROC=false;
+let WHEELS_PROC=true;   // ФБ48-7-4: дефолт ПРОЦЕДУРНЫЕ (фидбек «процедурные лучше»); было false=кит, тумблер K переключает
 function wheelsToggle(){
   WHEELS_PROC=!WHEELS_PROC;
   let n=0;
@@ -617,7 +631,7 @@ function makeMovingCar(forceTruck){
   const g=new THREE.Group();
   const bm=taxi?taxiMat:CH(carBodyMats);
   carModelAdd(M,g,bm);
-  const wheels=carWheelsFrom(M,g);   // колёса китовые (wheelCar/wheelTruck из AMODELS) на CARMETA.wp (арки — вырезы китового кузова)
+  const wheels=(WHEELS_PROC?procWheelsFrom:carWheelsFrom)(M,g);   // ФБ48-7-4: дефолт процедурные (procTireGeo+обод); кит (wheelCar/wheelTruck AMODELS) — тумблер K
   const hl0=M.L*0.5+0.3;
   for(const zz of [0.55,-0.55]){
     const beam=new THREE.Mesh(beamGeo,beamMat); beam.position.set(hl0+3.5,0.7,zz); beam.userData.noHit=true;
@@ -727,7 +741,7 @@ function makeCopCar(){
   const haloR=new THREE.Sprite(copHaloR); haloR.scale.setScalar(1.1); haloR.position.set(-0.1,M.roof+0.15,0.17);
   const haloB=new THREE.Sprite(copHaloB); haloB.scale.setScalar(1.1); haloB.position.set(-0.1,M.roof+0.15,-0.17);
   haloR.visible=haloB.visible=false; g.add(haloR,haloB);
-  const wheels=carWheelsFrom(M,g);
+  const wheels=(WHEELS_PROC?procWheelsFrom:carWheelsFrom)(M,g);
   const hl0=M.L*0.5+0.3;
   for(const zz of [0.55,-0.55]){
     const beam=new THREE.Mesh(beamGeo,beamMat); beam.position.set(hl0+3.5,0.7,zz); beam.userData.noHit=true;
@@ -1181,7 +1195,7 @@ const showCar=(function(){
   const limeMat=useCarEnv(new THREE.MeshStandardMaterial({color:0x73C90F,roughness:0.14,metalness:0.8,emissive:0x23400a,emissiveIntensity:0.28,normalMap:grungeNrm,normalScale:new THREE.Vector2(0.3,0.3)}),1.1);   // KITBACK: личный limeMat НО с атласом+нормалью (жалоба «на шоу-каре текстур нет»)   // FB45-livery: БЕЗ атласа — чистый цвет краски (ливрея кита = «блямба» на личных машинах)
   limeMat.userData.bodyFlag=true;   // СТО: кузов для перекраски (материал у шоу-кара личный, не из пула)
   carModelAdd(M,g,limeMat);
-  const wheels=carWheelsFrom(M,g);
+  const wheels=(WHEELS_PROC?procWheelsFrom:carWheelsFrom)(M,g);
   // Конусы света фар (фикс «у нашей машины нет конусов от света фар»): те же
   // beamGeo/beamMat, что у трафика/копов; реестр allBeams — ночной гейт 14_main
   // переключит visible автоматически
@@ -1216,7 +1230,7 @@ function makeCoupeCar(){
     g.add(beam); allBeams.push(beam);
   }
   const {bg,doorL,doorR}=tuneCarBody(g,-0.45,coupeMat,M.side+0.03);
-  const wheels=carWheelsFrom(M,g);
+  const wheels=(WHEELS_PROC?procWheelsFrom:carWheelsFrom)(M,g);
   const X=180.6, Z=182.4;                 // второй слот в боксе СТО (шоу-кар — у Mindbox)
   g.position.set(X,0,Z); g.rotation.y=0;
   scene.add(g);
