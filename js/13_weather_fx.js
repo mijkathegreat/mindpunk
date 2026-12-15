@@ -48,7 +48,7 @@ function buildRain(){
 }
 function rainReseed(){                       // посев в коробку ±22 м вокруг камеры
   const a=RAIN.geo.attributes.position.array;
-  const cx=camera.position.x, cy=camera.position.y, cz=camera.position.z;
+  const cx=playerState.x, cy=camera.position.y, cz=playerState.z;   // ФБ48-7-2: XZ-коробка на ИГРОКЕ (была камера) — дождь над персонажем
   for(let i=0;i<RAIN.N;i++){
     let x=cx+(Math.random()*2-1)*22, z=cz+(Math.random()*2-1)*22, y=cy+Math.random()*22-6;
     const fh=rainCovered(x,y,z);   // ФБ17: посев под перекрытием — сразу над ним
@@ -80,12 +80,13 @@ function updateRain(dt){
   // ФБ17 (фидбек «заходишь - он прекращается и на улице»): indoorsK БОЛЬШЕ НЕ ГАСИТ весь
   // поток — на улице дождь продолжает идти, пока игрок под крышей; под крышей капли
   // «засасывает» крыша (rainCovered в цикле мутации): сквозь перекрытие не падает.
-  // звук сквозь стены: в интерьере ливень приглушается на ~75% — плавный glide без щелчков
-  if(rainAud&&actx){ const gt=0.034*(1-0.75*indoorsK);
+  // звук сквозь стены: в интерьере ливень приглушается на ~50% (ФБ48-7-2: было 75% — «глох» и читался
+  // как выключенный; теперь СЛЫШНО продолжается под крышей) — плавный glide без щелчков
+  if(rainAud&&actx){ const gt=0.034*(1-0.5*indoorsK);   // ФБ48-7-2: было 0.75
     if(Math.abs(gt-rainGainT)>0.002){ rainGainT=gt;
       try{ rainAud.gn.gain.setTargetAtTime(gt,actx.currentTime,0.2); }catch(e){} } }
   const a=RAIN.geo.attributes.position.array;
-  const cx=camera.position.x, cy=camera.position.y, cz=camera.position.z, fall=15*dt;
+  const cx=playerState.x, cy=camera.position.y, cz=playerState.z, fall=15*dt;   // ФБ48-7-2: XZ — игрок (см. rainReseed)
   for(let i=0;i<RAIN.N;i++){
     let x=a[i*6], y=a[i*6+1]-fall, z=a[i*6+2];
     if(y<cy-9){ y+=24; x=cx+(Math.random()*2-1)*22; z=cz+(Math.random()*2-1)*22; }   // упала — новая капля сверху
@@ -106,7 +107,7 @@ function updateRain(dt){
 //     Гейт — RAIN.on: в сухую пул не тратит ни draw call, ни буфер-загрузку ---
 const SPLASH={N:72,geo:null,pts:null};
 function splashRespawn(i){
-  const x=camera.position.x+(Math.random()*2-1)*12, z=camera.position.z+(Math.random()*2-1)*12;
+  const x=playerState.x+(Math.random()*2-1)*12, z=playerState.z+(Math.random()*2-1)*12;   // ФБ48-7-2 (хвост): у игрока, как капли
   const k=i*3;
   SPLASH.pos[k]=x; SPLASH.pos[k+1]=groundY(x,z,playerState.y+2)+0.03; SPLASH.pos[k+2]=z;
   SPLASH.vy[i]=R(1.0,1.6);
