@@ -195,8 +195,12 @@ function meleeSwing(){
   // фонарь под руку — сшибаем той же физикой, что машины
   for(const lp of streetLamps){
     if(lp.dead) continue;
-    const dx=lp.x-psx, dz=lp.z-psz;
-    if(dx*dx+dz*dz<5.3){ knockLamp(lp,fx,fz); hit=true; break; }
+    const dx=lp.x-psx, dz=lp.z-psz, d2=dx*dx+dz*dz;
+    if(d2>=5.3) continue;
+    const d=Math.sqrt(d2)||1;
+    if((dx*fx+dz*fz)/d<0.35) continue;   // AUDIT: угловой гейт ~130° как у педов (выше в meleeSwing) — раньше сбивался фонарь и ЗА спиной игрока
+    knockLamp(lp,dx/d,dz/d);   // AUDIT: в knockLamp уходит направление «игрок→столб» (столб падает туда), а не вектор взгляда
+    hit=true; break;
   }
   if(hit) thudSound(0.8);
 }
@@ -423,7 +427,7 @@ function boomDamage(pos,byPlayer){
 // он выцветал в белое даже с toneMapped:false. Группа из трёх конусов MeshBasic
 // toneMapped:false (плоский насыщенный цвет от солнца не зависит) + оранжевый
 // диск-залив на земле. Геометрии/материалы общие — пожаров мало. Масштаб группы:
-// 0.7 — язычки с 20% кузова, 1.25 — полный пожар; дрожит и садится на землю в
+// 0.8 — язычки с 20% кузова, 1.25 — полный пожар; дрожит и садится на землю в
 // цикле машин (14_main).
 const fireConeG=new THREE.ConeGeometry(0.5,1.4,7), fireCone2G=new THREE.ConeGeometry(0.32,1.0,7), fireCone3G=new THREE.ConeGeometry(0.26,0.7,6);
 const fireDiscG=new THREE.CircleGeometry(2.3,14);
@@ -460,35 +464,33 @@ function dmgCar(c,d,hx,hz,byPlayer){   // прочность кузова: си�
     }
   }
 }
-function carBurnOut(c){   // hp 0 → взрыв: остов, как от ракеты (общий путь vehicleBoomCheck)
-  const fireBy=c.fireByPlayer;   // авторство читаем ДО удаления свойств (delete выше стирал бы признак до взрыва)
+// AUDIT: общий путь «сгорела тачка → остов» — дублировался в carBurnOut и vehicleBoomCheck и
+// расходился (урон седоку 65/85, beacon-проверка была только там). Хелпер: dead + флаги пожара/
+// пламя + _smT + остов парковки + обработка седока (dmg — урон вызывающего, поведение не меняем) +
+// обугливание с beacon-проверкой. explodeAt НЕ внутри: глубина/авторство у вызывающих разные.
+function carBurnWreck(c,dmg){
+  c.dead=true;
   delete c.fireT; delete c.fireByPlayer; c._smT=0;
   if(c.fireSpr){ c.g.remove(c.fireSpr); c.fireSpr=undefined; }   // геометрии/материалы пламени общие — только снять группу
-  c.dead=true;
-  if(c.parkedDyne&&c.rec){ c.rec.dead=true; parkLand(c); c.rec.col.open=true;
+  if(c.parkedDyne&&c.rec){ c.rec.dead=true; parkLand(c); c.rec.col.open=true;   // летящую паркованную сносит взрывом: остов вместо полёта, rec помечен мёртвым — остов не должен быть стеной
     const wrec=c.rec; const wreck=new THREE.Mesh(mkBox(4.4,0.8,1.9,wrec.x,0.45,wrec.z,1,1,false),charredMat);
     wreck.castShadow=true; scene.add(wreck); if(smallTargetsReady) smallTargets.push(wreck);
   }
-  if(driving===c){ if(c.bike) bikeDismount(c); driving=null; carSpeed=0; player.g.visible=true; raceCarBoom(c); damagePlayer(65,'boom'); }   // байк: седока — со остова ДО перекраски charredMat, иначе player.g навсегда ребёнок остова («воскрес, а персонажа не видно»)
-  c.g.traverse(o=>{ if(o.isMesh&&(o.material===beamMat||o.material===headMat2||o.material===tailMat2)){ o.visible=false; o.userData.burned=true; } });   // burned: 14_main не будет включать сгоревшие лучи обратно
+  if(driving===c){ if(c.bike) bikeDismount(c); driving=null; carSpeed=0; player.g.visible=true; raceCarBoom(c); damagePlayer(dmg,'boom'); }   // байк: седока — со остова ДО перекраски charredMat, иначе player.g навсегда ребёнок остова («воскрес, а персонажа не видно»)
+  // у остова не светятся фары и не торчат световые конусы; мигалка тоже гаснет (AUDIT: beacon-проверка теперь общая)
+  c.g.traverse(o=>{ if(o.isMesh&&(o.material===beamMat||o.material===headMat2||o.material===tailMat2||o.userData.beacon)){ o.visible=false; o.userData.burned=true; } });   // burned: 14_main не будет включать сгоревшие лучи обратно
   c.g.traverse(o=>{ if(o.isMesh&&o.visible) o.material=charredMat; });
+}
+function carBurnOut(c){   // hp 0 → взрыв: остов, как от ракеты (общий путь vehicleBoomCheck)
+  const fireBy=c.fireByPlayer;   // авторство читаем ДО удаления свойств (delete выше стирал бы признак до взрыва)
+  carBurnWreck(c,65);
   explodeAt(c.g.position,1,fireBy);   // авторство пожара: чужой пожар взрывается НЕ как рука игрока
 }
 function vehicleBoomCheck(pos,depth,byPlayer){
   for(const c of cars){
     if(c.dead||raceHideCar(c)) continue;
     if(c.g.position.distanceTo(pos)<6){
-      c.dead=true;
-      delete c.fireT; delete c.fireByPlayer; if(c.fireSpr){ c.g.remove(c.fireSpr); c.fireSpr=undefined; }   // цепное убийство: флаги/пламя горящей тачки не переживают остов (аудит-2)
-      // летящую паркованную сносит взрывом: остов вместо полёта, rec помечен мёртвым
-      if(c.parkedDyne&&c.rec){ c.rec.dead=true; parkLand(c); c.rec.col.open=true; // остов не должен быть стеной
-        const wrec=c.rec; const wreck=new THREE.Mesh(mkBox(4.4,0.8,1.9,wrec.x,0.45,wrec.z,1,1,false),charredMat);
-        wreck.castShadow=true; scene.add(wreck); if(smallTargetsReady) smallTargets.push(wreck);
-      }
-      if(driving===c){ if(c.bike) bikeDismount(c); driving=null; carSpeed=0; player.g.visible=true; raceCarBoom(c); damagePlayer(85,'boom'); }
-      // у остова не светятся фары и не торчат световые конусы
-      c.g.traverse(o=>{ if(o.isMesh&&(o.material===beamMat||o.material===headMat2||o.material===tailMat2||o.userData.beacon)){ o.visible=false; o.userData.burned=true; } });   // burned: 14_main не будет включать сгоревшие лучи обратно
-      c.g.traverse(o=>{ if(o.isMesh&&o.visible) o.material=charredMat; });
+      carBurnWreck(c,85);   // AUDIT: общий остов-путь (dead+флаги+пламя+остов парковки+седок+обугливание); цепное убийство: флаги/пламя горящей тачки не переживают остов (аудит-2)
       explodeAt(c.g.position,depth+1,byPlayer);
       return;
     }
