@@ -241,7 +241,7 @@ function updateUmbrellas(dt){
   }
 }
 
-let wanted=0, pedKills=0, copKills=0, policeHeli=null, hitFlash=0, wantedTimer=0;
+let wanted=0, pedKills=0, copKills=0, policeHeli=null, hitFlash=0, wantedTimer=0, copCarHits=0;   // copCarHits — попадания игрока по коп-МАШИНЕ (ФБ48-6)
 // П.21: геометрии/материалы вертолёта УНИКАЛЬНЫ (makeHelicopter создаёт новые на каждый вызов) —
 // при снятии диспозим всё обходом. Исключение: геометрия Sprite в r128 общая на весь движок
 // (диспоз сломал бы все спрайты сцены) — у спрайтов диспозим только материал
@@ -252,7 +252,7 @@ const WANTED_HOLD=14;  // столько секунд копы должны те
 let sayWant=0;   // прошлый уровень розыска: на подъёме ближайший коп кричит «стоять» (п.10)
 function recomputeWanted(){
   if(copKills>=10) wanted=3;
-  else if(copKills>=1 || pedKills>=10) wanted=2;
+  else if(copKills>=1 || pedKills>=10 || copCarHits>=1) wanted=2;   // ФБ48-6: обстрел коп-машины — как убийство копа
   else if(pedKills>=1) wanted=1;
   else wanted=0;
   if(wanted>sayWant){ sayWant=wanted; let bp=null,bd=2500;
@@ -262,7 +262,7 @@ function recomputeWanted(){
   if(wanted>=3 && !policeHeli){ const h=makeHelicopter(0x2244aa,0xffffff); h.g.position.set(playerState.x,playerState.y+26,playerState.z); scene.add(h.g); policeHeli={g:h.g,rotor:h.rotor,tailRotor:h.tailRotor,disc:h.disc,bx:playerState.x,bz:playerState.z}; }
   if(wanted<3 && policeHeli){ scene.remove(policeHeli.g); heliDispose(policeHeli.g); policeHeli=null; }   // П.21: сняли — геометрии уникальны, диспозим
 }
-function clearWanted(){ wanted=0; pedKills=0; copKills=0; sayWant=0; if(policeHeli){ scene.remove(policeHeli.g); heliDispose(policeHeli.g); policeHeli=null; } heliSpotHide(); updateWantedHUD(); }   // П.21: диспоз вертолёта при снятии розыска
+function clearWanted(){ wanted=0; pedKills=0; copKills=0; copCarHits=0; sayWant=0; if(policeHeli){ scene.remove(policeHeli.g); heliDispose(policeHeli.g); policeHeli=null; } heliSpotHide(); updateWantedHUD(); }   // ФБ48-6: copCarHits=0 при снятии розыска; П.21: диспоз вертолёта
 // --- прожектор полицейского вертолёта: реальный свет — headLights[1] (фары машин в
 //     этот момент ей не нужны: код фар выше по кадру, наш вызов позже — перебивает).
 //     Свойства света меняем на «дальний» и ВОССТАНАВЛИВАЕМ при отпускании — число
