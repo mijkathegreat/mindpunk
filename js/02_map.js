@@ -30,7 +30,7 @@ const biomeOf=(i,j)=> (i>=NB0+1&&j<NB0) ? 'desert' : (i<NB0&&j>=NB0+1) ? 'fields
 
 // ============================================================
 // Задание А — РЕЛЬЕФ (непрерывный рельеф вне застройки): дюновые бугры в пустыне, лесные
-// холмы в лесу. Прямоугольники рельефа TERR_RECTS (пустыня x 513..692 × z -16..461, лес
+// холмы в лесу. Прямоугольники рельефа TERR_RECTS (пустыня x 513..854 (AUDIT: 692->854 под гейт terrainH) × z -16..461, лес
 // x 461..692 × z 461..692); ВНЕ них terrainH всегда 0 (город/пригород/поля/река/мосты — не
 // тронуты, кинематический трафик ездит по плоской асфальтовой сети как прежде).
 // Внутри — сумма ГЛАДКИХ бугров [x,z,r,A]: профиль 1-(d/r)^1.1 — на кромке (d=r) ровно нуль,
@@ -44,7 +44,7 @@ const biomeOf=(i,j)=> (i>=NB0+1&&j<NB0) ? 'desert' : (i<NB0&&j>=NB0+1) ? 'fields
 // внутри FLAT_ZONES terrainH СТРОГО 0. Хук в groundY (11_ui_input) и субдивизия земляного
 // меча (секция roadMat ниже).
 // ============================================================
-const TERR_RECTS=[[513,-16,692,461],[461,461,692,692]];   // пустыня и лес (вне — всегда 0)
+const TERR_RECTS=[[513,-16,854,461],[461,461,692,692]];   // пустыня и лес (вне — всегда 0); AUDIT: восток пустыни 692->854 — как фактический гейт terrainH (x<=854, «дюнное поле на всей расширенной пустыне»); константа читается только window.__terr.rects
 // FLAT_ZONES — ЕДИНЫЙ список плоских зон (terrainH==0 внутри):
 //  * каньон+апроны D3A_SITES+3 (6), ориентиры пустыни D3B_SITES+3 (4), трамплины RAMP_CLEAR+2 (7);
 //  * DUST DINER (блок 10,4), сторожка (блок 10,10), лесные ориентиры FOREST_LM_SITES+3 (5);
@@ -84,7 +84,7 @@ const FLAT_ZONES=[
 // ФИКС бага 5: фильтр учитывает КРУГИ (у круга z[0]='c' — 'c'>=500=false, и озеро (654,312)
 // r35 выпало из маски волн; плоскость озера держала коридорная маска дорог z=312, она СНЯТА
 // — без этого fixa по озеру идут дюны, проба 2.H!=0). У круга центр — z[1].
-const DES_ZONES=FLAT_ZONES.filter(function(z){ return z[0]==='c' ? z[1]>=500 : z[0]>=500; });   // зоны пустыни — маска волн terrainH (дюнное поле)
+const DES_ZONES=FLAT_ZONES.filter(function(z){ return z[0]==='c' ? (z[1]>=500&&z[2]<=461) : (z[0]>=500&&z[3]<=461); });   // зоны пустыни — маска волн terrainH (дюнное поле); z-гейт <=461: волны в terrainH идут только при z<=461, лесные зоны (z>461) в маске не исполняются
 // Бугры [x,z,r,A]: пустынные дюны (A=2.5 — полоса высоты 2.5-5 м) и лесные холмы (A=2.3 — 2-4 м).
 // r=16 у всех. ФИКС бага 5: коридорной маски больше нет — кромку диска держит ramp
 // CL((d-r)/5) внутри terrainH; бугры пустыни стоят в открытом волновом поле
@@ -624,9 +624,7 @@ const PINE_M=['pine_cone','pine_tall','pine_round','pine_small'].map(mkTree);
 const HYD_GEO=mGeo('hydrantPos','hydrantNrm','hydrantUv','hydrantIdx');
 // ВОЛНА 5: запечённые Quaternius-пропы улицы (CC0, poly.pizza; License.txt в assets/models/):
 // лавка/урна/ящик/бочка/знак/поддон — низ по y=0, высота нормализована офлайн.
-const BENCH_GEO=mGeo('benchPos','benchNrm','benchUv','benchIdx');
 const BIN_GEO=mGeo('binPos','binNrm','binUv','binIdx');
-const SIGN_GEO=mGeo('signPos','signNrm','signUv','signIdx');
 const PALLET_GEO=mGeo('palletPos','palletNrm','palletUv','palletIdx');
 const CRATE_GEO=mGeo('cratePos','crateNrm','crateUv','crateIdx');
 const BARREL_GEO=mGeo('barrelPos','barrelNrm','barrelUv','barrelIdx');
@@ -2624,7 +2622,7 @@ const PARK_AVE={i:6, x0:P+7, x1:2*P-7};
 // ФИДБЕК «жёлтая двойная не пропадает на перекрёстках — осевая кончается ДО перекрёстка»:
 // продольная разметка (жёлтая осевая и белый пунктир) рвётся у КАЖДОГО перекрёстка.
 // Зона перекрёстка для продольных линий = зебра: полосы [Z-11.2, Z-7] у центра (E=ROAD/2,
-// BW=4.2), линии кончаются за 0.7 м до её ВНЕШНЕЙ кромки (CUT=11.9) — иначе жёлтая ложится
+// BW=4.2), линии кончаются за 1.0 м до её ВНЕШНЕЙ кромки (CUT=12.2) — иначе жёлтая ложится
 // на зебру (наезд копланарных квадов = z-fight, запрещён тем же фидбеком «ничего не
 // наезжает друг на друга»). Кромочные линии (±6.3) уже стояли с отступом 13.
 // Бульвар 2a: зебра на его 5 перекрёстках не красится (полоса проезжая — зебра «крест-
@@ -3118,7 +3116,6 @@ function propGeo(k){   // геометрия с началом в центре �
   if(k==='barrel'){ return BARREL_GEO.clone(); }   // волна 5: запечённая бочка
   if(k==='pallet'){ return PALLET_GEO.clone(); }   // волна 5: запечённый поддон
   if(k==='sign'){ return signUrbanGeo(); }   // ФБ37: городские таблички улиц вместо стрелок
-  const p=CYL(0.035,0.04,2.7,6); p.translate(0,1.35,0); return mergeGeos([p,BX(0.72,0.36,0.03,0.2,2.5,0)]);
 }
 function putAt(g,x,z,yaw){ g.rotateY(yaw); g.translate(x,PLAT_H,z); return g; }
 // остановка: локально x — вдоль улицы, +z — ОТ борта вглубь тротуара; стойки на 1.4 и 3.4 м
@@ -3147,7 +3144,7 @@ function buildShelter(x,z,side){
   const kioskBox=(side,x,z,out)=>{ if(side===0){ out[0]=x-1.1; out[2]=x+0.3; } else if(side===1){ out[0]=x-0.3; out[2]=x+1.1; }
     else if(side===2){ out[1]=z-1.1; out[3]=z+0.3; } else { out[1]=z-0.3; out[3]=z+1.1; }
     if(side<2){ out[1]=z-1.3; out[3]=z+1.3; } else { out[0]=x-1.3; out[2]=x+1.3; } return out; };
-  const yawIn=[Math.PI/2,-Math.PI/2,0,Math.PI], yawOut=[-Math.PI/2,Math.PI/2,Math.PI,0];   // локальный +z: вглубь / к дороге
+  const yawOut=[-Math.PI/2,Math.PI/2,Math.PI,0];   // локальный +z: к дороге
   const pt=(bx0,bz0,side,a,off,out)=>{ if(side===0){out[0]=bx0+off;out[1]=bz0+a;} else if(side===1){out[0]=bx0+BLK-off;out[1]=bz0+a;}
     else if(side===2){out[0]=bx0+a;out[1]=bz0+off;} else {out[0]=bx0+a;out[1]=bz0+BLK-off;} return out; };
   const PP=[0,0];
@@ -3167,7 +3164,7 @@ function buildShelter(x,z,side){
         else if(dstr==='mixed'){ if(r>=0.44) k=r<0.54?'hydrant':(r<0.62?'bin':(r<0.75?'bench':(r<0.80?'mailbox':(r<0.85?'newsbox':(r<0.90?'meter':(r<0.95?'sign':(r<0.98?'planter':(r<0.99?'kiosk':'bench')))))))); }   // ФБ37: callbox убран
         else if(r>=FURN_TH[dstr]){ const fp=FURN_POOL[dstr]; k=fp[RI(0,fp.length-1)]; }   // набор+плотность мебели района (шаг 1a)
         if(!k) continue;
-        const off=k==='kiosk'?3.5:((k==='planter'||k==='callbox')?R(3.25,3.45):R(PROP_TYPES[k].off[0],PROP_TYPES[k].off[1]));
+        const off=k==='kiosk'?3.5:((k==='planter')?R(3.25,3.45):R(PROP_TYPES[k].off[0],PROP_TYPES[k].off[1]));
         pt(bx0,bz0,side,a,off,PP);
         if(inVoid(PP[0],PP[1])||inStripProp(PP[0],PP[1])) continue;   // шаг 2a: у бульвара своя мебель (медиана/бордюры/неон) — уличная сюда не ставится
         if(k==='bench'){   // ФБ38: лавка не врезается в стену/фасад — сдвиг к дороге шагами 0.5 м
@@ -3197,11 +3194,6 @@ function buildShelter(x,z,side){
           propWoodBucket.push(putAt(BX(2.2,0.5,0.06,0,0.5,1.13),PP[0],PP[1],yaw));     // фриз-цоколь
           colliderRects.push({x0:PP[0]-(al?1.1:1.3),z0:PP[1]-(al?1.3:1.1),x1:PP[0]+(al?1.1:1.3),z1:PP[1]+(al?1.3:1.1),h:PLAT_H+2.4});
           KIOSKS.push([PP[0],PP[1],side]); continue; }
-        if(k==='callbox'){ if(!tallFree(PP[0]-0.48,PP[1]-0.48,PP[0]+0.48,PP[1]+0.48)) continue;   // в стену/забор не ставим
-          propDarkBucket.push(putAt(BX(0.95,2.3,0.95,0,1.15,0),PP[0],PP[1],yawOut[side]));
-          propLitBucket.push(putAt(BX(0.62,1.0,0.03,0,1.5,0.49),PP[0],PP[1],yawOut[side]));
-          colliderRects.push({x0:PP[0]-0.48,z0:PP[1]-0.48,x1:PP[0]+0.48,z1:PP[1]+0.48,h:PLAT_H+2.3});
-          continue; }
         const pr={k, x:PP[0], z:PP[1], ox:PP[0], oz:PP[1], y:PLAT_H, yaw:yawOut[side], rx:0, rz:0, dead:false, regenAt:0, col:null, i:(PROP_N[k]=(PROP_N[k]||0)+1)-1};
         const T=PROP_TYPES[k];
         if(k==='bench'){ const al=(side<2), hw2=al?0.3:0.9, hd2=al?0.9:0.3;   // скамейка вдоль стены, спиной к дому
@@ -3374,7 +3366,7 @@ const officeCeilMat=new THREE.MeshStandardMaterial({map:ceilTex, normalMap:ceilN
 const roofIndMat=new THREE.MeshStandardMaterial({map:roofMat.map, color:0x54585e, roughness:0.95});
 // волна 6 (деревья и трава): газон — PBR-альбедо grass_ground (CC0, запечено
 // build_assets.py из assets/textures/); uv газона = метры/2 (mkBox tw=2) —
-// тайл 2 м, repeat=1 не нужен. Тинт 0xa8c888 — мультипликатор зелени поверх
+// тайл 2 м, repeat=1 не нужен. Тинт 0x8cc464 — мультипликатор зелени поверх
 // земяного-коричневого альбедо набора.
 const grassTex=aTex(ATEX.grgDiff,true), grassNrm=aTex(ATEX.grgNor,false), grassRgh=aTex(ATEX.grgRough,false);
 const grassMat= new THREE.MeshStandardMaterial({map:grassTex, normalMap:grassNrm, roughnessMap:grassRgh, roughness:1, color:0x8cc464});
@@ -3491,9 +3483,16 @@ let roadMat=null;   // ссылка нужна rainToggle: мокрый асфа
   function terrN(x,z){ const e=2, dx=terrainH(x+e,z)-terrainH(x-e,z), dz=terrainH(x,z+e)-terrainH(x,z-e);
     const nx=-dx/(2*e), nz=-dz/(2*e), l=Math.sqrt(nx*nx+1+nz*nz); return [nx/l,1/l,nz/l]; }
   function cell(x0,z0,x1,z1,sub){   // квад — 2 треугольника (6 вершин); sub=false — плоский coarse-кусок (y=0, белый)
+    // ФБ46-terr: террейн ПОД плитой плато STARHAVEN (x745..778 x z8..95) опущен на 0.06 —
+    // верх плиты (2.0) и terrainH (2.0) копланарны => z-fight по всему плато (фидбек
+    // «z-глюки пола, мерцает в куче мест»). ФИЗИКА terrainH НЕ тронута (groundY=2.0 — игрок
+    // на верху плиты). Условие «ВСЕ 4 угла внутри»:краевые клетки (сетка 7 м не совпадает
+    // с кромками плато) наклонены от дюн и под плитой всё равно ниже 2.0; ступенька 0.06
+    // на границе pushed/не-pushed — ПОД плитой (невидима). Нормали плоские [0,1,0].
+    const sth=sub&&x0>=745&&x1<=778&&z0>=8&&z1<=95;
     const cs=[[x0,z0],[x1,z0],[x1,z1],[x0,z1]], ord=[0,2,1,0,3,2];   // ФБ23: прежний обход давал нормаль -Y (крест (0,-area,0)) — террейн рендерил ИЗНАНКУ, r128 при DoubleSide переворачивал нормали вниз: солнце=0, тёмная тёплая hemi.groundColor -> «чёрный асфальт» днём
     for(let oi=0;oi<6;oi++){
-      const w=cs[ord[oi]], x=w[0], z=w[1], h=sub?terrainH(x,z):0, n=sub?terrN(x,z):[0,1,0];
+      const w=cs[ord[oi]], x=w[0], z=w[1], h=sth?1.94:(sub?terrainH(x,z):0), n=sth?[0,1,0]:(sub?terrN(x,z):[0,1,0]);
       let cr=1,cg=1,cb=1;
       // ФИКС «чёрных провалов»: тинт ГРУНТА по биому на ВСЕХ вершинах. Вырезы биом-плит
       // под рельефом (кромки бугров, «стирания») показывали голый тёмный асфальт — на
@@ -3896,17 +3895,17 @@ addMerged(deadWoodBucket, trunkMat, true);
 // merged-бакеты, НОВЫХ источников света нет, у воды коллайдера нет (как пруд дачи —
 // groundY=плато 0.16, в озеро не проваливаешься). Сеть дорог и трафик НЕ тронуты:
 // грунтовка — визуальный слой ПОВЕРХ асфальта (образец пустынных грунтовок шага 3a:
-// полосы 12.8 м, высотки 0.055/0.05 — на пересечениях копланарных граней нет).
+// полосы 12.8 м, высотки 0.045/0.04 — на пересечениях копланарных граней нет; AUDIT: опущены на 0.01 (было 0.055/0.05) — верхи были КОПЛАНАРНЫ с пустынными лентами на стыке z 461..475, там спасал только polygonOffset пустынной ленты).
 // ============================================================
 (function(){
   // --- грунтовки: ВСЕ дороги внутри лесного квадрата [461,683]^2 (кварталы i,j 9..12).
   // Шоссе x=572 остаётся асфальтом (прежний прецедент 3a): поперечные полосы рвутся на 565/579.
   const FD0=NB0*P-7, FD1=13*P+7;        // 461..683 — границы лесного квадрата (кромки дорог)
   const HW0=11*P-7, HW1=11*P+7;         // 565..579 — шоссе x=572
-  for(const lx of [468,520,624,676]) forestDirtBucket.push(mkBox(12.8,0.05,FD1-FD0,lx,0.055,(FD0+FD1)/2,4,4,true));   // С-З полосы
+  for(const lx of [468,520,624,676]) forestDirtBucket.push(mkBox(12.8,0.05,FD1-FD0,lx,0.045,(FD0+FD1)/2,4,4,true));   // С-З полосы; AUDIT: cy 0.055->0.045 (верх 0.07) — на стыке с пустынной лентой z 461..475 верх был копланарен (0.08)
   for(const lz of [468,520,572,624,676]){   // В-Д полосы: два куска западнее/восточнее шоссе
-    forestDirtBucket.push(mkBox(HW0-FD0,0.05,12.8,(FD0+HW0)/2,0.05,lz,4,4,true));
-    forestDirtBucket.push(mkBox(FD1-HW1,0.05,12.8,(HW1+FD1)/2,0.05,lz,4,4,true));
+    forestDirtBucket.push(mkBox(HW0-FD0,0.05,12.8,(FD0+HW0)/2,0.04,lz,4,4,true));   // AUDIT: cy 0.05->0.04 (верх 0.065) — стык с пустынной лентой z=468 был копланарен (0.075)
+    forestDirtBucket.push(mkBox(FD1-HW1,0.05,12.8,(HW1+FD1)/2,0.04,lz,4,4,true));   // AUDIT: cy 0.04 — как западный кусок (стык с пустынной лентой)
   }
   const [cvD4,cxD4]=cvw(256,256);       // лесная грунтовка: тёмный перегной с хвоей и трещинами
   cxD4.fillStyle='#6f5b3d'; cxD4.fillRect(0,0,256,256);
