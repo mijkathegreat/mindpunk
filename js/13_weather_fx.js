@@ -70,7 +70,7 @@ function rainToggle(){
     src.connect(bp); bp.connect(gn); gn.connect(actx.destination); src.start();
     rainAud={src,gn}; rainGainT=0.034;   // новый узел стартует с 0.034 — порог синхронен
   }
-  if(!RAIN.on&&rainAud){ try{ rainAud.src.stop(); }catch(e){} rainAud=null; }
+  if(!RAIN.on&&rainAud){ try{ rainAud.src.stop(); }catch(e){} try{ rainAud.gn.disconnect(); }catch(e){} rainAud=null; }
   // мокрый асфальт правит airFrame каждый кадр (roughness/color по AIRF.wet, строки ~336) —
   // прямые записи здесь перетирались до рендера и в кадр не попадали, поэтому убраны
   showMsg(RAIN.on?'ДОЖДЬ: ВКЛ':'ДОЖДЬ: ВЫКЛ',1.5);
@@ -580,7 +580,8 @@ function endCamTick(dt){
 //     общая cyan-краска, глитч, осколки, engramSound). Не подошёл — к 22:00 его
 //     «и не было». ВАЖНО: сутки = 60 реальных секунд → окно ≈10 с; материалов
 //     НЕ касаемся (stdMat-пул общий со всеми педами) — только visible/scale;
-//     геометрии общие — remove без dispose ---
+//     геометрия buildJohnny собственная — диспозим через johnnyGeoFree; shared-геометрии
+//     педов johnnyGeoFree не трогает ---
 const LEGEND={g:null,day:-1,phase:'off',t:0,flk:0,shards:null};
 const legendHoloMat=new THREE.MeshBasicMaterial({color:0x6fd8ff,transparent:true,opacity:0.8,
   toneMapped:false,depthWrite:false,fog:false});
@@ -603,8 +604,8 @@ function updateLegend(dt,now){
     LEGEND.g.visible=!((LEGEND.flk%4.3)<0.09);   // редкий кадр-«дозрение»: байка же
     const p=playerState, dx=p.x-LEGEND.g.position.x, dz=p.z-LEGEND.g.position.z;
     if(dx*dx+dz*dz<20.25&&Math.abs(p.y-LEGEND.g.position.y)<3){
-      LEGEND.phase='derez'; LEGEND.t=0; LEGEND.meshes=[];
-      LEGEND.g.traverse(o=>{ if(o.isMesh){ LEGEND.meshes.push(o); o.material=legendHoloMat; } });
+      LEGEND.phase='derez'; LEGEND.t=0;
+      LEGEND.g.traverse(o=>{ if(o.isMesh){ o.material=legendHoloMat; } });
       LEGEND.g.visible=true;
       const sh=[];                             // одноразовое событие — аллокации допустимы
       for(let i=0;i<14;i++){
