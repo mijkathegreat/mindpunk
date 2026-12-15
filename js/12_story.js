@@ -139,6 +139,13 @@ function endTalk(){
     else if(r==='done'){   // финал у бара, на рассвете над руинами — с финальным кадром
       money+=5000; updateMoneyHUD();
       STORY.finished=true; STORY.on=false; STORY.timeOn=false; STORY.state='done';
+      // AUDIT (находка 6): модель компаньона свой сюжет отслужила — после 'done' она больше
+      // не показывается, а ~20 её геометрий висели в сцене невидимыми навсегда («байка»
+      // плодит свою модель сама через buildJohnny). johnnyGeoFree диспозит только
+      // собственные геометрии buildJohnny (общие геометрии педов не трогает). JHOLO.g в
+      // null и pairs чистим: повторный прогон (клавиша 7) соберёт свежую модель
+      if(JHOLO.g){ johnnyGeoFree(JHOLO.g); scene.remove(JHOLO.g);
+        JHOLO.g=null; JHOLO.pairs.length=0; JHOLO.on=false; JHOLO.mode='off'; JHOLO.elev=false; }
       startTime=performance.now()-STORY.t*DAY_SECONDS*1000;   // естественный цикл продолжится с этого же утра
       endCamStart();
       return;
@@ -147,7 +154,9 @@ function endTalk(){
     return;
   }
   storySet('moon');                                       // луна всходит, пока идёшь к башне
-  if(!WEAPONS[2].owned){ WEAPONS[2].owned=true; showMsg('РАКЕТНИЦА В РЮКЗАКЕ',3); }
+  // AUDIT (находка 2): ветка if(!WEAPONS[2].owned) УБРАНА — недостижима: к крышному
+  // разговору ракетница гарантированно куплена (переход ch2->ch2b только при
+  // WEAPONS[2].owned), а отладочный старт (клавиша 7) сам выдаёт РПГ (storyDebug)
   STORY.pass=true;                                        // «пропуск открывает верх»
   // отдельного «К ARASAKA. ВРЕМЯ ШТУРМА.» больше нет: цель в подсказке уже говорит то же
   // самое («К ARASAKA — ПОКА ВСХОДИТ ЛУНА»), две надписи об одном дублировали друг друга
@@ -252,6 +261,17 @@ function storyTakeMap(){   // карта в руках — общий хвост
   dlgSubtitle('ГОЛОС В ГОЛОВЕ','«Кассета у бармена, карта у тебя. Крыша Mindbox. После заката. Не опаздывай, самурай.»',7);
   showMsg('ГЛАВА 3.5: РАЗГОВОР НА КРЫШЕ',3);
 }
+// AUDIT (находка 4, дедупликация): ствол в правую руку + тонировка костюма — дословный
+// дубль в spawnLobbyGuards и spawnGangs. Ноги красятся только у охраны холла (флаг legs):
+// у банды штаны остаются дефолтные — поведение каждого спавна сохранено. Геометрия ствола
+// свежая на каждый вызов (маленькая коробка) — как и было до дедупликации.
+function pedArmed(g,parts,mat,legs){
+  for(const c of g.children){ if(c.isMesh&&c.geometry===torsoGeo) c.material=mat; }
+  parts.armL.children[0].material=mat; parts.armR.children[0].material=mat;
+  if(legs){ parts.legL.children[0].material=mat; parts.legR.children[0].material=mat; }
+  const gun=new THREE.Mesh(new THREE.BoxGeometry(0.035,0.09,0.16),stdMat(0x0b0c0e,0.4,{metalness:0.6}));
+  gun.position.set(0,-0.56,0.07); parts.armR.add(gun);
+}
 // --- охрана холла Arasaka: двое «простеньких» с пистолетами, появляются ТОЛЬКО на
 //     фазе штурма (обратный заход в лобби больше не пустой). Живут в общем пуле peds
 //     (flag guard) — пули/взрывы/killPed работают бесплатно; после смерти не встают. ---
@@ -261,19 +281,22 @@ function spawnLobbyGuards(){
   const suit=stdMat(0x17191f,0.85), tie=stdMat(0xd0111b,0.5);
   for(const [gx,gz] of [[334.2,233.6],[343.4,237.2]]){   // один у входа, один у шахты лифта
     const {g,parts}=makeHuman(true); scene.add(g);
-    for(const c of g.children){ if(c.isMesh&&c.geometry===torsoGeo) c.material=suit; }
-    parts.legL.children[0].material=suit; parts.legR.children[0].material=suit;
-    parts.armL.children[0].material=suit; parts.armR.children[0].material=suit;
+    pedArmed(g,parts,suit,true);   // AUDIT (находка 4): тонировка + ствол — общий хелпер pedArmed
     const tk=new THREE.Mesh(new THREE.BoxGeometry(0.07,0.3,0.015),tie);
     tk.position.set(0,1.2,0.215); tk.rotation.x=0.06; g.add(tk);   // красный галстук — «фирменный» цвет (z больше радиуса торса)
-    const gun=new THREE.Mesh(new THREE.BoxGeometry(0.035,0.09,0.16),stdMat(0x0b0c0e,0.4,{metalness:0.6}));
-    gun.position.set(0,-0.56,0.07); parts.armR.add(gun);
     g.position.set(gx,PLAT_H,gz); g.rotation.y=Math.PI/2;          // лицом к западному входу
     const rec={g,parts,guard:true,y:PLAT_H,hx:gx,hz:gz,phase:Math.random()*9,down:0,fall:0,vis:true,sh:true,
       spd:2.2,fireCd:R(0.8,1.6),s:0,per:1,x0:0,x1:1,z0:0,z1:1};    // s/per/x0.. — заглушки неиспользуемой ветки периметра
     rec.g.userData.pedIdx=peds.length;   // начальная простановка pedIdx выше уже прошла: без этого пули не найдут охранника
     peds.push(rec); STORY.guards.push(rec);
   }
+}
+// moon→assault: общий вход штурма — три строки (голограмма у входа + реплика + сообщение).
+// Вынесены из ДВУХ ветвей case 'moon' (приход игрока к башне и таймер) — дубль был дословным.
+function stormEnter(){
+  johnnyHoloShow(327.8,PLAT_H,234.2,-Math.PI/2);   // встречает у входа в холл
+  dlgSubtitle('ДЖОННИ','Давай устроим вечеринку, как в 2023-м.',6);
+  showMsg('ШТУРМ. АДАМ ЖДЁТ НА ВЕРХНЕМ ЭТАЖЕ',4);
 }
 
 // --- БАНДЫ ВО ДВОРАХ: 6 групп по 3 в свободных «карманах» между домами (точки
@@ -308,10 +331,7 @@ function spawnGangs(){
     while(spots.length<3) spots.push([gx,gz]);
     for(const [mx,mz] of spots){
       const {g,parts}=makeHuman(true); scene.add(g);
-      for(const c of g.children){ if(c.isMesh&&c.geometry===torsoGeo) c.material=jk; }
-      parts.armL.children[0].material=jk; parts.armR.children[0].material=jk;
-      const gun=new THREE.Mesh(new THREE.BoxGeometry(0.035,0.09,0.16),stdMat(0x0b0c0e,0.4,{metalness:0.6}));
-      gun.position.set(0,-0.56,0.07); parts.armR.add(gun);
+      pedArmed(g,parts,jk,false);   // AUDIT (находка 4): тонировка + ствол — общий хелпер (без ног: у банды штаны дефолтные)
       g.position.set(mx,PLAT_H,mz); g.rotation.y=Math.random()*6.28;
       const rec={g,parts,gang:true,home:gh,y:PLAT_H,hx:mx,hz:mz,phase:Math.random()*9,down:0,fall:0,vis:true,sh:true,
         spd:2.3,fireCd:R(1.0,2.0),s:0,per:1,x0:0,x1:1,z0:0,z1:1};
@@ -495,6 +515,26 @@ function storyDebug(){   // клавиша 7: старт сюжета прямо
   if(STORY.on) return;
   STORY.on=true; STORY.timeOn=true; storySet('sunset');
   STORY.guards=null;   // повторный прогон отладки: охрана холла сможет заспавниться заново
+  // повторный прогон после полного прохождения: всё одноразовое — заново
+  STORY.vanished=false; STORY.det=false; STORY.detDropped=false; STORY.detPickup=null;
+  STORY.courier=null; STORY.cassette=null; STORY.caseDrop=null;
+  STORY.elevTalk=false; STORY.elevDown=false; STORY.elevRun=false; STORY.dlgPaused=false;
+  // AUDIT (находка 5, дополнение): одноразовые флаги реплики взрыва — иначе на повторе
+  // «норм бахнуло» не повторится, а протухший счётчик johnnySaidT мог погасить компаньона
+  // в самом начале повторного штурма (johnnyHoloHide сработал бы по свежей голограмме)
+  STORY.johnnySaid=false; STORY.johnnySaidT=0; STORY.boomT=0;
+  // AUDIT (находка 5, Адам): после полного прогона Адам мёртв/добит (down=1e9, тело
+  // снято со сцены adamFinisher) — добивание-E недоступно (!ADAM.dead) и ключ Микоши
+  // не выпадет (killPed-страховка и adamFinisher гейтятся тем же) — сюжет застрял бы у
+  // ядра. Респаун: hp, поза (тело лежало rotation.x=1.5), тело в сцену (добивание его
+  // снимало). Если башню снесли (кнопка 6, arasaka.dead) — оставляем мёртвым: сюжет там
+  // и без того не завершится (ядро гейтится !arasaka.dead), лишний респаун не нужен
+  if(ADAM&&!arasaka.dead){
+    ADAM.dead=false; ADAM.down=0; ADAM.fall=0; ADAM.g.rotation.x=0;
+    ADAM.hp=ADAM.hpMax; ADAM.warned=false; ADAM.hitCd=0; ADAM.vis=true; ADAM.kb=null;
+    if(!ADAM.g.parent) scene.add(ADAM.g);   // после добивания тело было снято со сцены
+    drawAdamBar();   // полоска hp не перерисуется сама (рисовать по событиям) — обновляем явно
+  }
   STORY.talker='j'; STORY.script=JSCRIPT; STORY.finished=false;
   STORY.t=((performance.now()-startTime)/1000)%DAY_SECONDS/DAY_SECONDS;   // подхват текущего времени
   STORY.rate=4;
@@ -754,7 +794,7 @@ function guardAI(p,dt){
   const g=p.g, px=playerState.x, pz=playerState.z;
   g.position.y=p.y;
   const dx=px-g.position.x, dz=pz-g.position.z, d=Math.hypot(dx,dz)||1;
-  const fy=g.position.y+1.45, dy2=(playerState.y+1.1)-fy;
+  const fy=g.position.y+1.45;   // dy2 убран: вычислялась, но нигде не использовалась
   const aggroD=p.gang?15:26, stopD=p.gang?9:14;   // банды агрессивнее: атакуют при близком подходе и подходят плотнее
   // LOS — самый дорогой проб (8 точек × все коллайдеры): считать ТОЛЬКО когда игрок
   // реально рядом. 18 бандитов по городу × 8 проб каждый кадр просаживали FPS везде
@@ -907,17 +947,13 @@ function updateStory(dt){
       if(p.x>324&&p.x<352&&Math.abs(p.z-234)<14&&Math.abs(p.y-PLAT_H)<3){
         if(!STORY.vanished&&STORY.johnny){ johnnyDissolve(); STORY.vanished=true; }
         STORY.t=0.6667; STORY.rate=0; storySet('assault'); spawnLobbyGuards();
-        johnnyHoloShow(327.8,PLAT_H,234.2,-Math.PI/2);   // встречает у входа в холл
-        dlgSubtitle('ДЖОННИ','Давай устроим вечеринку, как в 2023-м.',6);
-        showMsg('ШТУРМ. АДАМ ЖДЁТ НА ВЕРХНЕМ ЭТАЖЕ',4); break;
+        stormEnter(); break;
       }
       const g=storyGap(0.6667);
       if(Math.abs(g)<=0.004+dt*0.35/DAY_SECONDS){ STORY.t=0.6667; STORY.rate=0; storySet('assault'); spawnLobbyGuards();
         if(STORY.johnny&&STORY.johnny.parent&&!JV.on){ johnnyGeoFree(STORY.johnny); scene.remove(STORY.johnny); STORY.johnny=null; STORY.ember=null; }   // таймерный путь: крышный ушёл (дерез не playing)
         STORY.vanished=true;
-        johnnyHoloShow(327.8,PLAT_H,234.2,-Math.PI/2);
-        dlgSubtitle('ДЖОННИ','Давай устроим вечеринку, как в 2023-м.',6);
-        showMsg('ШТУРМ. АДАМ ЖДЁТ НА ВЕРХНЕМ ЭТАЖЕ',4); }
+        stormEnter(); }
       else STORY.rate=0.35*Math.sign(g);
       if(!STORY.vanished&&STORY.johnny){
         const dx=STORY.johnny.position.x-p.x, dz=STORY.johnny.position.z-p.z;
