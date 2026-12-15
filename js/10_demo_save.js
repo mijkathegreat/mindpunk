@@ -20,12 +20,11 @@
 const ARB={on:false,t:0,baked:false,chunks:[],redChunks:[],inst:null,instR:null,banners:[],
   fireCore:null,column:null,ring1:null,ring2:null,ring2Done:false,cloud:[],emberPts:null,
   emberPos:null,emberV:null,emberT:0,nf:null,scorch:null,scorchRim:null,
-  pre:false,fxReady:false,preFx:[],torn:[],carQ:[],parkQ:[],pedQ:[]};
+  fxReady:false,preFx:[],torn:[],carQ:[],parkQ:[],pedQ:[]};
 // Отсчёт 3-2-1 перед ядеркой: тяжёлое создание (осколки, InstancedMesh, весь визуал,
 // звуковые буферы, компиляция шейдеров) размазано по отсчёту — в кадр взрыва не попадает
 // ни одной генерации, поэтому нет фриза
 const NARM={on:false,t:0,stage:0,phase:0,el:null};
-const _abV1=new THREE.Vector3(), _abV2=new THREE.Vector3();   // осадка руин: углы/выталкивание
 const _abM=new THREE.Matrix4(), _abP=new THREE.Vector3(), _abS=new THREE.Vector3(),
   _abQ=new THREE.Quaternion(), _abE=new THREE.Euler();
 function arbPushChunk(arr,x,y,z,w,h,d,EX,EY,EZ,boost){
@@ -167,7 +166,11 @@ function arasakaDetonate(){
 function arbBurnCar(c){
   c.dead=true;
   delete c.fireT; delete c.fireByPlayer; if(c.fireSpr){ c.g.remove(c.fireSpr); c.fireSpr=undefined; }   // как в carBurnOut/vehicleBoomCheck (аудит-2)
-  if(c.parkedDyne&&c.rec){ c.rec.dead=true; parkLand(c); c.rec.col.open=true; }
+  if(c.parkedDyne&&c.rec){ c.rec.dead=true; parkLand(c); c.rec.col.open=true;
+    // остов, как в carBurnOut (09_player): сгоревшая парковка не исчезает бесследно
+    const wrec=c.rec; const wreck=new THREE.Mesh(mkBox(4.4,0.8,1.9,wrec.x,0.45,wrec.z,1,1,false),charredMat);
+    wreck.castShadow=true; scene.add(wreck); if(smallTargetsReady) smallTargets.push(wreck);
+  }
   if(driving===c){ if(c.bike) bikeDismount(c); driving=null; carSpeed=0; player.g.visible=true; raceCarBoom(c); damagePlayer(70,'boom'); }   // седок байка — со остова (как в carBurnOut/vehicleBoomCheck)
   c.g.traverse(o=>{ if(o.isMesh&&(o.material===beamMat||o.material===headMat2||o.material===tailMat2||o.userData.beacon)){ o.visible=false; o.userData.burned=true; } });   // burned: 14_main не будет включать сгоревшие лучи обратно
   c.g.traverse(o=>{ if(o.isMesh&&o.visible) o.material=charredMat; });
@@ -277,7 +280,7 @@ function arbBuildTorn(){
     const hh=b.geometry.parameters.height;
     for(const half of [0,1]){
       const g=new THREE.PlaneGeometry(6,hh/2);
-      const uv=g.attributes.uv; for(let i=0;i<uv.count;i++) uv.setY(i,uv.getY(i)+(half?0.5:0));
+      const uv=g.attributes.uv; for(let i=0;i<uv.count;i++) uv.setY(i,uv.getY(i)*0.5+(half?0.5:0));
       // clone() не переносит шейдерный патч надёжно — делаем лоскут на своём «сыром»
       // материале (cacheKey одинаковый у всех четырёх → программа одна)
       const mm=new THREE.Mesh(g,rawColorMat(new THREE.MeshBasicMaterial({map:arasakaBannerMat.map,
@@ -353,16 +356,15 @@ function writeArbInst(){
     _abM.compose(_abP.set(c.x,c.y,c.z),c.q,_abS.set(c.w,c.h,c.d)); ARB.instR.setMatrixAt(i,_abM); }
   ARB.inst.instanceMatrix.needsUpdate=true; ARB.instR.instanceMatrix.needsUpdate=true;
 }
-// --- Усадка обломков (PBD-релаксация, стандарт для дебриса): каждый кусок —
-//     ограничивающая сфера (r по объёму), итеративно расталкиваются пересечения
-//     пар + constraint земли + выталкивание из стен; результат пишется обратно
-//     в инстансы. Одноразово после посадки всех кусков, до bake. ---
-// --- Усадка обломков: PBD по УГЛАМ коробок (фидбек «влипают друг в друга» —
-//     сферические прокси пропускали пересечения углов). Каждый кусок — 8 мировых
-//     углов; пара проверяется сферой-преколом, затем углы A против коробки B:
-//     минимальная ось выталкивания, пополам обоим. Итерации размазаны по кадрам
-//     (2 за кадр) — руины ВИДНО оседающими, фриза нет. Писать матрицы каждый шаг;
-//     bake — после последней итерации (bake обнуляет ARB.all — писать после нельзя) ---
+// --- Оседание обломков — фактический алгоритм: за кадр ОДИН проход, без итераций
+//     и без PBD по углам коробок (такого кода нет — старый комментарий устарел).
+//     Полёт: сферические прокси (rB — bounding sphere, O(n^2) на 306 кусках
+//     ~0.5 мс/кадр), пересечения расталкиваются по радиусу (0.35 перекрытия
+//     обоим). Посадка: на max(пол, ТЕКУЩАЯ поверхность насыпи arbSurfAt) — холм
+//     растёт сам во время обрушения; из стен выталкивание blockedAt (≤12 шагов
+//     по вектору разлёта). Матрицы пишутся каждый кадр (writeArbInst); bake —
+//     после посадки всех кусков или страховки T>28 (bake обнуляет ARB.all —
+//     писать после нельзя) ---
 function updateArasakaBoom(dt){
   if(!ARB.on) return;
   ARB.t+=dt; const T=ARB.t;
@@ -590,7 +592,6 @@ smallTargetsReady=true;
 const pedTargets=[];
 for(const m of bigMeshes) m.geometry.computeBoundingBox();
 const tmpV3=new THREE.Vector3();
-const tracers=[], sparks=[];
 let fireCd=0, shooting=false, actx=null;
 // ФБ14-12: при клике по ВИДИМОЙ подсказке — гасим её навсегда и поглощаем клик (без выстрела)
 addEventListener('mousedown',e=>{ if(casino.open||shop.open||BMAP.on) return; if(hintKey&&!hintOff){ hintOff=true; hintSync(); return; } if(e.button===0) shooting=true; if(e.button===2) zoomHold=true; });   // ПКМ — прицел снайперки (п.7)
@@ -973,7 +974,7 @@ function doShoot(){
   // коряво, никуда не могу попасть»). Вызов покрывает все ветки ниже.
   camera.updateMatrixWorld(true);
   const W=WEAPONS[curWeapon];
-  if(W.rocket){ fireRocket(); return; }
+  if(W.rocket){ aimV2.set(0,0); fireRocket(); return; }   // aimV2 от прошлого выстрела устарел — ракета летит строго В ЦЕНТР прицела
   if(W.melee){ meleeSwing(); return; }
   if(W.grenade){ throwGrenade(); return; }
   if(W.pellets){ shootShotgun(W); return; }
@@ -1210,7 +1211,10 @@ addEventListener('keydown',e=>{ initAudio(); keys[e.code]=true;
     // финалом квеста: та же arasakaDetonate(), только вызванная из missionKey).
     // В кабине AELEV цифры 1/2/3 — этажи (холл/пентхаус/Микоши).
     // 6 = «ядерка», 7 = отладка сюжета: оружейным слотам — цифры 1..5 (дробовик: слот 4 = клавиша 5)
-    if(dn>=1&&dn<=9){ if(!ELEV.selectKey(dn-1) && !AELEV.selectKey(dn-1)){ if(dn<=5&&!ELEV.playerIn()&&!AELEV.playerIn()) selectWeapon(dn-1); else if((dn===6||dn===7)&&!ELEV.playerIn()&&!AELEV.playerIn()){ if(dn===6) startNarm(); else storyDebug(); } } }   // 1-5 и 6/7 — только ВНЕ кабины лифта: в AELEV (3 этажа) клавиши 4/5 проваливались в оружейные слоты (проба: оружие менялось в кабине); аудит: гвард читов 0/8/9 их не покрывал — ядерка срабатывала из кабины AELEV
+    // AUDIT: 6 гейтится STORY.on — детонация посреди дела срывала прохождение (штурм/Микоши
+    // требуют целой башни); после финала башню взрывает сам сюжет (12_story:952), а startNarm
+    // и так отказывает по arasaka.dead — гейт ничего лишнего не перекрывает
+    if(dn>=1&&dn<=9){ if(!ELEV.selectKey(dn-1) && !AELEV.selectKey(dn-1)){ if(dn<=5&&!ELEV.playerIn()&&!AELEV.playerIn()) selectWeapon(dn-1); else if((dn===6||dn===7)&&!ELEV.playerIn()&&!AELEV.playerIn()){ if(dn===6){ if(STORY.on){ showMsg('СЮЖЕТ: ЯДЕРКА НЕДОСТУПНА ПОСРЕДИ ДЕЛА',3); } else startNarm(); } else storyDebug(); } } }   // 1-5 и 6/7 — только ВНЕ кабины лифта: в AELEV (3 этажа) клавиши 4/5 проваливались в оружейные слоты (проба: оружие менялось в кабине); аудит: гвард читов 0/8/9 их не покрывал — ядерка срабатывала из кабины AELEV
     else if(dn===0) ELEV.selectKey(ELEV.lv-1);   // 0 — крыша (офисный лифт)
   }
   if(e.code==='KeyF'){   // пешком — фонарик, в машине — свои фары (фидбек: кнопка как у фонарика)
@@ -1238,8 +1242,9 @@ let locked=false;
 canvas.addEventListener('click',()=>{ initAudio();
   // гибрид (тач-монитор): после тача locked=true «виртуально», но настоящий
   // pointer lock по клику мыши всё равно просим; на телефоне зоны глотают
-  // касания до канваса, сюда клик не доходит, try — от неудачного lock-промиса
-  if(document.pointerLockElement!==canvas){ try{ canvas.requestPointerLock(); }catch(e){} } });
+  // касания до канваса, сюда клик не доходит; catch промиса — от unhandled rejection
+  // при неудачном lock (try ловит только синхронный throw, rejection не спасает)
+  if(document.pointerLockElement!==canvas){ const p=canvas.requestPointerLock(); if(p&&p.catch) p.catch(()=>{}); } });
 document.addEventListener('pointerlockchange',()=>{ locked = document.pointerLockElement===canvas;
   hintSync();   // подсказка управления — видна при свободной мыши без панелей/карты (11_ui_input)
   document.getElementById('cross').style.opacity = locked?(scoped?0:1):0; });   // в прицеле своя разметка маски — обычный перекрестие прячем
