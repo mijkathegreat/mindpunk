@@ -289,12 +289,12 @@ function eCap(){
   if(ELEV.atDoors(p.x,p.z)||AELEV.atDoors(p.x,p.z)) return 'ЛИФТ';
   if(window.STHAVEN){   // ФБ31/ФБ33: STARHAVEN — касса/лифт смотровой/посадка
     if(STHAVEN.ride) return 'НА БОРТУ';   // ФБ33: в полёте E «съеден» (starhavenInteract)
+    if(Math.hypot(p.x-763,p.z-30.5)<3.2&&p.y>1.7&&p.y<6&&(STHAVEN.st==='idle'||STHAVEN.st==='dwell')) return 'ПОСАДКА';   // FB51C: перенесено ПЕРЕД «ВНИЗ» — порядок подписи = E-цепочке (в starhavenInteract посадка первая ветка) + верх p.y<6 как в цепочке
     if(Math.hypot(p.x-STHAVEN.cash.x,p.z-STHAVEN.cash.z)<2.6&&p.y>1.7&&p.y<6) return 'КАССА';   // ФБ33: пол плато 2.0 — гейт 1.7 (фикс (д))
     if(STHAVEN.bought&&Math.hypot(p.x-STHAVEN.lift.x,p.z-STHAVEN.lift.z)<2.4&&p.y<6) return 'СМОТРОВАЯ';
     if(p.y>19.6&&p.y<22&&Math.hypot(p.x-STHAVEN.deck.x,p.z-STHAVEN.deck.z)<3.4) return 'ВНИЗ';
     if(Math.hypot(p.x-729,p.z-75)<3.2&&p.y<6) return 'КПП';   // ФБ33: шлагбаум у подножия рампы (старый (511,127) СНЯТ)
     if(Math.hypot(p.x-722.9,p.z-87)<2.6&&p.y<6) return 'КПП';   // ФБ36: шлагбаум №2 (въезд парковки)
-    if(Math.hypot(p.x-763,p.z-30.5)<3.2&&p.y>1.7&&(STHAVEN.st==='idle'||STHAVEN.st==='dwell')) return 'ПОСАДКА';   // ФБ36-C: ось коридора   // ФБ34: посадка у вышки обслуживания (ракета очищена)
   }
   if(Math.abs(p.x-casinoSpot.x)<2.6&&Math.abs(p.z-casinoSpot.z)<3&&p.y>PLAT_H+3) return 'КАЗИНО';
   if(Math.abs(p.x-shopSpot.x)<3.2&&Math.abs(p.z-shopSpot.z)<2.8&&p.y<PLAT_H+2) return 'МАГАЗИН';
@@ -349,6 +349,46 @@ function collide(x,z,r,y){
   x=CL(x,MINX+0.5,(z>-16&&z<461)?EASTX-0.5:MAXX-0.5); z=CL(z,MINZ+0.5,MAXZ-0.5);
   return [x,z];
 }
+// ФБ52 (workflow «Оптимизация FPS», находка «groundY сканирует floorRects дважды
+// за вызов»): пространственный хеш floorRects. Линейный скан всего массива (~170
+// rect, ДВА скана на вызов) платился десятками вызовов за кадр — трафик 14:941,
+// зверушки, частицы, брызги, погода. Ячейки 64 м — как хеш коллайдеров (02:457).
+// Пересборка ленивая по длине (любой push/splice — parkLand/руины/лифты) плюс
+// хук в colInvalidate (перестановка rect in-place, длина не меняется). Поведение
+// побитово то же: в ячейку точки попадает ровно множество rect, накрывающих её
+// (каждый rect бинится во ВСЕ пересекаемые ячейки), порядок обхода — за порядок
+// владения массивом кандидатов, гейты/скаты/holes считаются как прежде.
+const FCOL_CELLS=new Map(); let fcolBuilt=-1; const FCOLC=64;
+function floorEnsure(){
+  if(fcolBuilt===floorRects.length) return;
+  FCOL_CELLS.clear();
+  for(const fr of floorRects){
+    const c0=Math.floor(fr.x0/FCOLC), c1=Math.floor(fr.x1/FCOLC), d0=Math.floor(fr.z0/FCOLC), d1=Math.floor(fr.z1/FCOLC);
+    for(let a=c0;a<=c1;a++)for(let b=d0;b<=d1;b++){
+      const k=a*4096+b; let arr=FCOL_CELLS.get(k); if(!arr){arr=[];FCOL_CELLS.set(k,arr);} arr.push(fr);
+    }
+  }
+  fcolBuilt=floorRects.length;
+}
+function floorInvalidate(){ fcolBuilt=-1; }
+const _fgA=[];
+function floorNear(x,z){   // скретч-кандидаты ячейки: НЕ удерживать дольше выражения (общий массив)
+  floorEnsure(); _fgA.length=0;
+  const arr=FCOL_CELLS.get(Math.floor(x/FCOLC)*4096+Math.floor(z/FCOLC));
+  if(arr) for(let k=0;k<arr.length;k++) _fgA.push(arr[k]);
+  return _fgA;
+}
+let _fsegStamp=0;
+function floorSeg(x0,z0,x1,z1,out){   // ФБ52b: кандидаты для вертикальной проекции отрезка (beamBlock 07)
+  floorEnsure(); out.length=0; _fsegStamp++;   // надмножество: rect, накрывающий отрезок, пересекает его bbox — бин это гарантирует
+  const a0=Math.floor(Math.min(x0,x1)/FCOLC), a1=Math.floor(Math.max(x0,x1)/FCOLC);
+  const b0=Math.floor(Math.min(z0,z1)/FCOLC), b1=Math.floor(Math.max(z0,z1)/FCOLC);
+  for(let a=a0;a<=a1;a++)for(let b=b0;b<=b1;b++){
+    const arr=FCOL_CELLS.get(a*4096+b); if(!arr) continue;
+    for(let k=0;k<arr.length;k++){ const fr=arr[k]; if(fr._fs!==_fsegStamp){ fr._fs=_fsegStamp; out.push(fr); } }
+  }
+  return out;
+}
 function groundY(x,z,py){
   const ry=riverRampY(x,z); if(ry!==null) return ry;   // шаг 2b: пандусы набережной — ДО скана floorRects (террасная плита лежит под пандусом)
   const dy=desertGroundY(x,z); if(dy!==null) return dy;   // шаг 3a: сухое озеро + осыпь каньона (ФИКС бага 10: дюнные террасы удалены) — ДО скана floorRects (плита озера лежит на дорогах с y=0)
@@ -364,13 +404,18 @@ function groundY(x,z,py){
   // останок z<-16 — fast-reject → 0; riverRampY/desertGroundY исполняются ДО (не тронуты);
   // каньонный мост (02:4833, desertGroundY осыпь раньше) — без изменений.
   let bestH=-1e9, foundH=false;
-  for(const pr of floorRects){
+  const _fg=floorNear(x,z);   // ФБ52: кандидаты ячейки — то же множество rect, что полный скан
+  for(const pr of _fg){
     if(pr.h<=PLAT_H+1) continue;
     if(x<=pr.x0||x>=pr.x1||z<=pr.z0||z>=pr.z1) continue;
     let holed=false;
     if(pr.holes) for(const o of pr.holes){ if(x>o.x0&&x<o.x1&&z>o.z0&&z<o.z1) holed=true; }
     if(holed) continue;
-    if(pr.h<=py+0.6&&pr.h>bestH){ bestH=pr.h; foundH=true; }
+    // ФБ50-5b: скат pr.g считается и в pre-scan (этот скан ОТВЕЧАЕТ ПЕРВЫМ для
+    // высоких полов — иначе крыша оставалась плоской на гребне)
+    let ph=pr.h;
+    if(pr.g){ const lat=pr.g.ax==='x'?Math.abs(x-pr.g.c):Math.abs(z-pr.g.c); ph=pr.g.y1-CL(lat/pr.g.hw,0,1)*(pr.g.y1-pr.g.y0); }
+    if(ph<=py+0.6&&ph>bestH){ bestH=ph; foundH=true; }
   }
   if(foundH) return bestH;
   const ty=terrainGroundY(x,z); if(ty!==null) return ty;   // Задание А — рельеф (дюны/холмы): после пустыни, ДО floorRects; в плоских зонах H=0 -> null (всё работает как прежде)
@@ -387,7 +432,7 @@ function groundY(x,z,py){
     if(sy<=py+0.6) return sy;
   }
   let best=-1e9, found=false;                       // found, а не best>0: полы бывают ниже нуля (Микоши -4.2)
-  for(const pr of floorRects){
+  for(const pr of _fg){   // ФБ52: те же кандидаты (ранние возвраты выше — groundY не рекурентен)
     if(x<=pr.x0||x>=pr.x1||z<=pr.z0||z>=pr.z1) continue;
     let holed=false;
     if(pr.holes) for(const o of pr.holes){ if(x>o.x0&&x<o.x1&&z>o.z0&&z<o.z1) holed=true; }
@@ -398,7 +443,12 @@ function groundY(x,z,py){
     // (фидбек «выход — рывком»). Для _riv-полов гейт считаем ОТ глади: ступени
     // видны плывущему, climb поднимает его по ступеням плавно (дельта ~1 м).
     const gpy=(pr._riv&&py<RIVER_WY)?RIVER_WY:py;
-    if(pr.h<=gpy+0.6 && pr.h>best){ best=pr.h; found=true; }
+    // ФБ50-5: двускатная крыша (pr.g) — пол СКОННЫЙ: высота по поперечному
+    // расстоянию от конька (ax — ось ската), а не плоскостью на гребне/карнизе
+    // («персонаж левитирует»). гейт и best считаются от ската ph.
+    let ph=pr.h;
+    if(pr.g){ const lat=pr.g.ax==='x'?Math.abs(x-pr.g.c):Math.abs(z-pr.g.c); ph=pr.g.y1-CL(lat/pr.g.hw,0,1)*(pr.g.y1-pr.g.y0); }
+    if(ph<=gpy+0.6 && ph>best){ best=ph; found=true; }
   }
   if(found) return best;
   const rg=riverGroundY(x,z); if(rg!==null) return rg;   // шаг 2b: колонка реки (террасы/вода); мостовые полосы -> null -> арифметика платформы (дорога y=0)
