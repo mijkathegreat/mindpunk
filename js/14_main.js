@@ -63,6 +63,10 @@ function pedVisible(x,z,y,sd2){
 // spinK/shake/thud. Константы по типам (Rc/тормоз/пороги) передаются как есть —
 // поведение каждого блока не изменено.
 function knockStreetItem(car,list,rc,o){
+  // ФБ52 (workflow «Оптимизация FPS»): sin/cos курса инвариантны списку — раньше
+  // платились каждым живым элементом (три реестра на кадр за рулём = сотни триго)
+  const hd7=(car.yv!==undefined)?car.yv:(car.g.rotation.y||0)+Math.PI/2;
+  const fx7=Math.sin(hd7), fz7=Math.cos(hd7);
   for(const it of list){
     if(it.dead) continue;
     const px=it.x-car.g.position.x, pz=it.z-car.g.position.z;
@@ -72,9 +76,7 @@ function knockStreetItem(car,list,rc,o){
     // Сбиваем там, куда реально дотягивается кузов: вдоль курса ±(L/2+0.55), поперёк
     // ±(полуборт+0.6). Лобовое поведение сохранено: машина встаёт у коллайдера столба на
     // ~2.7 м от центра — это внутри продольной полудлины.
-    const hd7=(car.yv!==undefined)?car.yv:(car.g.rotation.y||0)+Math.PI/2;
-    const fx7=Math.sin(hd7), fz7=Math.cos(hd7);
-    const lx7=px*fx7+pz*fz7, lz7=pz*fx7-px*fz7;
+    const lx7=px*fx7+pz*fz7, lz7=pz*fx7-px*fz7;   // ФБ52: hd7/fx7/fz7 вынесены над циклом
     if(Math.abs(lx7)>car.L*0.5+0.55||Math.abs(lz7)>(car.truck?1.12:(car.bike?0.3:0.9))+0.6) continue;
     const d=Math.sqrt(d2), nx=px/d, nz=pz/d, rel=car.vx*nx+car.vz*nz;
     if(rel<o.relMin&&d>Rc-o.relD) continue;           // медленное касание — предмет остаётся стеной
@@ -96,6 +98,11 @@ const KNOCK_PROP={knock:knockProp,brake:0.93,push:0.12,relMin:1.0,relD:0.35,spin
 // двустрочное обнуление headGlowPos/tailGlowPos дублировалось в трёх местах.
 function hideCarGlows(ci){ for(let k=0;k<2;k++){ headGlowPos[(ci*2+k)*3+1]=-100; tailGlowPos[(ci*2+k)*3+1]=-100; } }
 
+let hudClkMq=-1, hudClkHh=-1;   // ФБ52: гейт пересбора строки часов (fmtClock квантует минуты)
+const _laneB=new Map();   // ФБ52b: вёдра полос для «паровозика» (пересобирается в кадре)
+const PEDG=16, _PEDGW=Math.ceil((MAXX-MINX+80)/PEDG), _PEDGH=Math.ceil((MAXZ-MINZ+80)/PEDG);
+const _pedGrid=(function(){ const a=new Array(_PEDGW*_PEDGH); for(let i=0;i<a.length;i++)a[i]=[]; return a; })();   // ФБ52b: сетка видимых педов для дав machines
+function _pedGIdx(x,z){ let gi=Math.floor((x-MINX+32)/PEDG), gj=Math.floor((z-MINZ+32)/PEDG); if(gi<0)gi=0; else if(gi>=_PEDGW)gi=_PEDGW-1; if(gj<0)gj=0; else if(gj>=_PEDGH)gj=_PEDGH-1; return gi*_PEDGH+gj; }
 function frame(){
   const now=performance.now();
   const dt=CL((now-prevT)/1000,0.001,0.05); prevT=now;
@@ -389,6 +396,21 @@ function frame(){
   updateSplash(dt);        // брызги дождя о землю (гейт RAIN.on — внутри)
   updateThunder(dt);       // гроза: вспышка молнии + гром (только в дождь)
   airFrame(dt,now,t,day,glE); // воздух (п.5): туман утра/после дождя, лужи, буря пустыни, пятна фар трафика
+  // ФБ53_СВЕТ: спрайты светил (солнце/луна/ореолы, 01_core:306-333) анимировались
+  // только по material.opacity и НИКОГДА не гасились через .visible: в r128 спрайт
+  // с opacity=0 продолжает рендериться (гейт только по .visible — урок lampGlowMat
+  // выше по кадру). Невидимая днём пара луны (и ночью пара солнца/ореола) платила
+  // аддитивным смешиванием по пикселям неба: skyMesh пишет цвет, но НЕ пишет глубину
+  // (01_core:233 depthWrite:false), спрайт на ±800 от камеры проходит depth-тест.
+  // Гейт — ЗДЕСЬ, после airFrame: ветки погоды (13:327 пустыня / 13:338 лес) легально
+  // домножают opacity солнца ПОСЛЕ базового блока 170-177, итог считаем по финалу.
+  // Порог 0.002: штатный минимум видимого (дневной sunHalo 0.12, ночной moonHalo 0.30)
+  // много выше. Флаг пишем ТОЛЬКО при смене (образец beamGateOn); состояние держим
+  // на самом объекте (userData) — чужих писателей .visible у этих четырёх объектов
+  // нет (grep js/*.js: .visible не пишется нигде), opacity пишется только до гейта.
+  { const _fb53spr=[sunSprite,sunHalo,moonSprite,moonHalo];
+    for(let _i=0;_i<4;_i++){ const _v=_fb53spr[_i].material.opacity>0.002;
+      if(_v!==_fb53spr[_i].userData._fb53v){ _fb53spr[_i].userData._fb53v=_v; _fb53spr[_i].visible=_v; } } }
   updateRiverWater(now,glE);   // шаг 2b: река — вершинные волны + ночное мерцание (in-place буфер, без аллокаций)
   // пар из решёток: дневной гейт — днём не рисуем и НЕ апдейтим (пропуск буфер-загрузки)
   STEAM.mesh.visible=glE>0.15;
@@ -699,7 +721,7 @@ function frame(){
     ps.x+=ps.vx*dt; ps.z+=ps.vz*dt;
     const gy=groundY(ps.x,ps.z,ps.y);
     const wy=waterYAt(ps.x,ps.z);
-    ps.swim=wy!==null&&gy<=wy+0.02;   // палуба пирса/мост: gy выше воды — НЕ плавание
+    ps.swim=wy!==null&&gy<=wy+0.02&&ps.y<wy+0.25;   // палуба пирса/мост: gy выше воды — НЕ плавание   // ФБ50-2: над гладью в ПОЛЁТЕ (ps.y выше воды) — НЕ плавание: джетпак (!ps.swim) работает и над рекой/озёрами
     // ФБ14-9 «выход из воды рывком»: гейт floorRects (pr.h<=py+0.6) от плывущего
     // (ps.y≈-3.5) прячет набережную, gy схлопывался в 0/PLAT_H (под мостами riverGroundY
     // null) — delta 3.5+ > гейта 3.4 и срабатывал МГНОВЕННЫЙ снап. Теперь для решения
@@ -717,7 +739,7 @@ function frame(){
       // парапет набережной (h=0.21, гейт «y>=rh-0.3» в collide) запер бы плывущего
       // в реке; с высоким y низкие ограждения перешагиваются, а на берегу
       // waterYAt=null -> ps.swim=false -> подъём по лестнице (вылезание).
-      ps.vy=0; ps.y=LP(ps.y,wy-0.66,CL(dt*5,0,1)); ps.riseT=0;   // ФБ49-3: в воде счётчик подъёма гаснет
+      ps.vy=0; ps.y=LP(ps.y,(wy===RIVER_WY?wy-1.35:wy-0.66),CL(dt*5,0,1)); ps.riseT=0;   // ФБ49-3: в воде счётчик подъёма гаснет   // ФБ50-3: река — корпус глубже (водолаз по грудь, голова над гладью); wy-0.66 давал «воду по колени»
     } else if(climb){
       ps.vy=0; ps.y=LP(ps.y,gyC,CL(dt*6,0,1));   // ФБ14-9: цель — земля, видимая сверху
       if(ps.y>gyC-0.06) ps.riseT=0; else ps.riseT=1.5;   // ФБ49-3: непрерывность подъёма; на цели гаснет
@@ -821,11 +843,12 @@ function frame(){
       // камера сверху, смотрит вниз; вверх — камера снизу, смотрит вверх); yaw — азимут;
       // колесо — дистанция (8..90); прицел — центр корпуса; автоорбита 0.06 рад/с.
       const rk=window.STHAVEN.rocket;
-      const rc=window.__rideCam||(window.__rideCam={homeAng:0,yaw0:0,pitch0:0,dist:16,ang:0,el:0,init:false});
+      const rc=window.__rideCam||(window.__rideCam={homeAng:0,yaw0:0,pitch0:0,dist:16,ang:0,el:0,orb:0,init:false});   // FB51C: orb — накопитель автоорбиты
       if(!rc.init){ rc.init=true; rc.homeAng=Math.atan2(camPos.x-rk.position.x,camPos.z-rk.position.z);
-        rc.yaw0=playerState.yaw; rc.pitch0=playerState.pitch; rc.dist=16; rc.ang=rc.homeAng; rc.el=0; }
+        rc.yaw0=playerState.yaw; rc.pitch0=playerState.pitch; rc.dist=16; rc.ang=rc.homeAng; rc.el=0; rc.orb=0; }
       const dYaw=CL(playerState.yaw-rc.yaw0,-2.6,2.6), dPitch=CL(playerState.pitch-rc.pitch0,-1.0,1.0);
-      rc.ang=rc.homeAng-dYaw+dt*0.06;
+      rc.orb+=dt*0.06;   // FB51C: автоорбита НАКАПЛИВАЕТСЯ: было dt*0.06 ВНУТРИ присваивания — каждый кадр ~0.001 рад поверх наведения, за весь полёт ~0.01 рад («почти не вращается»)
+      rc.ang=rc.homeAng-dYaw+rc.orb;
       rc.el=LP(rc.el,-dPitch*1.05,CL(dt*6,0,1));            // pitch = угол орбиты (сглажен)
       const rh=Math.cos(rc.el)*rc.dist;                     // горизонтальный радиус орбиты
       const cx=rk.position.x+Math.sin(rc.ang)*rh, cz=rk.position.z+Math.cos(rc.ang)*rh;
@@ -898,6 +921,19 @@ function frame(){
   flashTarget.position.set(ps.x+fpX*8, ps.y+1.5+fpY*8, ps.z+fpZ*8);
 
   // ----- cars -----
+  // ФБ52b (workflow «Оптимизация FPS»): вёдра полос — раньше «паровозик» сканировал ВЕСЬ
+  // cars ради впереди идущих СВОЕЙ полосы (~25-55 машин × ~55 = 2-3 тыс. сравн./кадр).
+  // Ключ = фильтр оригинала (horiz/dirIdx/line): допуск ±1.5 по line на сетке P=52
+  // эквивалентен точному совпадению (пьяные меняют lane, не line; line=-999 погонного
+  // копа не участвует) — вывод независимого ревью-аудита. Поля o.dead/t/spd читаются
+  // живо, как прежде; участие в ведре может устареть на один кадр у свежесвернувшего
+  // (turn выставляется в этом же цикле) — только тормозной зазор на кадр, не поведение.
+  _laneB.clear();
+  for(const o of cars){
+    if(o.dead||o===driving||o.line===undefined||o.horiz===undefined) continue;
+    const _lk=(o.horiz?'h':'v')+'|'+((o.dirIdx||0)|0)+'|'+o.line;
+    let _la=_laneB.get(_lk); if(!_la){_la=[];_laneB.set(_lk,_la);} _la.push(o);
+  }
   for(let ci=0;ci<cars.length;ci++){
     const c=cars[ci];
     // двери: doorTimer>0 — распахнуты (вход/выход/угон), дальше закрываются сами.
@@ -1008,10 +1044,11 @@ function frame(){
         const dist=(tNext-c.t)*c.dirIdx-7.5; // до точки остановки; уже проехал — не тормозим
         if(dist>-0.5&&dist<c.spd*c.spd/14+3) target=0;
       }
-      // паровозик: не влетать в зад впереди идущей своей полосы
-      for(const o of cars){
+      // паровозик: не влетать в зад впереди идущей своей полосы (ФБ52b: только ведро своей полосы)
+      const _lb=_laneB.get((c.horiz?'h':'v')+'|'+((c.dirIdx||0)|0)+'|'+c.line);
+      if(_lb) for(const o of _lb){
         if(o===c||o.dead||o===driving) continue;
-        if(o.horiz!==c.horiz||Math.abs(o.line-c.line)>1.5||o.dirIdx!==c.dirIdx) continue;
+        if(o.horiz!==c.horiz||o.dirIdx!==c.dirIdx) continue;   // живые поля — как прежний фильтр (line равна по ключу)
         const gap=(o.t-c.t)*c.dirIdx;
         if(gap>0&&gap<c.L+6.5){ target=Math.min(target,o.spd*0.94); if(gap<c.L+1.2) target=0; }
       }
@@ -1448,13 +1485,23 @@ function frame(){
   if(ADAM) adamBarFrame(dt);   // полоска hp Смэшера: билборд + кулдаун ударов
 
   // ----- cars hit peds: только по активным (видимым) педам, а не по всем 3000 -----
+  // ФБ52b (workflow «Оптимизация FPS»): сетка активных педов 16 м — раньше каждая
+  // движущаяся машина (~25) проходила весь activePeds (~340 на перекрёстке) = до
+  // ~10 тыс. бокс-проверок/кадр; теперь машина смотрит только свои 16-метровые ячейки
+  // вокруг габарита. Сетка строится на кадре один раз (видимые педы уже собраны выше).
+  for(let gix=0;gix<_pedGrid.length;gix++) _pedGrid[gix].length=0;
+  for(let ai=0;ai<activePeds.length;ai++){ const p0=activePeds[ai]; _pedGrid[_pedGIdx(p0.g.position.x,p0.g.position.z)].push(p0); }
   for(let ci=0;ci<cars.length;ci++){
     const c=cars[ci];
     if(c.dead||raceHideCar(c)||Math.abs(c.spd||0)<=1) continue;   // остов не давит; у выбитой парковки spd нет вовсе (NaN не резался бы); скрытые гонкой машины — тоже (аудит-3)
     const hl=c.hitHl, fwX=Math.cos(c.hitRy), fwZ=-Math.sin(c.hitRy), rtX=Math.sin(c.hitRy), rtZ=Math.cos(c.hitRy);
     const ccx=c.g.position.x, ccz=c.g.position.z;
-    for(let ai=0;ai<activePeds.length;ai++){
-      const p=activePeds[ai];
+    const gx0=CL(Math.floor((ccx-hl-1-MINX+32)/PEDG),0,_PEDGW-1), gx1=CL(Math.floor((ccx+hl+1-MINX+32)/PEDG),0,_PEDGW-1);
+    const gz0=CL(Math.floor((ccz-hl-1-MINZ+32)/PEDG),0,_PEDGH-1), gz1=CL(Math.floor((ccz+hl+1-MINZ+32)/PEDG),0,_PEDGH-1);
+    for(let gix2=gx0;gix2<=gx1;gix2++)for(let giz=gz0;giz<=gz1;giz++){
+      const _cell=_pedGrid[gix2*_PEDGH+giz];
+    for(let ai=0;ai<_cell.length;ai++){
+      const p=_cell[ai];
       const pdx=p.g.position.x-ccx, pdz=p.g.position.z-ccz;
       if(Math.abs(pdx)>hl+1||Math.abs(pdz)>hl+1) continue;
       const lx=pdx*fwX+pdz*fwZ, lz=pdx*rtX+pdz*rtZ;
@@ -1467,6 +1514,7 @@ function frame(){
         }
       }
     }
+    }   // ФБ52b: конец прохода по ячейкам сетки
   }
 
   // ----- вертолёт (которым управляет игрок) срезает пешеходов винтом ----------
@@ -1516,8 +1564,11 @@ function frame(){
   // HUD
   const dayHours=6+t*24;
   const hh=(dayHours)%24, mm2=(dayHours*60)%60;
-  const clk=fmtClock(hh,mm2);
-  if(clk!==hudClock){ hudClock=clk; clockEl.textContent=clk; hintSync(); }   // + подсказка после закрытия панелей
+  const mmq=(mm2/5)|0;   // ФБ52: fmtClock квантует минуты до 5-минут — строка меняется в 12 раз реже кадра
+  if(mmq!==hudClkMq||hh!==hudClkHh){ hudClkMq=mmq; hudClkHh=hh;
+    const clk=fmtClock(hh,mm2);
+    if(clk!==hudClock){ hudClock=clk; clockEl.textContent=clk; hintSync(); }   // + подсказка после закрытия панелей
+  }
   let ph='night';
   if(sy>0.25)ph='noon'; else if(sy>0.05&&sunDir.x>0)ph='morning'; else if(sy>0.05)ph='afternoon';
   else if(sy>-0.05)ph=(sunDir.x>0?'dawn':'dusk');   // AUDIT: старое условие sunsetAmt>0 ВСЕГДА истинно при |sy|<=0.05 (sunsetAmt=1-SM(0,0.3,|sy|), строка 92) — ветка 'dawn' была недостижима; различаем восход/закат по направлению солнца (sunDir.x>0 — тот же расщеп, что у morning/afternoon)
@@ -1527,8 +1578,9 @@ function frame(){
   if(wanted>0){
     wantedTimer-=dt;
     if(wantedTimer<=0){ clearWanted(); showMsg('РОЗЫСК СНЯТ — ТЕБЯ ПОТЕРЯЛИ',3.5); }
-    wantedEl.style.opacity=(wantedTimer<4)?(Math.sin(now*0.014)>0?1:0.3):1;
-  } else wantedEl.style.opacity=1;
+    const wop=(wantedTimer<4)?(Math.sin(now*0.014)>0?'1':'0.3'):'1';
+    if(wantedEl.style.opacity!==wop) wantedEl.style.opacity=wop;   // ФБ52: паттерн objKey/promptKey — DOM-запись только при смене
+  } else if(wantedEl.style.opacity!=='1') wantedEl.style.opacity='1';   // ФБ52: при wanted=0 запись была каждый кадр
 
   // миссия «Феникс»: прогресс, провал, сдача
   if(mission.state!=='idle'){
@@ -1644,6 +1696,7 @@ function frame(){
     camera.lookAt(pt.x,pt.y+1.1,pt.z);
     camera.fov=PHOTO.fov; camera.updateProjectionMatrix();
   }
+  flushParkedMeshes();   // ФБ52b: пересборка парковки одного кадра — один раз перед рендером (см. 03)
   renderFrame(glE);   // единый вывод кадра: ночью/в сумерках — со свечением (BLOOM), днём — напрямую
   if(!WARM.on) requestAnimationFrame(frame);   // ФБ48-3: в прогреве кадрами рулит warmStep (двойной цикл запрещён)
 }
@@ -1884,6 +1937,7 @@ function drawMapDynamic(g,size,src,cxm,czm,mapR,labels){
   if(!d||d.v!==1){ showMsg('СОХРАНЕНИЕ ПОВРЕЖДЕНО',3); return; }
   money=d.money; hp=d.hp;
   pedKills=d.pedKills||0; copKills=d.copKills||0; wantedTimer=d.wantedTimer||0;
+  copCarHits=d.copCarHits||0;   // ФБ51C: розыск за обстрел коп-машины переживает Ctrl+S/Ctrl+L (замысел «как убийство копа» — тот через copKills грузился)
   (d.owned||[]).forEach((o,i)=>{ if(WEAPONS[i]) WEAPONS[i].owned=!!o; });
   if(typeof d.grenades==='number') WEAPONS[6].ammo=d.grenades;   // счётчик гранат — в сейве (п.7)
   selectWeapon(WEAPONS[d.curWeapon]&&WEAPONS[d.curWeapon].owned?d.curWeapon:0);
