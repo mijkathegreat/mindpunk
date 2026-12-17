@@ -751,8 +751,12 @@ function glassShards(pos,n){
 }
 function updateShards(dt){
   for(const s of shards){
-    if(!s.on||s.rest) continue;
+    if(!s.on) continue;
     s.t+=dt;
+    // ФБ53: осевший осколок не должен жить в кадре вечно — зеркало крови (10:795):
+    // через ~1 с после покоя гасим (только visible=false; shardGeo/shardMat ОБЩИЕ,
+    // dispose запрещён урок ФБ51-10). Спавн (10:744) восстановит visible=true.
+    if(s.rest){ if(s.t>1.0){ s.on=false; s.m.visible=false; } continue; }
     s.vel.y-=22*dt;
     s.m.position.x+=s.vel.x*dt; s.m.position.y+=s.vel.y*dt; s.m.position.z+=s.vel.z*dt;
     s.m.rotation.x+=s.rot.x*dt; s.m.rotation.y+=s.rot.y*dt; s.m.rotation.z+=s.rot.z*dt;
@@ -760,7 +764,7 @@ function updateShards(dt){
     if(s.m.position.y<gy+0.035){
       s.m.position.y=gy+0.035;
       s.vel.y*=-0.35; s.vel.x*=0.6; s.vel.z*=0.6; s.rot.x*=0.4; s.rot.z*=0.4;
-      if(Math.abs(s.vel.y)<0.9){ s.vel.y=0; s.vel.x*=0.8; s.vel.z*=0.8; if(Math.abs(s.vel.x)+Math.abs(s.vel.z)<0.3) s.rest=true; }
+      if(Math.abs(s.vel.y)<0.9){ s.vel.y=0; s.vel.x*=0.8; s.vel.z*=0.8; if(Math.abs(s.vel.x)+Math.abs(s.vel.z)<0.3){ s.rest=true; s.t=0; } } // ФБ53: сброс времени — иначе полёт съедает таймер скрытия
     }
   }
 }
@@ -984,8 +988,11 @@ function doShoot(){
   // луч короткий (ray.far=60), дальние педы не проверяем; у снайперки — 420 м (п.7)
   const far=W.scope?420:60, far2=far>60?far*far:5200;
   ray.far=far; pedTargets.length=0;
-  for(let i=0;i<peds.length;i++){
-    const p=peds[i]; if(!p.vis || p.down>0) continue;   // только реально отрисовываемые (у них свежая matrixWorld)
+  // ФБ52b (workflow «Оптимизация FPS»): обход видимых activePeds вместо всего пула 3000
+  // (фильтр p.vis уже отрезал невидимых — обход был впустую; автомата >100 м не доскочить
+  // по тем же причинам, по каким их нет в activePeds). down/дистанция — как прежде.
+  for(let ai=0;ai<activePeds.length;ai++){
+    const p=activePeds[ai]; if(!p.vis || p.down>0) continue;   // только реально отрисовываемые (у них свежая matrixWorld)
     const dx=p.g.position.x-playerState.x, dz=p.g.position.z-playerState.z;
     if(dx*dx+dz*dz<far2) pedTargets.push(p.g);
   }
@@ -1052,11 +1059,13 @@ const _vEnd=new THREE.Vector3(), _vMuz=new THREE.Vector3(), _vTray=new THREE.Vec
 // эффекты), трассер у первых четырёх — иначе каша; сильная отдача и тряска.
 function shootShotgun(W){
   const mp=shotMuzzle.getWorldPosition(_vMuz);
+  const _shP=[];   // ФБ52b: видимые педы собраны ОДИН раз на выстрел (было 7 дробин × весь пул 3000 = 21 тыс. итераций); по-дробинный отсев vis/down/дистанции ниже — как в прежнем полном рескане
+  for(let ai=0;ai<activePeds.length;ai++){ const p0=activePeds[ai]; if(!p0.vis || p0.down>0) continue; _shP.push(p0); }
   for(let k=0;k<W.pellets;k++){
     const a=R(0,6.2832), r=Math.sqrt(Math.random())*W.spread;
     aimV2.set(Math.cos(a)*r,Math.sin(a)*r);
     ray.setFromCamera(aimV2,camera); ray.far=40; pedTargets.length=0;
-    for(let i=0;i<peds.length;i++){ const p=peds[i]; if(!p.vis || p.down>0) continue;
+    for(let pi=0;pi<_shP.length;pi++){ const p=_shP[pi]; if(!p.vis || p.down>0) continue;   // ФБ52b: тот же фильтр, что по всему пулу раньше — убитая предыдущей дробинной выпадает
       const dx=p.g.position.x-playerState.x, dz=p.g.position.z-playerState.z; if(dx*dx+dz*dz<1600) pedTargets.push(p.g); }
     let hits=ray.intersectObjects(smallTargets.concat(pedTargets),true);
     if(!hits.length){ for(const m of bigMeshes){ if(ray.ray.intersectBox(m.geometry.boundingBox,tmpV3)===null) continue;
@@ -1173,7 +1182,7 @@ function saveGame(){
         detDropped:!!STORY.detDropped,detPos:STORY.detDropAt||null,fuse:STORY.fuse||0,timeOn:STORY.timeOn!==false,
         brief:STORY.brief||''};   // detPos — сырые координаты сброса ключа Адамом: на загрузке storyDropDet воссоздаёт меш (иначе ключ терялся бы навсегда — софтлок сюжета, аудит-3)
   } else if(STORY.finished){ st={finished:true}; }
-  const d={v:1,money,hp,pedKills,copKills,wantedTimer,
+  const d={v:1,money,hp,pedKills,copKills,copCarHits,wantedTimer,   // FB51C: + copCarHits (был потерян: после загрузки розыск 2★ за обстрел коп-машины сбрасывался в 0)
     curWeapon:WEAPONS[curWeapon].owned?curWeapon:0,
     owned:WEAPONS.map(w=>!!w.owned), grenades:WEAPONS[6].ammo||0,
     x:playerState.x,y:playerState.y,z:playerState.z,yaw:playerState.yaw,
