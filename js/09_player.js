@@ -309,13 +309,18 @@ function updateCookies(dt){
 // ---------- ракеты ----------
 const rockets=[];
 const rocketBodyGeo=new THREE.ConeGeometry(0.09,0.42,8).rotateX(Math.PI/2);
+// ФБ53: материал факела ОДИН на все залпы (образец copHaloR 03_cars:701, vanBeaconMat
+// 07_police:606): был new SpriteMaterial на каждую ракету, а демонтаж (10_demo_save
+// updateRockets: scene.remove без dispose) держал запись программы в кэше шейдеров.
+// Материал после создания нигде не мутируется — sharing идентичен; glowT общая — НЕ диспозить.
+const rocketFlameMat=new THREE.SpriteMaterial({map:glowT,color:0xff8830,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false});
 function fireRocket(){
   const mp=muzzle.getWorldPosition(new THREE.Vector3());
   ray.setFromCamera(aimV2,camera);
   const dir=ray.ray.direction.clone();
   const m=new THREE.Group();
   m.add(new THREE.Mesh(rocketBodyGeo,gunMetal));
-  const fl=new THREE.Sprite(new THREE.SpriteMaterial({map:glowT,color:0xff8830,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false}));
+  const fl=new THREE.Sprite(rocketFlameMat); // ФБ53: факел на ОБЩЕМ rocketFlameMat — был свой материал на залп
   fl.scale.setScalar(0.8); fl.position.z=-0.32;
   m.add(fl);
   m.position.copy(mp);
