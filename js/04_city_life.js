@@ -1663,7 +1663,7 @@ updateHpHUD();
   sx2.font='bold 72px Arial';
   sx2.fillText('СТРОГО РЕЖИМ',512,204);
   const pTx=new THREE.CanvasTexture(sCan2);
-  pTx.anisotropy=renderer.capabilities.getMaxAnisotropy();
+  pTx.anisotropy=ANISO;   // ФБ53b: сырой max (16x) -> общий ANISO=min(8,max) как у вывесок клуба (ФБ53 в 05): выше 8x глаз не различает, а фильтрационная стоимость и VRAM-мипы растут
   const sign=new THREE.Mesh(new THREE.PlaneGeometry(7.2,1.8),new THREE.MeshBasicMaterial({map:pTx,transparent:true,toneMapped:false}));
   sign.position.set(338,Y+WH+1.05,Z1+WT+0.18); scene.add(sign);
 })();
