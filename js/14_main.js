@@ -99,7 +99,6 @@ const KNOCK_PROP={knock:knockProp,brake:0.93,push:0.12,relMin:1.0,relD:0.35,spin
 function hideCarGlows(ci){ for(let k=0;k<2;k++){ headGlowPos[(ci*2+k)*3+1]=-100; tailGlowPos[(ci*2+k)*3+1]=-100; } }
 
 let hudClkMq=-1, hudClkHh=-1;   // ФБ52: гейт пересбора строки часов (fmtClock квантует минуты)
-let _fb53bL=null;   // ФБ53b: список не-фонарных светов для visible-гейта (строится при первом кадре)
 const _laneB=new Map();   // ФБ52b: вёдра полос для «паровозика» (пересобирается в кадре)
 const PEDG=16, _PEDGW=Math.ceil((MAXX-MINX+80)/PEDG), _PEDGH=Math.ceil((MAXZ-MINZ+80)/PEDG);
 const _pedGrid=(function(){ const a=new Array(_PEDGW*_PEDGH); for(let i=0;i<a.length;i++)a[i]=[]; return a; })();   // ФБ52b: сетка видимых педов для дав machines
@@ -1719,20 +1718,15 @@ function frame(){
     camera.lookAt(pt.x,pt.y+1.1,pt.z);
     camera.fov=PHOTO.fov; camera.updateProjectionMatrix();
   }
-  // ФБ53b (кросс-файловое отложенное GPU-workflow «оптимизация графики»): видимые-гейты
-  // не-фонарных светов. В r128 projectObject вырезает свет только по visible===false,
-  // интенсивности не смотрит — свет с intensity=0 стоит всем пикселям (находка «света
-  // живут в сцене 24/7», high). Приём — как у гейта lampAllLights выше по кадру: предикат
-  // перечитывается каждый кадр, запись только при смене (сам visible и есть состояние;
-  // grep-подтверждено, что для этих источников больше писателей visible нет).
-  // sun/moon меняются местами, давая ровно 1 directional — ключ программы для них не дёргается;
-  // point/spot-варианты (вспышка/взрыв) кэшируются programCache после первого раза.
-  if(!_fb53bL){
-    _fb53bL=[sun,moon,flash,gunFlash,boomLight,lampRealLights[0],lampRealLights[1],
-             headLights[0],headLights[1],officeLights[0]];
-    if(typeof STH!=='undefined'&&STH.eng)_fb53bL.push(STH.eng);
-  }
-  for(const _lgb of _fb53bL){ const _v0=_lgb.intensity>1e-4; if(_lgb.visible!==_v0)_lgb.visible=_v0; }
+  // ФБ53d (откат ФБ53b P1 — фризы «два раза в сутки: 17:05-17:10 и утром»): visible-гейт
+  // делал число светов сессионно-переменным, и каждая новая комбинация (лампы на закате,
+  // clubLights при подходе к клубу, gunFlash на первом выстреле, кадр передачи sun/moon с
+  // НУЛЁМ directional) была волной рекомпиляции ВСЕХ материалов (проба temp/probe_fb53d_lags:
+  // renderer.info.programs +30/+53/+3 на переходах; на GPU пользователя волна = дикий фриз).
+  // До ФБ53b число светов было постоянным всю сессию — ноль рекомпиляций после загрузки.
+  // Света снова ВСЕГДА visible; intensity=0 не входит в ключ программы, но входит в
+  // посимвольный цикл пикселя — цена постоянная и малая, вместо фризов. гейт lampAllLights
+  // (режим L) выше по кадру НЕ тронут: он редкий и конфигурация кэшируется на первом проходе.
   flushParkedMeshes();   // ФБ52b: пересборка парковки одного кадра — один раз перед рендером (см. 03)
   renderFrame(glE);   // единый вывод кадра: ночью/в сумерках — со свечением (BLOOM), днём — напрямую
   if(!WARM.on) requestAnimationFrame(frame);   // ФБ48-3: в прогреве кадрами рулит warmStep (двойной цикл запрещён)
