@@ -344,8 +344,11 @@ function boxUV(g,w,h,d){ const T=2.0, F=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
     // светящиеся постеры-афиши на восточном и южном фасадах (клуб без окон был
     // глухой стеной темней соседей): неон на тёмном, toneMapped:false
     const mkPoster=(tx,x,y,z,ry)=>{
+      // ФБ53b: FrontSide — постеры прижаты к фасаду, задняя грань только зря растеризуется
+      // (камера из-за стены не бывает); toneMapped:false — как обещает комментарий выше
+      // (ACESFilmic глушил постеры на фоне toneMapped:false-неона, видовая несогласованность)
       const m=new THREE.Mesh(new THREE.PlaneGeometry(2.6,3.4),
-        new THREE.MeshBasicMaterial({map:tx,side:THREE.DoubleSide}));
+        new THREE.MeshBasicMaterial({map:tx,side:THREE.FrontSide,toneMapped:false}));
       m.position.set(x,y,z); m.rotation.y=ry; scene.add(m); return m;
     };
     const poster=(big,small,accent)=>{
