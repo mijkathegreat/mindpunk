@@ -124,9 +124,20 @@ function updateRain(dt){
 //     Гейт — RAIN.on: в сухую пул не тратит ни draw call, ни буфер-загрузку ---
 const SPLASH={N:72,geo:null,pts:null};
 function splashRespawn(i){
-  const x=playerState.x+(Math.random()*2-1)*12, z=playerState.z+(Math.random()*2-1)*12;   // ФБ48-7-2 (хвост): у игрока, как капли
+  let x=playerState.x+(Math.random()*2-1)*12, z=playerState.z+(Math.random()*2-1)*12;   // ФБ48-7-2 (хвост): у игрока, как капли
+  let gy=groundY(x,z,playerState.y+2);
+  // ФБ53d (баг «шлепки капель на полу офиса, видимые снаружи сквозь стекло»): groundY для xz
+  // внутри здания возвращает пол комнаты на высоте скана — у игрока СНАРУЖИ брызги с xz под
+  // плитой офиса ложились на пол офиса первого этажа (гейт indoorsK смотрит только на игрока,
+  // не на позицию брызга). Перевыбор xz до 6 попыток; если всё ещё под крышей — к ногам
+  // игрока (пул при этом и так глобально гасится indoorsK>0.5 в updateSplash).
+  for(let tr=0; tr<6 && rainCovered(x,gy+0.05,z)>=0; tr++){
+    x=playerState.x+(Math.random()*2-1)*12; z=playerState.z+(Math.random()*2-1)*12;
+    gy=groundY(x,z,playerState.y+2);
+  }
+  if(rainCovered(x,gy+0.05,z)>=0){ x=playerState.x; z=playerState.z; gy=groundY(x,z,playerState.y+2); }
   const k=i*3;
-  SPLASH.pos[k]=x; SPLASH.pos[k+1]=groundY(x,z,playerState.y+2)+0.03; SPLASH.pos[k+2]=z;
+  SPLASH.pos[k]=x; SPLASH.pos[k+1]=gy+0.03; SPLASH.pos[k+2]=z;
   SPLASH.vy[i]=R(1.0,1.6);
   SPLASH.life0[i]=R(0.22,0.4); SPLASH.life[i]=SPLASH.life0[i];
   SPLASH.col[k]=0.62; SPLASH.col[k+1]=0.78; SPLASH.col[k+2]=0.91;   // сине-белый, как капли дождя
