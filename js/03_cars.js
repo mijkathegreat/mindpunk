@@ -206,7 +206,11 @@ const rimMat=useEnv(new THREE.MeshStandardMaterial({color:0xc8ccd4,roughness:0.2
 const charredMat=new THREE.MeshStandardMaterial({color:0x1a1b1d,roughness:0.95});
 // headlight beams (visible at night); световое пятно на земле рисуют
 // настоящие прожекторы headLights — фейковые прямоугольники выпилены
-const beamMat=new THREE.MeshBasicMaterial({color:0xffe9b0,transparent:true,opacity:0,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});
+// ФБ53b: FrontSide вместо DoubleSide — открытый конус с Additive+depthWrite:false при
+// DoubleSide красит каждый пиксель своего силуэта дважды (передняя и задняя полусферы
+// проходят depth-тест); FrontSide + удвоение opacity-множителя в 14_main:206 даёт ту же
+// яркость за один аддитивный прогон (приём ФБ53 для маяков/spotCone/конусов фонарей).
+const beamMat=new THREE.MeshBasicMaterial({color:0xffe9b0,transparent:true,opacity:0,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.FrontSide});
 const beamGeo=(function(){ const g=new THREE.CylinderGeometry(0.35,1.8,7,8,1,true); g.rotateZ(Math.PI/2); return g; })();
 // Реестр beam-мешей фар: весь трафик + коп-машины (включая рантайм-спавны). 14_main
 // переключает им visible по порогу ночи — днём конусов в рендере не будет
