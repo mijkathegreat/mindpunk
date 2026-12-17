@@ -24,7 +24,7 @@ let rainGainT=0.034;   // цель усиления ливня; порог 0.002
 // indoorsK, но ЛЮБАЯ плита выше точки = перекрытие: holes ПРИНАМЕРЕННО не проверяем —
 // ложное «перекрытие» дешевле струи сквозь крышу) + явные зоны Арасаки (холл и
 // пентхаус — не floorRects; потолок пентхауса 133.2 = RFLOOR+3.64).
-function rainCovered(x,y,z){
+function rainCovered(x,y,z,cands){   // ФБ52: cands — кандидаты из окрестности точки (updateRain), без него — полный массив
   // УРОК ФБ17-б: зоны Арасаки — ДО плит: Микоши лежит под плитой холла (h=PLAT_H),
   // плита подняла бы каплю на видимую в холле высоту 2.16..3.6; зона — в тело плиты.
   if(x>ARS.SL0&&x<ARS.SL1&&z>ARS.SLZ0&&z<ARS.SLZ1&&y<ARS.LOBBY_H) return ARS.LOBBY_H;
@@ -32,7 +32,7 @@ function rainCovered(x,y,z){
   // УРОК ФБ17-а: плита выше точки — МАКСИМУМ, не первая попавшаяся: иначе капля,
   // поднятая с нижнего этажа, на кадр оставалась В КОМНАТЕ выше (фликер)
   let mh=-1;
-  for(const f of floorRects){
+  for(const f of (cands||floorRects)){   // ФБ52: максимум по тому же множеству — кандидаты накрывают точку с запасом
     if(x>=f.x0&&x<=f.x1&&z>=f.z0&&z<=f.z1&&f.h>y&&f.h>mh) mh=f.h;
   }
   if(mh>=0) return mh;
@@ -75,6 +75,7 @@ function rainToggle(){
   // прямые записи здесь перетирались до рендера и в кадр не попадали, поэтому убраны
   showMsg(RAIN.on?'ДОЖДЬ: ВКЛ':'ДОЖДЬ: ВЫКЛ',1.5);
 }
+const _rainC=[];   // ФБ52: скретч — floorRects, пересекающие капельную коробку ±23 м (посев ±22, wrap до ±23)
 function updateRain(dt){
   if(!RAIN.on||!RAIN.geo) return;
   // ФБ17 (фидбек «заходишь - он прекращается и на улице»): indoorsK БОЛЬШЕ НЕ ГАСИТ весь
@@ -87,12 +88,17 @@ function updateRain(dt){
       try{ rainAud.gn.gain.setTargetAtTime(gt,actx.currentTime,0.2); }catch(e){} } }
   const a=RAIN.geo.attributes.position.array;
   const cx=playerState.x, cy=camera.position.y, cz=playerState.z, fall=15*dt;   // ФБ48-7-2: XZ — игрок (см. rainReseed)
+  _rainC.length=0;   // ФБ52: 520 капель × полный скан floorRects (сотни rect) = сотни тысяч проверок/кадр;
+  // коробка капель ±23 м известна — один скан за кадр даёт кандидатов, чей bbox её касается.
+  // Штатная капля всегда в коробке (посев ±22, wrap) => накрывающий её rect — в списке.
+  // После телепорта на кадр вылетевшую наружу старую каплю крыша не встретит — переживает кадр.
+  for(const f of floorRects){ if(f.x1<cx-23||f.x0>cx+23||f.z1<cz-23||f.z0>cz+23) continue; _rainC.push(f); }
   for(let i=0;i<RAIN.N;i++){
     let x=a[i*6], y=a[i*6+1]-fall, z=a[i*6+2];
     if(y<cy-9){ y+=24; x=cx+(Math.random()*2-1)*22; z=cz+(Math.random()*2-1)*22; }   // упала — новая капля сверху
     if(x<cx-23) x+=46; else if(x>cx+23) x-=46;   // камера уехала — заворачиваем вслед
     if(z<cz-23) z+=46; else if(z>cz+23) z-=46;
-    const fh=rainCovered(x,y,z);   // ФБ17: под крышей каплю не роняем — поднимаем НАД плиту:
+    const fh=rainCovered(x,y,z,_rainC);   // ФБ17: под крышей каплю не роняем — поднимаем НАД плиту: (ФБ52: по кандидатам)
     // сверху она честно падает на кровлю и там исчезает (посадка), под крышу не проходит
     if(fh>=0) y=fh+2+Math.random()*14;
     a[i*6]=x; a[i*6+1]=y; a[i*6+2]=z; a[i*6+3]=x+0.14; a[i*6+4]=y-0.55; a[i*6+5]=z;
@@ -155,9 +161,9 @@ function updateSplash(dt){
 //     полсекунды (DOM-оверлей со screen-блендингом + скачок hemi — НИ ОДНОГО
 //     нового света: число источников константно, шейдер не перекомпилируется),
 //     гром приходит с задержкой 0.7-2.3 с, как в жизни ---
-const THUNDER={t:R(6,13),flash:0,lastOp:-1};   // lastOp: DOM-оверлей пишем только при смене значения (п.33)
+const THUNDER={t:R(6,13),flash:0,lastOp:-1,shown:false};   // lastOp: DOM-оверлей пишем только при смене значения (п.33); // ФБ53: shown — состояние display screen-слоя
 const lflashEl=document.createElement('div');
-lflashEl.style.cssText='position:fixed;left:0;top:0;width:100%;height:100%;background:#dfeaff;opacity:0;pointer-events:none;z-index:50;mix-blend-mode:screen';
+lflashEl.style.cssText='position:fixed;left:0;top:0;width:100%;height:100%;background:#dfeaff;opacity:0;display:none;pointer-events:none;z-index:50;mix-blend-mode:screen'; // ФБ53: display:none вне вспышки — screen-слой не висит над canvas постоянно
 document.body.appendChild(lflashEl);
 function thunderSound(){ try{   // «коричневый» гул: интегрированный шум → низкий lowpass — раскат, а не шипение
   actx=actx||new (window.AudioContext||window.webkitAudioContext)();
@@ -175,6 +181,7 @@ function updateThunder(dt){
   if(!RAIN.on){
     if(THUNDER.flash!==0) THUNDER.flash=0;
     if(THUNDER.lastOp!==0){ THUNDER.lastOp=0; lflashEl.style.opacity='0'; }
+    if(THUNDER.shown){ THUNDER.shown=false; lflashEl.style.display='none'; }   // ФБ53: гасим слой (write-on-change)
     return;
   }
   THUNDER.flash=Math.max(0,THUNDER.flash-dt*2.6);
@@ -183,6 +190,9 @@ function updateThunder(dt){
   // световой контакт и дальний раскат правдоподобны и в помещении
   const op=THUNDER.flash*THUNDER.flash*0.55*(1-0.85*indoorsK);
   if(op!==THUNDER.lastOp){ THUNDER.lastOp=op; lflashEl.style.opacity=op; }
+  // ФБ53: полноэкранный screen-оверлей включаем только на время вспышки: вне её display:none,
+  // иначе композиторный слой с mix-blend-mode:screen постоянно над canvas. Стили — только при смене (п.33).
+  if((op>0)!==THUNDER.shown){ THUNDER.shown=op>0; lflashEl.style.display=THUNDER.shown?'block':'none'; }
   THUNDER.t-=dt;
   if(THUNDER.t<=0){ THUNDER.t=R(7,16); THUNDER.flash=1;
     shake=Math.min(1.2,shake+0.06+Math.random()*0.09);   // лёгкая встряска на новой вспышке (глобал shake, затухание в frame)
@@ -279,12 +289,13 @@ function updateHeadPools(glE){
       if(dx*dx+dz*dz>16900) continue;
       const hd=((c.yv!==undefined)&&(c.copPursuit||(c.knockT||0)>0))?c.yv:(c.g.rotation.y||0)+Math.PI/2, fx=Math.sin(hd), fz=Math.cos(hd);
       const px=x+fx*3.4, pz=z+fz*3.4;
-      _hpP.set(px,groundY(px,pz,c.g.position.y+1)+0.05,pz);
+      const gy1=groundY(px,pz,c.g.position.y+1);   // ФБ52: одна проба на оба пула: метки в 6.2 м друг от друга под одним кузовом — та же земля (кроме рамп/бордюров)
+      _hpP.set(px,gy1+0.05,pz);
       _hpE.set(0,hd,0); _hpQ.setFromEuler(_hpE); _hpS.set(2.6,1,4.2);
       _hpM.compose(_hpP,_hpQ,_hpS); im.setMatrixAt(n++,_hpM);
       // хвост: позади машины (-heading), уже и короче пятна фар
       const tx=x-fx*2.8, tz=z-fz*2.8;
-      _hpP.set(tx,groundY(tx,tz,c.g.position.y+1)+0.05,tz);
+      _hpP.set(tx,gy1+0.05,tz);   // ФБ52: была вторая groundY на машину
       _hpE.set(0,hd,0); _hpQ.setFromEuler(_hpE); _hpS.set(2.0,1,2.8);
       _hpM.compose(_hpP,_hpQ,_hpS); im2.setMatrixAt(n2++,_hpM);
     }
@@ -343,8 +354,12 @@ function airFrame(dt,now,t,day,glE){
 }
 
 const LAMPCONE={n:10,t:0,vis:false};
+// ФБ53: FrontSide вместо DoubleSide — открытый конус при DoubleSide+Additive красил
+//   каждый пиксель силуэта дважды (обе полусферы проходили depth-тест): fill по конусам
+//   делим на 2 при той же яркости (компенсация удвоением opacity в updateLampCones).
+//   Общая геометрия cg и число мешей (LAMPCONE.n=10) не тронуты.
 const lampConeMat=new THREE.MeshBasicMaterial({color:0xffcf96,transparent:true,opacity:0,
-  blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide,fog:false,toneMapped:false});
+  blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.FrontSide,fog:false,toneMapped:false});
 (function(){
   const cg=new THREE.CylinderGeometry(0.2,1,1,10,1,true);
   for(let i=0;i<LAMPCONE.n;i++){
@@ -353,7 +368,7 @@ const lampConeMat=new THREE.MeshBasicMaterial({color:0xffcf96,transparent:true,o
 })();
 function updateLampCones(dt,glE,now){
   const on=glE>0.32;   // только в темноте; днём конусы честно тают
-  lampConeMat.opacity=on?glE*0.16+Math.sin(now*0.0021)*0.012:0;
+  lampConeMat.opacity=on?glE*0.32+Math.sin(now*0.0021)*0.024:0;   // ФБ53: x2 — FrontSide рисует один аддитивный слой вместо двух
   if(!on){ if(LAMPCONE.vis){ for(const m of LAMPCONE.list) m.visible=false; LAMPCONE.vis=false; } return; }
   LAMPCONE.t-=dt;
   if(LAMPCONE.t>0) return;   // пересадка конусов — редкая (0.3 с), позиция за кадр не меняется
