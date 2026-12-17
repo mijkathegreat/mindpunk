@@ -14,17 +14,29 @@ function makeHelicopter(body,accent){
   const accMat=new THREE.MeshStandardMaterial({color:accent,roughness:0.5,metalness:0.2});
   const glassM=new THREE.MeshStandardMaterial({color:0x10141a,roughness:0.15,metalness:0.8});
   const darkM=new THREE.MeshStandardMaterial({color:0x1a1d22,roughness:0.7});
+  // ФБ53 (GPU): 14 мешей -> 6: статичные части смержены по материалам (аудит: каждый меш —
+  // свой draw call, в тенепроходе днём умножается на 2-4-кадровую перерисовку теней).
+  // fus/cock — отдельные (разные материалы); хвост+киль — accMat; скиды+ноги+мачта — darkM;
+  // лопасти b1+b2 — крестовина ВНУТРИ rotor (рукоятку rotor и tailRotor tr не трогать:
+  // 07:416 и 14:560-561,1522-1523 вращают их каждый кадр). Геометрии, как и раньше,
+  // УНИКАЛЬНЫ на экземпляр (mergeGeos диспозит временные входы) — heliDispose честен;
+  // в общие константы НЕ выносить: снятие 3★ диспозило бы их и сломало офисный вертолёт
+  // и следующий эпизод (ловушка CAR_SHARED_GEO, урок ФБ51).
   const fus=new THREE.Mesh(new THREE.BoxGeometry(1.6,1.4,3.2),bodyMat); fus.position.set(0,0,0.3); g.add(fus);
   const cock=new THREE.Mesh(new THREE.BoxGeometry(1.2,0.9,0.8),glassM); cock.position.set(0,0.3,2.0); g.add(cock);
-  const tail=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.5,3.0),accMat); tail.position.set(0,0.3,-2.6); g.add(tail);
-  const fin=new THREE.Mesh(new THREE.BoxGeometry(0.3,1.0,0.4),accMat); fin.position.set(0,0.8,-4.0); g.add(fin);
-  for(const sx of [-1,1]){ const sk=new THREE.Mesh(new THREE.BoxGeometry(0.15,0.15,3.4),darkM); sk.position.set(sx*1.0,-0.9,0.3); g.add(sk);
-    for(const sz of [-1,1]){ const leg=new THREE.Mesh(new THREE.BoxGeometry(0.12,0.7,0.12),darkM); leg.position.set(sx*1.0,-0.5,sz*1.4); g.add(leg); } }
-  const mast=new THREE.Mesh(new THREE.CylinderGeometry(0.15,0.2,0.8,8),darkM); mast.position.y=0.9; g.add(mast);
+  g.add(new THREE.Mesh(mergeGeos([
+    new THREE.BoxGeometry(0.5,0.5,3.0).translate(0,0.3,-2.6),   // хвост
+    new THREE.BoxGeometry(0.3,1.0,0.4).translate(0,0.8,-4.0)]), // киль
+    accMat));
+  g.add(new THREE.Mesh(mergeGeos([
+    new THREE.BoxGeometry(0.15,0.15,3.4).translate(-1.0,-0.9,0.3), new THREE.BoxGeometry(0.15,0.15,3.4).translate(1.0,-0.9,0.3),   // скиды
+    new THREE.BoxGeometry(0.12,0.7,0.12).translate(-1.0,-0.5,-1.4), new THREE.BoxGeometry(0.12,0.7,0.12).translate(-1.0,-0.5,1.4),
+    new THREE.BoxGeometry(0.12,0.7,0.12).translate(1.0,-0.5,-1.4),  new THREE.BoxGeometry(0.12,0.7,0.12).translate(1.0,-0.5,1.4),   // ноги
+    new THREE.CylinderGeometry(0.15,0.2,0.8,8).translate(0,0.9,0)]), // мачта
+    darkM));
   const rotor=new THREE.Group();
-  const b1=new THREE.Mesh(new THREE.BoxGeometry(7,0.06,0.35),darkM);
-  const b2=new THREE.Mesh(new THREE.BoxGeometry(0.35,0.06,7),darkM);
-  rotor.add(b1,b2); rotor.position.y=1.3; g.add(rotor);
+  rotor.add(new THREE.Mesh(mergeGeos([new THREE.BoxGeometry(7,0.06,0.35),new THREE.BoxGeometry(0.35,0.06,7)]),darkM));   // крестовина лопастей
+  rotor.position.y=1.3; g.add(rotor);
   const tr=new THREE.Mesh(new THREE.BoxGeometry(0.06,1.2,0.3),darkM); tr.position.set(0.28,0.8,-4.0); g.add(tr);
   // П.20: диск несущего винта — ОДИН аддитивный спрайт (образец: маяк фургона). Геометрия Sprite
   // в r128 ОБЩАЯ на все спрайты сцены — не диспозить. opacity ставит heliUpdate (полицейский);
@@ -43,6 +55,11 @@ function makeHelicopter(body,accent){
 // педов (roadblockDespawn 03 убирает педов без диспоза — константа именно поэтому безопасна)
 const COP_CAP_GEO=new THREE.BoxGeometry(0.26,0.1,0.26);
 const COP_BRIM_GEO=new THREE.BoxGeometry(0.26,0.04,0.12);
+// ФБ53 (GPU): кепка+поля — один материал (capMat) и ДВА меша = 2 draw-вызова на копа до 45 м
+// (PEDR их не инстансит — геометрия не каноничная). Смержены в ОДНУ COP_HEADGEAR_GEO с
+// запечёнными смещениями. mergeGeos ДИСПОЗИТ входы (контракт) — подаём КЛОНЫ; результат —
+// общая константа на всех копов, НЕ диспозить (урок П.21 и CAR_SHARED_GEO ФБ51).
+const COP_HEADGEAR_GEO=mergeGeos([COP_CAP_GEO.clone().translate(0,1.78,0),COP_BRIM_GEO.clone().translate(0,1.73,0.16)]);
 const COP_BADGE_GEO=new THREE.BoxGeometry(0.06,0.08,0.02);
 // ФБ21: щит-коп (риот). Щит держит ФРОНТАЛЬНЫЕ попадания (3 шт.), сломан — обычный коп.
 // Геометрия/материалы общие на всех риотов. ФБ26: комплект строится ВСЕМ копам (скрытые
@@ -66,8 +83,7 @@ function makeCop(){   // ФБ26:riot-комплект строится ВСЕМ 
   const parts={};
   const torso=new THREE.Mesh(torsoGeo,shirtMat); torso.position.y=0.92; g.add(torso);
   const head=new THREE.Mesh(headGeo,skinMat); head.position.y=1.68; g.add(head);
-  const cap=new THREE.Mesh(COP_CAP_GEO,capMat); cap.position.set(0,1.78,0); g.add(cap);
-  const brim=new THREE.Mesh(COP_BRIM_GEO,capMat); brim.position.set(0,1.73,0.16); g.add(brim);
+  const cap=new THREE.Mesh(COP_HEADGEAR_GEO,capMat); g.add(cap);   // ФБ53: ОДИН меш кепка+поля (смещения запечены в геометрию)
   const badge=new THREE.Mesh(COP_BADGE_GEO,stdMat(0xffcc33,0.3,{metalness:0.8})); badge.position.set(0,1.35,0.14); g.add(badge);
   {   // ФБ26: шлем/визор/брест/щит — спрятаны (шлем вместо кепки, брест на груди, полупрозрачный щит перед грудью, front модели +z)
     const helmet=new THREE.Mesh(RIOT_HELM_GEO,riotHelmMat); helmet.position.set(0,1.8,0); helmet.visible=false; g.add(helmet);
@@ -83,7 +99,7 @@ function makeCop(){   // ФБ26:riot-комплект строится ВСЕМ 
   parts.armR=mk(armGeo,shirtMat,0.31,1.46);
   for(const c of g.children) c.traverse(o=>{if(o.isMesh)o.castShadow=true;});
   parts.shield.castShadow=false;   // ФБ21: полупрозрачный щит не отбрасывает сплошную тень
-  g.userData.lod=[cap,brim,badge,parts.armL,parts.armR];   // LOD как у педов (riotDress меняет [0]/[1] на шлем/визор)
+  g.userData.lod=[cap,badge,parts.armL,parts.armR];   // ФБ53: cap — кепка+поля одним мешем; riotDress меняет [0]/[1] на шлем/визор (кепка и значок ВЫПАДАЮТ из списка — не воскреснут)
   return {g,parts};
 }
 // ФБ26: перевод копа «обычный <-> щит-коп» одним вызовом (наряд + записи LOD + свежий щит).
@@ -93,15 +109,15 @@ function makeCop(){   // ФБ26:riot-комплект строится ВСЕМ 
 function riotDress(p,on){
   const L=p.g.userData.lod;
   if(on){
-    if(p.__lod0===undefined){ p.__lod0=L[0]; p.__lod1=L[1]; p.__lod2=L[2]; }   // исходная кепка/поля/значок — вернуть при снятии
+    if(p.__lod0===undefined){ p.__lod0=L[0]; p.__lod1=L[1]; }   // ФБ53: список теперь [кепка+поля, значок, ...] — берём первые два, их вернёт снятие
     L[0]=p.parts.helm; L[1]=p.parts.visor;
-    p.__lod0.visible=false; p.__lod1.visible=false; p.__lod2.visible=false;   // кепка/поля вне LOD-списка — сами не спрячутся, а поля кепки торчат из-под шлема (z 0.22 > 0.17)
+    p.__lod0.visible=false; p.__lod1.visible=false;   // кепка+поля И значок заменены в списке шлемом/визором — setPedVisible больше не воскресает значок над брестжилетом (баг, найденный аудитом ФБ53: раньше значок жил в L[2], оставаясь в списке)
     p.parts.helm.visible=!p._lod; p.parts.visor.visible=!p._lod;
     p.parts.vest.visible=true; p.parts.shield.visible=true;
     p.shieldHp=RIOT_SHIELD_HP; p.riotShieldDown=false;
   } else {
-    if(p.__lod0!==undefined){ L[0]=p.__lod0; L[1]=p.__lod1; L[2]=p.__lod2;
-      p.__lod0.visible=!p._lod; p.__lod1.visible=!p._lod; p.__lod2.visible=!p._lod; }
+    if(p.__lod0!==undefined){ L[0]=p.__lod0; L[1]=p.__lod1;   // ФБ53: вернуть кепку+поля и значок в список (были на L[0]/L[1])
+      p.__lod0.visible=!p._lod; p.__lod1.visible=!p._lod; }
     p.parts.helm.visible=false; p.parts.visor.visible=false; p.parts.vest.visible=false; p.parts.shield.visible=false;
   }
   p.riot=on; p._lod=undefined;
@@ -279,9 +295,14 @@ function heliSpot(hx,hy,hz,tx,ty,tz,k,hit,lk){
   if(lk===undefined) lk=1;
   if(!policeHeli) return;
   if(!spotCone){
+    // ФБ53 (GPU, прожектор): openEnded-цилиндр с DoubleSide = ДВА аддитивных слоя на каждый
+    // пиксель под конусом (стенки полой трубы две, ни одна не пишет глубину). BackSide — ровно
+    // ОДИН слой и снаружи, и изнутри трубы (back-face = внутренняя стенка видна всегда).
+    // Компенсация: базовая яркость x2 (0.085->0.17; аддитивный бленд линеен — картинка та же).
+    // FrontSide был бы ошибкой: внутри снопа (вертолёт над головой) конус исчез бы.
     spotCone=new THREE.Mesh(new THREE.CylinderGeometry(1,0.16,1,10,1,true),
-      new THREE.MeshBasicMaterial({color:0xcfe4ff,transparent:true,opacity:0.085,
-        blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide,fog:false}));
+      new THREE.MeshBasicMaterial({color:0xcfe4ff,transparent:true,opacity:0.17,
+        blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.BackSide,fog:false}));
     spotCone.visible=false; scene.add(spotCone);
     spotDisc=new THREE.Mesh(new THREE.CircleGeometry(1,14).rotateX(-Math.PI/2),
       new THREE.MeshBasicMaterial({color:0xbfe0ff,transparent:true,opacity:0.2,
@@ -295,7 +316,7 @@ function heliSpot(hx,hy,hz,tx,ty,tz,k,hit,lk){
   const dist=_spotDir.length()||1; _spotDir.divideScalar(dist);
   const vis=!dead&&dist>=0.6;
   spotCone.visible=vis; spotDisc.visible=vis&&(!hit||hit.horiz);
-  spotCone.material.opacity=0.085*k; spotDisc.material.opacity=0.2*k;
+  spotCone.material.opacity=0.17*k; spotDisc.material.opacity=0.2*k;   // ФБ53: компенсация одного слоя (было 0.085 при DoubleSide=2 слоя)
   if(vis){
     spotCone.position.set((hx+ex)/2,(hy+ey)/2,(hz+ez)/2);
     spotCone.scale.set(dist*0.161,dist,dist*0.161);
@@ -316,6 +337,12 @@ function heliSpot(hx,hy,hz,tx,ty,tz,k,hit,lk){
   }
 }
 function heliSpotHide(){
+  // ФБ52 (workflow «Оптимизация FPS»): без вертолёта вызывается каждый кадр (14:1493).
+  // Если свет уже возвращён (intensity 0, конусы спрятаны) — все записи ниже идентичны
+  // текущему состоянию. Ночью цикл фар (14:302-311) переставит intensity сам — на его
+  // записи гейт не наткнётся (пройдём дальше и по-прежнему перехватим владение).
+  const l0=headLights[1];
+  if(l0.intensity===0&&(!spotCone||!spotCone.visible)){ if(policeHeli) policeHeli.lightOwn=false; return; }
   if(spotCone){ spotCone.visible=false; spotDisc.visible=false; }
   const l=headLights[1];   // вернуть параметры фар (интенсивность поставит их цикл)
   l.angle=0.5; l.penumbra=0.55; l.distance=34; l.decay=1.4; l.intensity=0;
@@ -347,15 +374,17 @@ function playerRoofed(now){
 // (c) тонкая стена, перепрыгнутая пробой (забор 0.5 м) — segBlocked слэб-методом интервала.
 // Стекло пропускает свет (sg=true). Возвращает {x,y,z,horiz[,dead]} или null (луч чист).
 // horiz — поверхность горизонтальная (пятно ляжет); dead — сам вертолёт в геометрии.
+const _beamC=[];   // ФБ52b: скретч кандидатов floorRects для луча
 function beamBlock(hx,hy,hz,bx,by,bz){
   const N=8, span=Math.max(hy-by,0.001);
   if(blockedAt(hx,hy,hz,true)) return {dead:true,x:hx,y:hy,z:hz,horiz:false};
+  floorSeg(hx,hz,bx,bz,_beamC);   // ФБ52b (workflow «Оптимизация FPS»): раньше 8 полных сканов floorRects на кадр (8×сотни проверок); теперь один сбор кандидатов сегмента + 8 сканов по горсти
   for(let i=1;i<=N;i++){
     const t0=(i-1)/N, t1=i/N;
     const x0=hx+(bx-hx)*t0, z0=hz+(bz-hz)*t0, y0=hy+(by-hy)*t0;
     const x1=hx+(bx-hx)*t1, z1=hz+(bz-hz)*t1, y1=hy+(by-hy)*t1;
     if(y1<=by+0.02) break;
-    for(const f of floorRects){
+    for(const f of _beamC){   // ФБ52b: кандидаты сегмента (надмножество — все накрывающие отрезок плиты в нём)
       if(f.h<y1||f.h>=y0) continue;
       const tf=(hy-f.h)/span;
       if(tf<t0-1e-6||tf>t1+1e-6) continue;
@@ -424,7 +453,10 @@ function heliUpdate(dt,now){
   // луч уехал в чистое место (визуал луча roofed больше НЕ гасит — его режет beamBlock).
   // УРОК ФБ16-8: двор СТО НЕ открыт — накрыт кровлей магазина (плита 4.66, js/05
   // buildShop): луч честно обрывается в ней, «лежать во дворе» не может.
-  const hit=beamBlock(hx,hy,hz,h.bx,bgy+0.05,h.bz);
+  // ФБ52: в away beam=false — want и lkWant от hit не зависят, луч не рисуется;
+  // каскад (8 сканов floorRects + до ~20 colNear + groundY) нужен только пока гаснет
+  // конус фейда (spotK>0.02 — тот же порог, что у heliSpotHide ниже)
+  const hit=(beam||h.spotK>0.02)?beamBlock(hx,hy,hz,h.bx,bgy+0.05,h.bz):null;
   const want=(beam&&!(hit&&hit.dead))?1:0;
   if(h.spotK===undefined){ h.spotK=want; h.spotLk=want; }
   h.spotK+=(want-h.spotK)*(1-Math.exp(-10*dt));
