@@ -546,7 +546,7 @@ const _cv=new THREE.Vector3();
 function carBodyMesh(c){   // кузовной меш в bodyG: по материалу краски, иначе самый объёмный без колёс/стёкол
   if(c._bodyM) return c._bodyM;
   let best=null,bv=-1; const bx=new THREE.Box3();
-  for(const m of c.bodyG.children){ if(!m.isMesh||m.material===wheelMat||m.material===rimMat||m.material===glassMat||m.material===tailMat2||m.material===headMat2) continue;
+  for(const m of c.bodyG.children){ if(!m.isMesh||m.material===wheelMat||m.material===rimMat||m.material===glassMat||m.material===tailMat2||m.material===headMat2||m.material===c.lampMat) continue;   // ФБ53f: ламповый клон не кандидат в кузов
     if(carBodyMats.indexOf(m.material)>=0||m.material.userData.bodyFlag||m.material===copBodyMat||m.material===coupeMat){ c._bodyM=m; return m; }
     m.geometry.computeBoundingBox(); bx.copy(m.geometry.boundingBox);
     const v=(bx.max.x-bx.min.x)*(bx.max.y-bx.min.y)*(bx.max.z-bx.min.z); if(v>bv){ bv=v; best=m; } }
@@ -1229,6 +1229,12 @@ const showCar=(function(){
   scene.add(g);
   const c={g,L:M.L,wheels,wheelsM:M,bodyG:bg,doorL,doorR,horiz:true,line:Z,lane:0,dirIdx:1,spd:0,spd0:0,t:X,truck:false,player:true,showcar:true,hitRy:0,hitHl:M.L*0.5+0.3};
   cars.push(c);
+  // ФБ53f: состояние фар привязано к МАШИНЕ — оптика шоукара получает свой ламповый
+  // материал (headMat2 общий с трафиком: погасить одну машину без остальных нельзя);
+  // гейт эмиссии и хед-свечек — в цикле свечек js/14 (playerLightsOn в машине,
+  // car.lightsOn на брошенной).
+  c.lampMat=headMat2.clone();
+  g.traverse(o=>{ if(o.isMesh&&o.material===headMat2) o.material=c.lampMat; });
   return c;
 })();
 
@@ -1253,6 +1259,8 @@ function makeCoupeCar(){
            player:true,showcar:true,sport:true,hitRy:0,hitHl:M.L*0.5+0.3,carHp:100};
   cars.push(c);
   carIdxRegister(c);   // купе СТО покупают/восстанавливают после загрузки
+  c.lampMat=headMat2.clone();   // ФБ53f: как у шоукара — свой ламповый материал под гейт lightsOn
+  g.traverse(o=>{ if(o.isMesh&&o.material===headMat2) o.material=c.lampMat; });
   return c;
 }
 
