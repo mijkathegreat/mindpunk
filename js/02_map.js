@@ -429,6 +429,10 @@ function riverGroundY(x,z){
 let rivPoolMat=null;   // световые пятна фонарей набережной: opacity/visible крутит frame() (как lampPoolMat)
 function updateRiverWater(now,glE){
   const W=RIVER.water; if(!W) return;
+  // ФБ52b (workflow «Оптимизация FPS»): вдали по X от реки (~442) вода статична —
+  // амплитуда волн 0.08 не читается дальше ~300 м, а 882 вершины × setY+needsUpdate
+  // платились каждый кадр у STARHAVEN (x~758) и на западной окраине (x<142)
+  if(Math.abs(playerState.x-(RIVER_X0+RIVER_X1)*0.5)>300) return;
   for(let s=0;s<W.length;s++){
     const w=W[s], pos=w.geometry.attributes.position, bx=w.userData.bx, bz=w.userData.bz;
     for(let k=0;k<pos.count;k++)
@@ -466,7 +470,7 @@ function colEnsure(){
   }
   colBuilt=colliderRects.length;
 }
-function colInvalidate(){ colBuilt=-1; }   // in-place правка коллайдера (parkLand переставляет rec.col): длина не меняется — хеш сам не перестроится, членство в ячейках устареет (аудит-3)
+function colInvalidate(){ colBuilt=-1; if(typeof floorInvalidate==='function') floorInvalidate(); }   // ФБ52: хеш floorRects (11) не должен отставать от перестановок in-place   // in-place правка коллайдера (parkLand переставляет rec.col): длина не меняется — хеш сам не перестроится, членство в ячейках устареет (аудит-3)
 const _colA=[], _colB=[];   // два скретча: blockedAt/segBlocked не должны пересекаться с collide/blocked
 function colNear(x,z,r,out){
   colEnsure();
@@ -998,8 +1002,8 @@ function makeBuilding(x0,x1,z0,z1,centerD,exposed,district,opts){   // opts — 
     (Math.random()<0.5?cottageRoofA:cottageRoofB).push(rg);
     if(Math.random()<0.75) parapetBucket.push(mkBox(0.6,1.4,0.6,bx+R(-w/4,w/4),PLAT_H+h+rh+0.3,bz+R(-d/5,d/5),1,1,false));
     const roofTop=PLAT_H+h+rh+0.12;
-    colliderRects.push({x0:bx-w/2,z0:bz-d/2,x1:bx+w/2,z1:bz+d/2,h:roofTop});
-    floorRects.push({x0:bx-w/2,z0:bz-d/2,x1:bx+w/2,z1:bz+d/2,h:roofTop});
+    colliderRects.push({x0:bx-w/2,z0:bz-d/2,x1:bx+w/2,z1:bz+d/2,h:PLAT_H+h});   // ФБ50-5: верх коллайдера — карниз (на гребне игрок на скате запирался бы в «стену»)
+    floorRects.push({x0:bx-w/2,z0:bz-d/2,x1:bx+w/2,z1:bz+d/2,h:roofTop, g:{ax:'x',c:bx,y0:PLAT_H+h,y1:roofTop,hw:w/2}});   // ФБ50-5: двускатная крыша — скат (конёк вдоль z=d), а не плоскость на гребне
     drawBuild.push([bx-w/2,bz-d/2,w,d]);
     return;
   }
@@ -3347,10 +3351,10 @@ const walkMat = useEnv(new THREE.MeshStandardMaterial({map:walkPbrMap, normalMap
   roughnessMap:walkPbrRgh, roughness:0.9, normalScale:new THREE.Vector2(0.65,0.65)}),0.5);
 // районное покрытие (шаг 1a): та же плитка, другой оттенок — промзона (тёмный бетон),
 // старый город (тёплый булыжник), неон-ряд (фиолетовый акцент). Тёмная кровля промзоны.
-const paveIndMat=useEnv(new THREE.MeshStandardMaterial({map:walkMat.map, color:0x62666c, roughness:0.95, normalMap:walkMat.normalMap, roughnessMap:walkMat.roughnessMap, normalScale:new THREE.Vector2(0.65,0.65)}),0.5);
-const paveOldMat=useEnv(new THREE.MeshStandardMaterial({map:walkMat.map, color:0x9a7a58, roughness:0.92, normalMap:walkMat.normalMap, roughnessMap:walkMat.roughnessMap, normalScale:new THREE.Vector2(0.65,0.65)}),0.5);
-const paveEntMat=useEnv(new THREE.MeshStandardMaterial({map:walkMat.map, color:0x7c6a90, roughness:0.85, normalMap:walkMat.normalMap, roughnessMap:walkMat.roughnessMap, normalScale:new THREE.Vector2(0.65,0.65)}),0.5);
-const paveCoreMat=useEnv(new THREE.MeshStandardMaterial({map:walkMat.map, color:0x454a54, roughness:0.78, normalMap:walkMat.normalMap, roughnessMap:walkMat.roughnessMap, normalScale:new THREE.Vector2(0.65,0.65)}),0.5);   // центр: тёмный гранит делового квартала (шаг 1a)
+const paveIndMat=new THREE.MeshStandardMaterial({map:walkMat.map, color:0x62666c, roughness:0.95, normalMap:walkMat.normalMap, roughnessMap:walkMat.roughnessMap, normalScale:new THREE.Vector2(0.65,0.65)});   // ФБ53-GPU: env снят — roughness 0.78-0.95, IBL-спекуляр на каждый пиксель не читается (walkMat с env остаётся: её дождевой глянец легитимен)
+const paveOldMat=new THREE.MeshStandardMaterial({map:walkMat.map, color:0x9a7a58, roughness:0.92, normalMap:walkMat.normalMap, roughnessMap:walkMat.roughnessMap, normalScale:new THREE.Vector2(0.65,0.65)});   // ФБ53-GPU: env снят — roughness 0.78-0.95, IBL-спекуляр на каждый пиксель не читается (walkMat с env остаётся: её дождевой глянец легитимен)
+const paveEntMat=new THREE.MeshStandardMaterial({map:walkMat.map, color:0x7c6a90, roughness:0.85, normalMap:walkMat.normalMap, roughnessMap:walkMat.roughnessMap, normalScale:new THREE.Vector2(0.65,0.65)});   // ФБ53-GPU: env снят — roughness 0.78-0.95, IBL-спекуляр на каждый пиксель не читается (walkMat с env остаётся: её дождевой глянец легитимен)
+const paveCoreMat=new THREE.MeshStandardMaterial({map:walkMat.map, color:0x454a54, roughness:0.78, normalMap:walkMat.normalMap, roughnessMap:walkMat.roughnessMap, normalScale:new THREE.Vector2(0.65,0.65)});  /*ФБ53-GPU: env снят, см. патч patch_gpu53_pave_env*/   // центр: тёмный гранит делового квартала (шаг 1a)
 // волна 8 «уютный интерьер»: внутренности офиса — крашёные стены (pwg), ковролин (ocr),
 // подвесной потолок (ocl). CC0: OfficeCeiling001/Carpet016 — ambientCG, painted_wall_green —
 // производный от painted_plaster_wall (Poly Haven). Альбедо sRGB, nor/rough linear (как walkMat).
@@ -3433,6 +3437,28 @@ const redNSMat=tlLit(0xff3322), redEWMat=tlLit(0xff3322);
 
 function addMerged(geos,mat,shadow){ if(!geos.length)return null;
   const m=new THREE.Mesh(mergeGeos(geos),mat); m.castShadow=!!shadow; m.receiveShadow=true; scene.add(m); return m; }
+// ФБ53-GPU: чанковый merged — крупные мировые бакеты давали ОДИН меш с
+// bounding-сферой на весь город: frustum-отсечка r128 и теневой проход солнца
+// (ortho ±95 м, 01_core) не отсекали ничего (tris 0.98-1.67M/кадр, ФБ52).
+// Делим бакет по сетке cell (в метрах): ГЕОМЕТРИЯ ЦЕЛИКОМ в ячейку по центру
+// bbox (не гранями — швов нет), материал общий (программа одна, варианты не
+// множатся). Ячейка одна — поведение = addMerged (drawCalls не растут).
+// Возврат — первый чанк (места конверсии результат не читают).
+function addMergedChunked(geos,mat,shadow,cell){
+  if(!geos.length) return null;
+  cell=cell||150;   // ФБ53: 150 м — верх интервала 130-150 м из находки
+  const byCell={}, order=[];
+  for(const g of geos){
+    if(!g.boundingBox) g.computeBoundingBox();
+    const bb=g.boundingBox;
+    const k=Math.floor((bb.min.x+bb.max.x)/2/cell)+"_"+Math.floor((bb.min.z+bb.max.z)/2/cell);
+    if(!byCell[k]){ byCell[k]=[]; order.push(k); }
+    byCell[k].push(g);
+  }
+  let first=null;
+  for(const k of order){ const m=addMerged(byCell[k],mat,shadow); if(m&&!first) first=m; }
+  return first;
+}
 
 // ground asphalt
 let roadMat=null;   // ссылка нужна rainToggle: мокрый асфальт (глянец/темнее)
@@ -3478,35 +3504,39 @@ let roadMat=null;   // ссылка нужна rainToggle: мокрый асфа
                 [RIVER_X0,RIVER_X1,305,319],[RIVER_X0,RIVER_X1,357,371],[RIVER_X0,RIVER_X1,409,854]];
   const SUBP=[[RIVER_X1,541,-178,854],[551,854,-178,854],[541,551,-178,477],[541,551,509,854]];
   const pos=[],nor=[],uvs=[],cols=[];
+  const posS=[],norS=[],uvsS=[],colsS=[], posF=[],norF=[],uvsF=[],colsF=[];   // ФБ50-1: лица пустыни/леса — в отдельные геометрии (см. cell)
   const GO=-178, GS=7;
   function gridLines(a,b){ const ls=[a]; for(let v=GO+Math.ceil((a-GO)/GS)*GS; v<b; v+=GS) if(v>a) ls.push(v); ls.push(b); return ls; }
   function terrN(x,z){ const e=2, dx=terrainH(x+e,z)-terrainH(x-e,z), dz=terrainH(x,z+e)-terrainH(x,z-e);
     const nx=-dx/(2*e), nz=-dz/(2*e), l=Math.sqrt(nx*nx+1+nz*nz); return [nx/l,1/l,nz/l]; }
   function cell(x0,z0,x1,z1,sub){   // квад — 2 треугольника (6 вершин); sub=false — плоский coarse-кусок (y=0, белый)
-    // ФБ46-terr: террейн ПОД плитой плато STARHAVEN (x745..778 x z8..95) опущен на 0.06 —
-    // верх плиты (2.0) и terrainH (2.0) копланарны => z-fight по всему плато (фидбек
-    // «z-глюки пола, мерцает в куче мест»). ФИЗИКА terrainH НЕ тронута (groundY=2.0 — игрок
-    // на верху плиты). Условие «ВСЕ 4 угла внутри»:краевые клетки (сетка 7 м не совпадает
-    // с кромками плато) наклонены от дюн и под плитой всё равно ниже 2.0; ступенька 0.06
-    // на границе pushed/не-pushed — ПОД плитой (невидима). Нормали плоские [0,1,0].
+    // ФБ50-1: face, у которого ВСЕ 3 вершины биом-тинтовые, уходит в песочную/лесную
+    // геометрию с гладким материалом: под песочным тинтом проявлялись cracks-декали
+    // асфальтового альбедо roadMat — «щели в земле» (фидбек: рядом с заправкой).
+    // Дорожные лица (коридоры/кольцо/город) — roadMat как прежде.
     const sth=sub&&x0>=745&&x1<=778&&z0>=8&&z1<=95;
-    const cs=[[x0,z0],[x1,z0],[x1,z1],[x0,z1]], ord=[0,2,1,0,3,2];   // ФБ23: прежний обход давал нормаль -Y (крест (0,-area,0)) — террейн рендерил ИЗНАНКУ, r128 при DoubleSide переворачивал нормали вниз: солнце=0, тёмная тёплая hemi.groundColor -> «чёрный асфальт» днём
+    const cs=[[x0,z0],[x1,z0],[x1,z1],[x0,z1]], ord=[0,2,1,0,3,2];   // ФБ23: прежний обход давал нормаль -Y
+    const V=[];
     for(let oi=0;oi<6;oi++){
       const w=cs[ord[oi]], x=w[0], z=w[1], h=sth?1.94:(sub?terrainH(x,z):0), n=sth?[0,1,0]:(sub?terrN(x,z):[0,1,0]);
-      let cr=1,cg=1,cb=1;
-      // ФИКС «чёрных провалов»: тинт ГРУНТА по биому на ВСЕХ вершинах. Вырезы биом-плит
-      // под рельефом (кромки бугров, «стирания») показывали голый тёмный асфальт — на
-      // фоне песка/травы это читалось как чёрные ямы. Город (вне биомов) — белый, асфальт как был.
+      let cr=1,cg=1,cb=1, sand=false;
       const bio=biomeOf(Math.floor(x/P),Math.floor(z/P));
-      // ФИКС №3 «чёрных полос»: в дорожных коридорах плит нет — виден террейн, и биомный
-      // тинт красил дороги леса/пустыни в тёмный цвет. Дорога = асфальт (белый), как в городе;
-      // приподнятый рельеф (бугры/серпантин, h>0.15) тинтуем и в коридоре.
       const inCorr=terrainInCorridor(x,z);
       const ringCorr=Math.abs(x-468)<10;   // кольцо x=468 — асфальт с трафиком, не красим
-      const desertApp=(x>=478&&x<=525&&z>=-16&&z<=461);   // переход к пустыне: ФИКС бага 5 южный край растянут до -16 (было 18) — песочный тон сплошной до границы TERR_RECTS
-      if(((bio==='desert'||bio==='forest')&&(!inCorr||!ringCorr))||desertApp){ const tint=(bio==='forest'?tintF:tintD); cr=tint[0]; cg=tint[1]; cb=tint[2]; }
+      const desertApp=(x>=478&&x<=525&&z>=-16&&z<=461);
+      if(((bio==='desert'||bio==='forest')&&(!inCorr||!ringCorr))||desertApp){ const tint=(bio==='forest'?tintF:tintD); cr=tint[0]; cg=tint[1]; cb=tint[2]; sand=true; }
       else if(h>0.15){ const tint=(z<465?tintD:tintF); cr=tint[0]; cg=tint[1]; cb=tint[2]; }
-      pos.push(x,h,z); nor.push(n[0],n[1],n[2]); uvs.push((x+178)/1032,(854-z)/1032); cols.push(cr,cg,cb);
+      V.push([x,h,z,n,cr,cg,cb,sand,bio]);
+    }
+    for(let t2=0;t2<2;t2++){
+      const tri=V.slice(t2*3,t2*3+3);
+      const all=tri.every(v=>v[7]);
+      const A=all?(tri[0][8]==='forest'?[posF,norF,uvsF,colsF]:[posS,norS,uvsS,colsS]):[pos,nor,uvs,cols];
+      for(const v of tri){
+        A[0].push(v[0],v[1],v[2]); A[1].push(v[3][0],v[3][1],v[3][2]);
+        A[2].push((v[0]+178)/1032,(854-v[2])/1032);
+        A[3].push(all?1:v[4],all?1:v[5],all?1:v[6]);   // ФБ50-1: цвет держит материал, вершинный тинт не дублируем
+      }
     }
   }
   for(const [x0,x1,z0,z1] of pieces){
@@ -3540,6 +3570,14 @@ let roadMat=null;   // ссылка нужна rainToggle: мокрый асфа
   const m=new THREE.Mesh(geo, roadMat);
   m.receiveShadow=true; scene.add(m);
   window.__terrainMesh=m;   // проба Задания А: сверка «меш==функция» + лучи по швам
+  // ФБ50-1: песочная и лесная геометрия террейна — гладкий материал БЕЗ асфальтовой карты
+  // (cracks-декали под песочным тинтом читались «щелями в земле» рядом с ориентирами пустыни).
+  const mkTerr=(arr,col)=>{ if(!arr[0].length) return null; const g2=new THREE.BufferGeometry();
+    g2.setAttribute('position',new THREE.Float32BufferAttribute(arr[0],3)); g2.setAttribute('normal',new THREE.Float32BufferAttribute(arr[1],3));
+    g2.setAttribute('uv',new THREE.Float32BufferAttribute(arr[2],2)); g2.setAttribute('color',new THREE.Float32BufferAttribute(arr[3],3));
+    const mm=new THREE.Mesh(g2,new THREE.MeshStandardMaterial({color:col,roughness:1,vertexColors:true}));
+    mm.receiveShadow=true; scene.add(mm); return mm; };
+  window.__terrainSand=mkTerr([posS,norS,uvsS,colsS],0x232010); window.__terrainSandF=mkTerr([posF,norF,uvsF,colsF],0x46703a);   // ФБ50-1c: тон леса = тон плиты forestFloorMat
 })();
 
 // ============================================================
@@ -3877,18 +3915,18 @@ let roadMat=null;   // ссылка нужна rainToggle: мокрый асфа
   }
 })();
 
-addMerged(walkBuckets, walkMat, false);
-addMerged(paveIndBucket, paveIndMat, false);
-addMerged(paveOldBucket, paveOldMat, false);
-addMerged(paveEntBucket, paveEntMat, false);
-addMerged(paveCoreBucket, paveCoreMat, false);
-addMerged(grassBucket, grassMat, false);
-addMerged(sandBucket, sandMat, false);
-addMerged(fieldBucket, fieldMat, false);
-addMerged(forestBucket, forestFloorMat, false);
-addMerged(cactusBucket, cactusMat, true);
-addMerged(cropBucket, cropMat, true);
-addMerged(deadWoodBucket, trunkMat, true);
+addMergedChunked(walkBuckets, walkMat, false);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(paveIndBucket, paveIndMat, false);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(paveOldBucket, paveOldMat, false);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(paveEntBucket, paveEntMat, false);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(paveCoreBucket, paveCoreMat, false);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(grassBucket, grassMat, false);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(sandBucket, sandMat, false);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(fieldBucket, fieldMat, false);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(forestBucket, forestFloorMat, false);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(cactusBucket, cactusMat, true);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(cropBucket, cropMat, true);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(deadWoodBucket, trunkMat, true);  //ФБ53-GPU чанкинг 150м
 // ============================================================
 // ШАГ 4a: ЛЕС — грунтовки дорог, озеро с камышовым кольцом, тропы-плитки + слияние
 // бакетов крон/подлеска/лесной древесины. Всё статично (один раз при загрузке):
@@ -3987,7 +4025,7 @@ addMerged(deadWoodBucket, trunkMat, true);
   if((pm4=addMerged(forestWoodBucket,trunkMat,true))) pm4.userData.m4a='fwood';
 })();
 addMerged(barnBucket, barnMat, true);
-for(let b=0;b<facadeBuckets.length;b++) addMerged(facadeBuckets[b], facadeMats[b], true);
+for(let b=0;b<facadeBuckets.length;b++) addMergedChunked(facadeBuckets[b], facadeMats[b], true);  //ФБ53-GPU чанкинг 150м
 arasaka.mesh=addMerged(arasakaBucket, arasakaMat, true);
 arasaka.redMesh=addMerged(arasakaRedBucket, arasakaRedMat, false);
 // интерьеры башни (холл/шахта/пентхаус) — 2 merged-меша; DoubleSide: панели видны
@@ -3995,8 +4033,8 @@ arasaka.redMesh=addMerged(arasakaRedBucket, arasakaRedMat, false);
 const arasakaInMat=new THREE.MeshStandardMaterial({color:0x161a20,roughness:0.8,metalness:0.25,side:THREE.DoubleSide});
 arasaka.inMesh=addMerged(arasakaInBucket, arasakaInMat, false);
 arasaka.inRedMesh=addMerged(arasakaInRedBucket, arasakaRedMat, false);
-addMerged(cottageRoofA, new THREE.MeshStandardMaterial({color:0x93452f, roughness:0.95, flatShading:true}), true); // черепица
-addMerged(cottageRoofB, new THREE.MeshStandardMaterial({color:0x4d5866, roughness:0.9, flatShading:true}), true);  // сланец
+addMergedChunked(cottageRoofA, new THREE.MeshStandardMaterial({color:0x93452f, roughness:0.95, flatShading:true}), true); // черепица  //ФБ53-GPU чанкинг 150м
+addMergedChunked(cottageRoofB, new THREE.MeshStandardMaterial({color:0x4d5866, roughness:0.9, flatShading:true}), true);  // сланец  //ФБ53-GPU чанкинг 150м
 (function(){ // баннеры: западная грань главной плиты — точно на офис Mindbox (линия кварталов);
   // малый баннер на южной грани низкого крыла — виден с дороги z=208
   const b1=new THREE.Mesh(new THREE.PlaneGeometry(6,50),arasakaBannerMat);
@@ -4005,15 +4043,15 @@ addMerged(cottageRoofB, new THREE.MeshStandardMaterial({color:0x4d5866, roughnes
   b2.position.set(332.6,21.5,214.88); b2.rotation.y=Math.PI; b2.userData.noHit=true; scene.add(b2);
   arasaka.banners.push(b1,b2);
 })();
-addMerged(officeShellBucket, officeShellMat, true);
-addMerged(plasterBucket, plasterMat, true);
-addMerged(parapetBucket, roofMat, true);
-addMerged(roofIndBucket, roofIndMat, true);
-addMerged(trunkBucket, trunkMat, true);
-addMerged(leafA, leafAMat, true);
-addMerged(leafB, leafBMat, true);
-addMerged(leafC, leafCMat, true);
-addMerged(poleBucket, poleMat, true);
+addMergedChunked(officeShellBucket, officeShellMat, true);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(plasterBucket, plasterMat, true);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(parapetBucket, roofMat, true);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(roofIndBucket, roofIndMat, true);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(trunkBucket, trunkMat, true);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(leafA, leafAMat, true);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(leafB, leafBMat, true);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(leafC, leafCMat, true);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(poleBucket, poleMat, true);  //ФБ53-GPU чанкинг 150м
 addMerged(lampHeadBucket, headMat, true); // остался только от фонтана (чаша); уличные фонари теперь из CC0-модели
 let lampPoleMesh=addMerged(lampPoleBucket, poleMat, true);
 let lampTrimMesh=addMerged(lampTrimBucket, lampTrimMat, false);
@@ -4166,12 +4204,12 @@ addMerged(billFrontBucket,billMat,false);
 addMerged(billBackBucket,shopBandMat,false);
 for(let i=0;i<3;i++) addMerged(awnBuckets[i],awnMats[i],true);
 neonBuckets.forEach((b,i)=>{ if(b.length) addMerged(b,neonMats[i],false); });
-addMerged(propDarkBucket,darkTLMat,true);
-addMerged(propGlassBucket,propGlassMat,false);
-addMerged(propWoodBucket,propWoodMat,true);
-addMerged(propStoneBucket,stoneMat,true);
-addMerged(propLeafBucket,leafAMat,true);
-addMerged(propLitBucket,propLitMat,false);
+addMergedChunked(propDarkBucket,darkTLMat,true);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(propGlassBucket,propGlassMat,false);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(propWoodBucket,propWoodMat,true);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(propStoneBucket,stoneMat,true);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(propLeafBucket,leafAMat,true);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(propLitBucket,propLitMat,false);  //ФБ53-GPU чанкинг 150м
 addMerged(kioskAwnBucket,kioskAwnMat,false);   // ФБ37: козырьки киосков
 addMerged(yardRustBucket,yardRustMat,true);      // шаг 1c: дворы — ржавый металл/сталь
 addMerged(yardSteelBucket,yardSteelMat,true);
