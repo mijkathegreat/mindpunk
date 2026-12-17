@@ -316,15 +316,20 @@ function boxUV(g,w,h,d){ const T=2.0, F=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
   // неоновые полосы под потолком большого зала (MeshBasic: свет рисует себя сам,
   // тонмаппинг выключен — иначе ACES превращал «клубную розу» в грязь)
   clubNeonMat=new THREE.MeshBasicMaterial({color:0xff2fa0,toneMapped:false});
-  // Мерцающий неон — ОТДЕЛЬНЫЕ меши (п.16): clubNeonMat пульсирует от баса (14_main), боксы вне бакетов
-  for(const nz of [182.5,186,189.5]){ const s=new THREE.Mesh(new THREE.BoxGeometry(20,0.14,0.34),clubNeonMat); s.position.set(233,Y+6.45,nz); s.castShadow=false; s.receiveShadow=false; scene.add(s); }
-  for(const nx of [222.4,243.6]){ const s=new THREE.Mesh(new THREE.BoxGeometry(0.34,0.14,6.6),clubNeonMat); s.position.set(nx,Y+6.45,186); s.castShadow=false; s.receiveShadow=false; scene.add(s); }
+  // ФБ53NEON (GPU-workflow): было 9 отдельных мешей (п.16) — а пульс живёт НА clubNeonMat
+  // (14_main clubNeonMat.color.setRGB): собираем весь статичный неон клуба (полосы зала,
+  // фасадные полосы, кромка крыши, грили динамиков, кромка танцпола) в ОДИН merged-меш
+  // на том же clubNeonMat: минус 8 вызовов отрисовки, когда клуб во фрустуме. Статичны и
+  // без теней все — вид идентичен. Входы после mergeGeos не переиспользовать (контракт диспоза).
+  const neonGeos=[];
+  for(const nz of [182.5,186,189.5]) neonGeos.push(new THREE.BoxGeometry(20,0.14,0.34).translate(233,Y+6.45,nz));
+  for(const nx of [222.4,243.6]) neonGeos.push(new THREE.BoxGeometry(0.34,0.14,6.6).translate(nx,Y+6.45,186));
   // фасадные неон-полосы (ревью: восточная/южная стены были голым листом) — один merged меш
   {
     const vg=[];
     for(const vz of [172,180,188]) vg.push(new THREE.BoxGeometry(0.06,4.4,0.3).translate(X1+T+0.02,Y+2.5,vz));   // лицо стены x=X1+T: в толще не видна
     for(const vx of [226,233,240]) vg.push(new THREE.BoxGeometry(0.3,4.4,0.06).translate(vx,Y+2.5,Z0-T-0.02));
-    const vm=new THREE.Mesh(mergeGeos(vg),clubNeonMat); vm.castShadow=false; scene.add(vm);
+    for(const g of vg) neonGeos.push(g);   // ФБ53NEON: фасадные неон-полосы — в общий неон-меш
     const pl=[];   // тёмный цоколь: фасад не «парит» над тротуаром
     pl.push(new THREE.BoxGeometry(X1-X0+0.1,0.55,0.1).translate((X0+X1)/2,Y+0.275,Z0-T-0.03));
     pl.push(new THREE.BoxGeometry(0.1,0.55,Z1-Z0+0.1).translate(X1+T+0.03,Y+0.275,(Z0+Z1)/2));
@@ -335,7 +340,7 @@ function boxUV(g,w,h,d){ const T=2.0, F=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
     rb.push(new THREE.BoxGeometry(0.14,0.16,Z1-Z0+2*T).translate(X0-T+0.1,Y+H+0.46,(Z0+Z1)/2));
     rb.push(new THREE.BoxGeometry(X1-X0+2*T,0.16,0.14).translate((X0+X1)/2,Y+H+0.46,Z1+T-0.1));
     rb.push(new THREE.BoxGeometry(X1-X0+2*T,0.16,0.14).translate((X0+X1)/2,Y+H+0.46,Z0-T+0.1));
-    const rm=new THREE.Mesh(mergeGeos(rb),clubNeonMat); rm.castShadow=false; scene.add(rm);
+    for(const g of rb) neonGeos.push(g);   // ФБ53NEON: неон-кромка крыши — в общий неон-меш
     // светящиеся постеры-афиши на восточном и южном фасадах (клуб без окон был
     // глухой стеной темней соседей): неон на тёмном, toneMapped:false
     const mkPoster=(tx,x,y,z,ry)=>{
@@ -384,22 +389,25 @@ function boxUV(g,w,h,d){ const T=2.0, F=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
     pool.userData.noHit=true; pool.receiveShadow=false; scene.add(pool);
   }
   // вывеска: прозрачный фон + двойная отрисовка неона + без тонмаппинга
-  // канвас 2048x512 — под пропорцию плоскости 9x2.2, иначе текст «сплющен»
-  // и обрезан по краям
-  const cCan=document.createElement('canvas'); cCan.width=2048; cCan.height=512;
+  // ФБ53SIGN (GPU-workflow): канвас 1024x256 вместо 2048x512 — плоскость 9x2.2 с 15-30 м
+  // даёт ~100 экранных px, было 4-15-кратное перепотребление (~5.6 МиБ VRAM с mips на
+  // вывеску и двойная загрузка на старте). Пропорция 4:1 сохранена — иначе текст «сплющен
+  // и обрезан по краям» (от того старый размер и защищал); шрифты/координаты/тени
+  // масштабированы ровно вдвое. Прецедент читаемости: вывеска тюрьмы 1024x256 (04).
+  const cCan=document.createElement('canvas'); cCan.width=1024; cCan.height=256;
   const sx2=cCan.getContext('2d');
-  sx2.clearRect(0,0,2048,512);
+  sx2.clearRect(0,0,1024,256);
   sx2.textAlign='center'; sx2.textBaseline='middle';
   sx2.shadowColor='#ff2ba0';
   sx2.fillStyle='#ffd9ee';
-  sx2.font='bold 176px Arial';
-  sx2.shadowBlur=44; sx2.fillText('GOLD DUST',1024,180);
-  sx2.shadowBlur=22; sx2.fillText('GOLD DUST',1024,180);
-  sx2.font='bold 92px Arial';
-  sx2.shadowBlur=28; sx2.fillText('STRIP · CASINO',1024,400);
-  sx2.shadowBlur=12; sx2.fillText('STRIP · CASINO',1024,400);
+  sx2.font='bold 88px Arial';
+  sx2.shadowBlur=22; sx2.fillText('GOLD DUST',512,90);
+  sx2.shadowBlur=11; sx2.fillText('GOLD DUST',512,90);
+  sx2.font='bold 46px Arial';
+  sx2.shadowBlur=14; sx2.fillText('STRIP · CASINO',512,200);
+  sx2.shadowBlur=6; sx2.fillText('STRIP · CASINO',512,200);
   const cTx=new THREE.CanvasTexture(cCan);
-  cTx.anisotropy=renderer.capabilities.getMaxAnisotropy();
+  cTx.anisotropy=ANISO;   // ФБ53SIGN: конвенция проекта (01_core ANISO=min(8,max)), вывески её обходили
   const sign=new THREE.Mesh(new THREE.PlaneGeometry(9,2.2),new THREE.MeshBasicMaterial({map:cTx,transparent:true,toneMapped:false}));
   sign.position.set(233,Y+6.3,Z1+T+0.08); scene.add(sign);
   // ФБ29: «живее» клуб. СВЕТОВ НЕ добавлено: кромка пола и динамики на clubNeonMat
@@ -442,7 +450,7 @@ function boxUV(g,w,h,d){ const T=2.0, F=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
       spG.push(mkBox(0.62,0.62,0.04,sx0,Y+0.7,178.2,1,1,false));
     }
     addMerged(spB,darkMat,true);
-    const spGM=new THREE.Mesh(mergeGeos(spG),clubNeonMat); spGM.castShadow=false; scene.add(spGM);
+    for(const g of spG) neonGeos.push(g);   // ФБ53NEON: грили динамиков — в общий неон-меш
     colliderRects.push({x0:227.7,z0:177.4,x1:228.7,z1:178.2,h:Y+1.9});
     colliderRects.push({x0:237.3,z0:177.4,x1:238.3,z1:178.2,h:Y+1.9});
     // зеркальный шар: шток в потолок + гранёный шар (flatShading — иначе вращение не видно)
@@ -453,7 +461,10 @@ function boxUV(g,w,h,d){ const T=2.0, F=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
     // пульсирующая кромка танцпола (clubNeonMat — бас уже двигает яркость в 14_main)
     const feB=[mkBox(7.6,0.1,0.22,233,Y+0.05,181.3,1,1,false), mkBox(7.6,0.1,0.22,233,Y+0.05,188.7,1,1,false),
       mkBox(0.22,0.1,7.6,229.3,Y+0.05,185,1,1,false), mkBox(0.22,0.1,7.6,236.7,Y+0.05,185,1,1,false)];
-    const feM=new THREE.Mesh(mergeGeos(feB),clubNeonMat); feM.castShadow=false; scene.add(feM);
+    for(const g of feB) neonGeos.push(g);   // ФБ53NEON: кромка танцпола — в общий неон-меш
+    // ФБ53NEON: все неон-геометрии клуба собраны — один меш на все (9 мешей -> 1);
+    // mergeGeos диспозит входы сам, переиспользования входов нет (контракт 01_core)
+    const neonM=new THREE.Mesh(mergeGeos(neonGeos),clubNeonMat); neonM.castShadow=false; neonM.receiveShadow=false; scene.add(neonM);
     // ковролин у входа (на плите 0.16; розовая лужа pool лежит выше ковра — аддитив)
     const carpM=new THREE.Mesh(mkBox(4.6,0.04,6.4,233,Y+0.02,198.4,1,1,false),
       new THREE.MeshStandardMaterial({color:0x5a1220,roughness:0.95}));
@@ -564,18 +575,19 @@ function boxUV(g,w,h,d){ const T=2.0, F=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
     g.position.set(181,PLAT_H,170); g.rotation.y=0;
     peds.push({g,parts,x0:181,x1:181,z0:170,z1:170,per:1,s:0,spd:0,phase:Math.random()*9,down:0,fall:0,y:PLAT_H,idle:true,vis:true,sh:true}); }
   // свет убран (см. комментарий в клубе): магазин освещён эмиссией вывески и витрины
-  // вывеска: канвас 2048x512 под пропорцию плоскости 8x1.8
-  const sCan=document.createElement('canvas'); sCan.width=2048; sCan.height=512;
+  // ФБ53SIGN: канвас 1024x256 под пропорцию плоскости 8x1.8 (было 2048x512 — ~5.6 МиБ VRAM
+  // при ~100 экраных px; шрифты/координаты/тени масштаб ровно вдвое, анизотропия — конвенция ANISO)
+  const sCan=document.createElement('canvas'); sCan.width=1024; sCan.height=256;
   const sx2=sCan.getContext('2d');
-  sx2.clearRect(0,0,2048,512);
+  sx2.clearRect(0,0,1024,256);
   sx2.textAlign='center'; sx2.textBaseline='middle';
   sx2.shadowColor='#39ff70';
   sx2.fillStyle='#eaffea';
-  sx2.font='bold 200px Arial';
-  sx2.shadowBlur=44; sx2.fillText('GUNS 24/7',1024,256);
-  sx2.shadowBlur=22; sx2.fillText('GUNS 24/7',1024,256);
+  sx2.font='bold 100px Arial';
+  sx2.shadowBlur=22; sx2.fillText('GUNS 24/7',512,128);
+  sx2.shadowBlur=11; sx2.fillText('GUNS 24/7',512,128);
   const sTx=new THREE.CanvasTexture(sCan);
-  sTx.anisotropy=renderer.capabilities.getMaxAnisotropy();
+  sTx.anisotropy=ANISO;   // ФБ53SIGN
   const sign=new THREE.Mesh(new THREE.PlaneGeometry(8,1.8),new THREE.MeshBasicMaterial({map:sTx,transparent:true,toneMapped:false}));
   sign.position.set(181,Y+3.4,Z1+T+0.08); scene.add(sign);
   // П.16: по одному merged-мешу на бакет (castShadow=true как у всех структурных боксов)
@@ -589,26 +601,52 @@ const cashMat=(function(){ const S=64; const [c,x]=cv(S);
   x.strokeStyle='#39ff70'; x.lineWidth=3; x.beginPath(); x.arc(32,32,27,0,7); x.stroke();
   x.fillStyle='#39ff70'; x.font='bold 38px Arial'; x.textAlign='center'; x.textBaseline='middle'; x.fillText('$',32,34);
   return new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(c),transparent:true,side:THREE.DoubleSide}); })();
+const cashGeo=new THREE.PlaneGeometry(0.55,0.55);   // ФБ52b (workflow «Оптимизация FPS»): общая геометрия купюр (образец stashGeo 06:16); ПРИ утилизации НЕ диспозить
+// ФБ53CASH (GPU-workflow): было new Mesh на каждую купюру = вызов отрисовки + слот
+// прозрачной сортировки на живую купюру (пик: 16 пачек инкассатора сразу (07:619) плюс
+// трупы killPed; ev-пачки лежат по 80 с) -> ОДИН InstancedMesh-пул (приём propInst 02).
+// Контракт js/07 не тронут: записи живут в cash[], cash[length-1] после dropCash — свежая
+// (07:619 навешивает .ev), обход q.ev (07:630) считает по записям. Общие cashGeo/cashMat
+// ПРИ утилизации НЕ диспозить (урок CAR_SHARED_GEO). Фаза покачания — В записи: в пуле
+// индекс после swap-remove плывёт (была привязана к индексу массива). noHit — по уроку
+// propInst (02:4475): инстанс-пул без флага каждый выстрел платил бы рейкастом по слотам
+// (раньше динамические купюры в smallTargets не попадали — список строится на старте
+// (10:587) до первой купюры; noHit сохраняет то же поведение и для пула).
+const CASH_CAP=96;   // запас поверх пачки события + трупов; при переполнении вытесняем старейшую
+const cashInst=new THREE.InstancedMesh(cashGeo,cashMat,CASH_CAP);
+cashInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+cashInst.frustumCulled=false; cashInst.castShadow=false; cashInst.receiveShadow=false; cashInst.userData.noHit=true;
+cashInst.count=0;
+scene.add(cashInst);
+let cashSeq=0;
+const _cashM4=new THREE.Matrix4(),_cashQ=new THREE.Quaternion(),_cashE=new THREE.Euler(0,0,0,'YXZ'),_cashPv=new THREE.Vector3(),_cashS1=new THREE.Vector3(1,1,1);
+function cashRemoveAt(i){ const last=cash.pop(); if(i<cash.length) cash[i]=last; }   // ФБ53CASH: swap-remove, слот = индекс массива
 function dropCash(x,z,val,y){
-  const m=new THREE.Mesh(new THREE.PlaneGeometry(0.55,0.55),cashMat);
-  m.position.set(x,(y!==undefined?y:PLAT_H)+0.55,z); scene.add(m);
-  cash.push({m,val,t:0});
+  if(cash.length>=CASH_CAP){   // переполнение: вытесняем самую старую (обычно уже подобранная)
+    let wi=0,wt=-1; for(let i=0;i<cash.length;i++){ if(cash[i].t>wt){ wt=cash[i].t; wi=i; } }
+    cashRemoveAt(wi);
+  }
+  cash.push({x,z,y:(y!==undefined?y:PLAT_H)+0.55,ry:0,val,t:0,ph:(cashSeq++)*1.7});   // последняя запись = свежая (контракт 07:619)
 }
 function updateCash(dt,now){
   if(casinoRoulette) casinoRoulette.rotation.y+=dt*0.5;   // п.17: рулетка крутится на месте (геометрия отцентрована, позиция на меше)
   if(clubMirror) clubMirror.rotation.y+=dt*0.9;   // ФБ29: зеркальный шар над танцполом
   if(AMB.bar){ const k=Math.floor(now*0.004)%2; AMB.bar[0].visible=(k===0); AMB.bar[1].visible=(k!==0); }   // ФБ29: мигалка скорой поочерёдно
   for(let i=cash.length-1;i>=0;i--){
-    const c=cash[i]; c.t+=dt;
-    c.m.rotation.y+=2.4*dt;
-    c.m.position.y+=Math.sin(now*0.004+i*1.7)*0.12*dt;
-    const dx=playerState.x-c.m.position.x, dz=playerState.z-c.m.position.z, dy=playerState.y-c.m.position.y;
+    const c=cash[i]; c.t+=dt; c.ry+=2.4*dt;
+    c.y+=Math.sin(now*0.004+c.ph)*0.12*dt;   // ФБ53CASH: фаза в записи, не в индексе
+    const dx=playerState.x-c.x, dz=playerState.z-c.z, dy=playerState.y-c.y;
     if(dx*dx+dz*dz<1.7 && Math.abs(dy)<2.2){
       money+=c.val; updateMoneyHUD(); coinSound();
       if(c.ev){ c.ev=false; if(EVENTS.loot){ EVENTS.loot.got++; EVENTS.loot.sum+=c.val; } }   // пачка из события: HUD считает
-      scene.remove(c.m); c.m.geometry.dispose(); cash.splice(i,1); continue;
+      cashRemoveAt(i); continue;   // ФБ53CASH: cashGeo/cashMat общие — не диспозить
     }
-    if(c.t>(c.ev?80:30)){ scene.remove(c.m); c.m.geometry.dispose(); cash.splice(i,1); }   // куш из инкассатора лежит дольше
+    if(c.t>(c.ev?80:30)) cashRemoveAt(i);   // куш из инкассатора лежит дольше; ФБ53CASH: общее не диспозить
+  }
+  cashInst.count=cash.length;
+  if(cash.length){   // «дешевле не писать»: в пустоту матрицы и needsUpdate не трогаем (писатель матриц один — updateCash)
+    for(let i=0;i<cash.length;i++){ const c=cash[i]; _cashPv.set(c.x,c.y,c.z); _cashE.set(0,c.ry,0); _cashQ.setFromEuler(_cashE); _cashM4.compose(_cashPv,_cashQ,_cashS1); cashInst.setMatrixAt(i,_cashM4); }
+    cashInst.instanceMatrix.needsUpdate=true;
   }
 }
 
@@ -789,6 +827,7 @@ function initAudio(){ try{
   loops={e1,e2,e3,roll,rasp,nitroO,ilfoG,rot,chopG,turb,wh1,wh2,vibG,jet,skid,el1,el2,horn1,horn2,t1,t2};
 }catch(e){} }
 function _lp(p,v,tc){ try{ p.setTargetAtTime(v,actx.currentTime,tc); }catch(e){} }
+let loopsIdle=false;   // ФБ52: последний кадр был «всё нули» — см. гейт в начале updateLoops
 function updateLoops(){
   if(!loops||!actx||actx.state!=='running') return;
   const heli=driving&&driving.type==='heli', car=driving&&!heli;
@@ -801,6 +840,25 @@ function updateLoops(){
   const nitroOn=car&&car.nitro&&(keys['ShiftLeft']||keys['ShiftRight'])&&gas;
   const gear=Math.min(4,Math.floor(sv/9)), gph=(sv%9)/9;
   const ef=55+gph*90+gear*28+gas*60+(nitroOn?40:0)+sv*1.5;
+  // ФБ52 (workflow «Оптимизация FPS»): в полной тишине (пешком, ни вертолёта/
+  // джетпака/лифта/гудка, рядом нет едущей машины) ВСЕ ~30 целей кадра — те же нули, что
+  // писались вчера: ~1800 бессмысленных setTargetAtTime/с. Цели (jetOn/elOn/чужой мотор)
+  // подняты сюда — это и гейт пробуждения, и они же записываются ниже без изменений.
+  // В холостом кадре громкости всех голосов 0 => частоты не слышны, их пропуск безопасен.
+  const jetOn=!driving&&jetpack&&keys['Space'];   // ФБ52: поднят из середины функции
+  const elOn=(ELEV.moving()&&ELEV.playerIn())||(AELEV.moving()&&AELEV.playerIn());   // ФБ52: поднят из середины функции
+  const psx=playerState.x, psz=playerState.z;   // ФБ52: скан чужого мотора поднят из хвоста функции
+  let tcar=null, td=1e9;
+  for(const c of cars){
+    if(c.dead||c.player) continue;
+    const s2=Math.abs(c.spd||0); if(s2<2.5) continue;
+    const dx=c.g.position.x-psx, dz=c.g.position.z-psz, d2=dx*dx+dz*dz;
+    if(d2<td){ td=d2; tcar=s2; }
+  }
+  const tv=(tcar!==null&&td<1225)?CL(1-Math.sqrt(td)/35,0,1):0;
+  const tf=62+(tcar||0)*6.2;
+  const idleAll=!car&&!heli&&!jetOn&&!elOn&&!hornOn&&tv===0;
+  if(idleAll&&loopsIdle) return;   // ФБ52: второй подряд нулевой кадр — не пишем ничего
   _lp(loops.e1.o.frequency,ef,0.05); _lp(loops.e2.o.frequency,ef*2.03,0.05); _lp(loops.e3.o.frequency,ef*3.02,0.05);
   _lp(loops.e1.g.gain,car?CL(0.042+gas*0.02+sv*0.0032+(nitroOn?0.012:0),0,0.16):0,0.06);
   _lp(loops.e2.g.gain,car?CL(0.026+gas*0.012+sv*0.0022,0,0.11):0,0.06);
@@ -824,30 +882,18 @@ function updateLoops(){
   _lp(loops.wh2.g.gain,heli?0.008:0,0.25);
   _lp(loops.vibG.gain,heli?24:0,0.25);
   // джетпак: идёт тяга — шипит
-  const jetOn=!driving&&jetpack&&keys['Space'];
-  _lp(loops.jet.g.gain,jetOn?0.12:0,0.05);
+  _lp(loops.jet.g.gain,jetOn?0.12:0,0.05);   // ФБ52: jetOn считается в начале функции
   // лифт: гул редуктора, только пока кабина везёт тебя (общий на оба лифта — новые узлы не нужны)
-  const elOn=(ELEV.moving()&&ELEV.playerIn())||(AELEV.moving()&&AELEV.playerIn());
-  _lp(loops.el1.g.gain,elOn?0.04:0,0.12);
+  _lp(loops.el1.g.gain,elOn?0.04:0,0.12);   // ФБ52: elOn считается в начале функции
   _lp(loops.el2.g.gain,elOn?0.028:0,0.12);
   // гудок: держишь H (или кнопку) — сигналит
   _lp(loops.horn1.g.gain,hornOn?0.085:0,0.012);
   _lp(loops.horn2.g.gain,hornOn?0.06:0,0.012);
-  // чужой мотор: ближайшая едущая (spd>2.5) машина в 35 м; тон по её скорости,
-  // громкость спадает с дистанцией (~15% от своего двигателя в упор)
-  const psx=playerState.x, psz=playerState.z;
-  let tcar=null, td=1e9;
-  for(const c of cars){
-    if(c.dead||c.player) continue;
-    const s2=Math.abs(c.spd||0); if(s2<2.5) continue;
-    const dx=c.g.position.x-psx, dz=c.g.position.z-psz, d2=dx*dx+dz*dz;
-    if(d2<td){ td=d2; tcar=s2; }
-  }
-  const tv=(tcar!==null&&td<1225)?CL(1-Math.sqrt(td)/35,0,1):0;
-  const tf=62+(tcar||0)*6.2;
+  // чужой мотор (ФБ52: скан и цели tcar/tv/tf подняты в начало функции — там же гейт)
   _lp(loops.t1.o.frequency,tf,0.08); _lp(loops.t2.o.frequency,tf*2.02,0.08);
   _lp(loops.t1.g.gain,tv*0.028,0.1);
   _lp(loops.t2.g.gain,tv*0.012,0.1);
+  loopsIdle=idleAll;   // ФБ52: запомнить, был ли кадр холостым
 }
 let hornOn=false;
 function hornSet(on){   // гудок — только в машине; ближних педов «пугаем» (замер на месте)
