@@ -143,13 +143,13 @@ const missionZoneMesh=(function(){
 // (инвариант CAR_SHARED_GEO, 03:212). paintCar этот материал не матчит (нет bodyFlag) — клон не появляется.
 const PHOENIX_MAT=new THREE.MeshStandardMaterial({color:0xd8b23a,metalness:0.7,roughness:0.24,emissive:0x3a2600,emissiveIntensity:0.6,normalMap:grungeNrm,normalScale:new THREE.Vector2(0.3,0.3)});   // FB45-livery: БЕЗ атласа — чистый цвет краски (ливрея кита = «блямба» на личных машинах)
 const PHOENIX_BEACON_GEO=new THREE.CylinderGeometry(0.4,0.4,26,8,1,true);
-const PHOENIX_BEACON_MAT=new THREE.MeshBasicMaterial({color:0xffd24a,transparent:true,opacity:0.28,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});
+const PHOENIX_BEACON_MAT=new THREE.MeshBasicMaterial({color:0xffd24a,transparent:true,opacity:0.56,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.FrontSide}); // ФБ53-GPU: полая трубка при depthWrite:false и DoubleSide бленлит обе стенки в один пиксель (2x фрагментов); FrontSide(внешняя грань)+двойной opacity = та же аддитивная плотность вдвое дешевле. toneMapped здесь (в отличие от курьера/такси) не меняет счёт: тонмаппинг — до умножения на альфу
 function spawnMissionCar(x,z){
   const M=CAR_MODELS.race;   // KITBACK: «Феникс» на форме race-кузова кита
   const g=new THREE.Group();
   const spMat=PHOENIX_MAT;
   carModelAdd(M,g,spMat);
-  const wheels=carWheelsFrom(M,g);
+  const wheels=(WHEELS_PROC?procWheelsFrom:carWheelsFrom)(M,g);   // FB51C: дефолт-гейт процедурных колёс (был прямой вызов кита в обход WHEELS_PROC)
   // ФБ49-2: КОНУСОВ У МАШИНЫ ИГРОКА БОЛЬШЕ НЕТ («Феникс» — машина игрока):
   // аддитивные beam-меши убраны — свет только реальным SpotLight (headLights[0],
   // форс в 14_main) + эмиссия оптики.
@@ -159,7 +159,7 @@ function spawnMissionCar(x,z){
   g.position.set(x,0,z);
   scene.add(g);
   const {bg,doorL,doorR}=tuneCarBody(g,-0.425,spMat,M.side+0.03);
-  const c={g,horiz:true,line:z,lane:0,dirIdx:1,spd:0,t:x,L:M.L,truck:false,wheels,bodyG:bg,doorL,doorR,player:true,mission:true,hitRy:0,hitHl:M.L*0.5+0.3,beacon};
+  const c={g,horiz:true,line:z,lane:0,dirIdx:1,spd:0,t:x,L:M.L,truck:false,wheels,wheelsM:M,bodyG:bg,doorL,doorR,player:true,mission:true,hitRy:0,hitHl:M.L*0.5+0.3,beacon};
   vehReset(c,Math.PI/2); // смотрит вдоль +X (как у трафика с rotY=0) — готово к vehStep
   cars.push(c);
   carIdxRegister(c);   // миссионная «Феникс» — тоже мишень (хоть и берём только целой)
@@ -227,8 +227,8 @@ const crunBox=(function(){
 })();
 const crunBeacon=(function(){   // циановый столб над точкой сдачи: виден издалека
   const m=new THREE.Mesh(new THREE.CylinderGeometry(0.5,0.5,10,8,1,true),
-    new THREE.MeshBasicMaterial({color:0x2fd8c8,transparent:true,opacity:0.22,
-      blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide,toneMapped:false}));
+    new THREE.MeshBasicMaterial({color:0x2fd8c8,transparent:true,opacity:0.44,
+      blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.FrontSide,toneMapped:false})); // ФБ53-GPU: FrontSide+двойной opacity — см. PHOENIX_BEACON_MAT
   m.visible=false; scene.add(m); return m;
 })();
 function crunNearPick(){
@@ -314,8 +314,8 @@ const TAXI_DROPS=[[300,209],[181,199],[294,209],[52,416],[416,416],[332,252],[52
 const taxihudEl=document.getElementById('taxihud');
 const TAXI_BEACON=(function(){   // янтарный столб над точкой высадки — как у курьера, другой цвет
   const m=new THREE.Mesh(new THREE.CylinderGeometry(0.5,0.5,10,8,1,true),
-    new THREE.MeshBasicMaterial({color:0xffb24a,transparent:true,opacity:0.24,
-      blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide,toneMapped:false}));
+    new THREE.MeshBasicMaterial({color:0xffb24a,transparent:true,opacity:0.48,
+      blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.FrontSide,toneMapped:false})); // ФБ53-GPU: FrontSide+двойной opacity — см. PHOENIX_BEACON_MAT
   m.visible=false; scene.add(m); return m;
 })();
 function taxiInteract(){
@@ -439,10 +439,10 @@ function makeRacer(colorIdx){
   const M=CAR_MODELS.race;   // KITBACK: соперники на форме race-кузова кита
   const g=new THREE.Group();
   carModelAdd(M,g,carBodyMats[colorIdx]);
-  const wheels=carWheelsFrom(M,g);
+  const wheels=(WHEELS_PROC?procWheelsFrom:carWheelsFrom)(M,g);   // FB51C: дефолт-гейт процедурных колёс (был прямой вызов кита в обход WHEELS_PROC)
   const {bg,doorL,doorR}=tuneCarBody(g,-0.425,carBodyMats[colorIdx],M.side+0.03);
   g.visible=false; scene.add(g);
-  return {g,L:M.L,wheels,bodyG:bg,doorL,doorR,racer:true,truck:false};
+  return {g,L:M.L,wheels,wheelsM:M,bodyG:bg,doorL,doorR,racer:true,truck:false};   // FB51C: wheelsM — стартовый болид состоит в cars, без поля тумблер K его молча пропускал
 }
 race.rivals=[makeRacer(1),makeRacer(4),makeRacer(7)]; // blue, yellow, orange (CAR_COLORS[7]=0xd35400; purple is index 6)
 (function(){
