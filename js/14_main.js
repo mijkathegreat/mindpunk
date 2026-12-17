@@ -99,6 +99,8 @@ const KNOCK_PROP={knock:knockProp,brake:0.93,push:0.12,relMin:1.0,relD:0.35,spin
 function hideCarGlows(ci){ for(let k=0;k<2;k++){ headGlowPos[(ci*2+k)*3+1]=-100; tailGlowPos[(ci*2+k)*3+1]=-100; } }
 
 let hudClkMq=-1, hudClkHh=-1;   // ФБ52: гейт пересбора строки часов (fmtClock квантует минуты)
+let qLowN=0, qHiN=0;   // ФБ53g: подряд окна fps для гистерезиса лестницы качества
+window.__qLog=[];   // ФБ53g: лог шагов качества (фриз-корреляция)
 const _laneB=new Map();   // ФБ52b: вёдра полос для «паровозика» (пересобирается в кадре)
 const PEDG=16, _PEDGW=Math.ceil((MAXX-MINX+80)/PEDG), _PEDGH=Math.ceil((MAXZ-MINZ+80)/PEDG);
 const _pedGrid=(function(){ const a=new Array(_PEDGW*_PEDGH); for(let i=0;i<a.length;i++)a[i]=[]; return a; })();   // ФБ52b: сетка видимых педов для дав machines
@@ -119,8 +121,17 @@ function frame(){
         '\npeds near '+activePeds.length+'   shadow 2048->'+sun.shadow.mapSize.x+
         '\ngeoms '+ri.memory.geometries+'   tex '+ri.memory.textures; }
     if(!WARM.on&&now>qHoldUntil){   // ФБ48-3: прогревочные кадры (медленные) адаптивное качество не роняют
-      if(f<40 && qLevel<Q_STEPS.length-1){ qLevel++; applyQuality(); qHoldUntil=now+7000; }
-      else if(f>=58 && qLevel>0){ qLevel--; applyQuality(); qHoldUntil=now+20000; }
+      // ФБ53g (фризы первой ночи): гистерезис — провал после ДВУХ подряд окон <40 (одиночный
+      // провал ночью = туман/толпа, не деградация GPU), hold 7 с; подъём после ТРЁХ >=58,
+      // hold 20 с (ФБ53h: таймеры вернули — 12/30 были слишком медленными). Раньше каскад шагов каждые 7 с на первой ночи сессии = серия реаллокаций
+      // холста+теней = дикий фриз; вторая ночь молчала (q на дне), утро = шаг подъёма.
+      if(f<40 && qLevel<Q_STEPS.length-1){ qLowN++; qHiN=0;
+        if(qLowN>=2){ qLowN=0; qLevel++; applyQuality(); qHoldUntil=now+7000;   // ФБ53h: 7 с, как до ФБ53g
+          if(window.__qLog) window.__qLog.push({a:'drop',f:f,q:qLevel}); } }
+      else if(f>=58 && qLevel>0){ qHiN++; qLowN=0;
+        if(qHiN>=3){ qHiN=0; qLevel--; applyQuality(); qHoldUntil=now+20000;   // ФБ53h: 20 с, как до ФБ53g
+          if(window.__qLog) window.__qLog.push({a:'rise',f:f,q:qLevel}); } }
+      else { qLowN=0; qHiN=0; }
     }
   }
   // сюжетное время: пока STORY ведёт хронометраж (закат Джонни / луна / ночь / рассвет),
@@ -1157,12 +1168,22 @@ function frame(){
     const fx2=Math.cos(ry)*hl, fz2=-Math.sin(ry)*hl;
     const zx=Math.sin(ry), zz=Math.cos(ry);
     c.hitRy=ry; c.hitHl=hl;
-    for(let k=0;k<2;k++){
-      const off=c.bike?(k===0?0.12:-0.12):(k===0?0.55:-0.55);   // у байка фара/стоп узкие (п.11)
-      const gx=c.g.position.x+fx2+zx*off, gz=c.g.position.z+fz2+zz*off;
-      headGlowPos[(ci*2+k)*3]=gx; headGlowPos[(ci*2+k)*3+1]=0.85; headGlowPos[(ci*2+k)*3+2]=gz;
-      const bxp=c.g.position.x-fx2*0.98+zx*off*0.9, bzp=c.g.position.z-fz2*0.98+zz*off*0.9;
-      tailGlowPos[(ci*2+k)*3]=bxp; tailGlowPos[(ci*2+k)*3+1]=0.9; tailGlowPos[(ci*2+k)*3+2]=bzp;
+    // ФБ53f (баг «выключил у шоукара фары и вылез — они всё равно светятся»): состояние
+    // фар машины игрока привязано к МАШИНЕ — в машине гейт по playerLightsOn (тумблер F),
+    // на брошенной по car.lightsOn (ФБ49-2); выключено -> эмиссия оптики (свой lampMat:
+    // headMat2 общий с трафиком) и хед-свечки гаснут. Трафик/парковка не тронуты: ночная
+    // эмиссия и свечки всех машин — дизайн города, их не гасим.
+    const _lon=(c===driving)?playerLightsOn:(c.lightsOn!==false);
+    if(c.showcar&&c.lampMat) c.lampMat.emissive.setRGB(_lon?glE*2.0:0,_lon?glE*1.8:0,_lon?glE*1.3:0);
+    if(c.showcar&&!_lon){ hideCarGlows(ci); }
+    else {
+      for(let k=0;k<2;k++){
+        const off=c.bike?(k===0?0.12:-0.12):(k===0?0.55:-0.55);   // у байка фара/стоп узкие (п.11)
+        const gx=c.g.position.x+fx2+zx*off, gz=c.g.position.z+fz2+zz*off;
+        headGlowPos[(ci*2+k)*3]=gx; headGlowPos[(ci*2+k)*3+1]=0.85; headGlowPos[(ci*2+k)*3+2]=gz;
+        const bxp=c.g.position.x-fx2*0.98+zx*off*0.9, bzp=c.g.position.z-fz2*0.98+zz*off*0.9;
+        tailGlowPos[(ci*2+k)*3]=bxp; tailGlowPos[(ci*2+k)*3+1]=0.9; tailGlowPos[(ci*2+k)*3+2]=bzp;
+      }
     }
   }
   // Слоты за cars.length (неиспользуемый запас и удалённые тачки — блокпост/ресинк) глушим:
