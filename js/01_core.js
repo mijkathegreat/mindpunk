@@ -49,7 +49,10 @@ const renderer = new THREE.WebGLRenderer({canvas, antialias:!_wgl2post});
 // когда всё хорошо. HUD/минекарта при этом остаются пиксель-в-пиксель.
 const DPR_CAP = Math.min(window.devicePixelRatio||1, 1.5);
 const Q_STEPS = [1, 0.86, 0.74, 0.62, 0.5];
-const Q_SHADOW  = [2048, 1536, 1536, 1024, 1024];  // размер карты теней на уровень качества
+// ФБ53g: размер карты теней ПОСТОЯННЫЙ — смена размера dispose+realloc-ала карту
+// shadow на КАЖДОМ шаге лестницы (вместе с реаллокацией холста = каскад фризов на
+// первой ночи сессии); экономия остаётся через частоту перерисовки Q_SH_EVERY ниже.
+const Q_SHADOW  = [2048, 2048, 2048, 2048, 2048];  // размер карты теней на уровень качества
 const Q_SH_EVERY= [2,    2,    3,    3,    4];     // перерисовывать тени раз в N кадров
 let qLevel=0, qHoldUntil=0, shEvery=Q_SH_EVERY[0], shadowTick=0, _setShadowQ=null, _setCloudQ=null;
 function applyQuality(){
