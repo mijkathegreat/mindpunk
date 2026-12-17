@@ -190,9 +190,9 @@ function makeHuman(male,forceF,forceBik){
   parts.armR=mk(armGeo,bikini?skinMat:shirtMat, ax,1.455);
   for(const c of g.children) c.traverse(o=>{if(o.isMesh){o.castShadow=true;}});
   // ФБ48-6: лицо — после цикла теней (тень не бросает), вариант случайный на педа
-  const face=new THREE.Mesh(faceGeo,FACE_MATS[RI(0,FACE_MATS.length)]);
-  face.position.set(0,1.70,0.147); face.userData.noHit=true; g.add(face);
-  g.userData.lod=[hairM,parts.armL,parts.armR,...extraLod];   // дальним (>45 м) не рисуем мелочь (см. setPedVisible); у женщин — ещё грудь и длинные волосы
+  const face=new THREE.Mesh(faceGeo,FACE_MATS[RI(0,FACE_MATS.length-1)]);   // ФБ51: length-1 — RI включительно до b, индекс 4/4 = undefined (белый MeshBasic-прямоугольник у каждого пятого педа)
+  face.position.set(0,1.70,0.147); face.userData.noHit=true; face.userData.noShadow=true; g.add(face);   // ФБ53-1: noShadow — авторский замысел «тень не бросаем» (18): без флага setPedShadow (08:676) писал castShadow и лицу — близкие педы платили за лицо ещё и теневым проходом
+  g.userData.lod=[face,hairM,parts.armL,parts.armR,...extraLod];   // дальним (>45 м) не рисуем мелочь (см. setPedVisible); у женщин — ещё грудь и длинные волосы. ФБ53-1b: лицо — в LOD: оно вне PEDR (не каноничная геометрия, GEOS его не содержит, PEDR видимость ему не трогает) и без этого гейта рисовалось +1 обычным мешем у каждого педа до 100 м (~300+ вызовов/кадр на толпе); на 45 м плоскость 0.15 м — ~2-4 px, как руки (обоснование 08:681-683)
   // ФБ38: разброс фигур по педам — рост/ширина ±6-8% + ширина торса: толпа на
   // игровой дистанции читается РАЗНОЙ (силуэт был единым — «педы как были»);
   // анимация (пивоты parts) и LOD не тронуты — scale живёт на корне группы.
@@ -670,7 +670,7 @@ const AMB={bar:null};   // ФБ29: мигалка скорой — два меш
     addMerged(pB,gownP,false);
     const ph=new THREE.Mesh(headGeo,skinP); ph.position.set(bx2,top+0.19,170.62); scene.add(ph);
     const phh=new THREE.Mesh(hairGeo,hairP); phh.position.set(bx2,top+0.19,170.62); phh.scale.setScalar(1.04); scene.add(phh);
-    const pf=new THREE.Mesh(faceGeo,FACE_MATS[RI(0,FACE_MATS.length)]);
+    const pf=new THREE.Mesh(faceGeo,FACE_MATS[RI(0,FACE_MATS.length-1)]);   // ФБ51: length-1 (пациент) — см. выше
     pf.position.set(bx2,top+0.325,170.62); pf.rotation.x=-Math.PI/2; scene.add(pf);   // лицо ВВЕРХ (текстурный верх — на север, от тела)
     const pbl=new THREE.Mesh(mergeGeos([mkBox(0.88,0.13,1.05,bx2,top+0.065,172.05,1,1,false)]),
       new THREE.MeshStandardMaterial({color:0x7fa8c8,roughness:0.9}));   // одеяло: ноги
@@ -869,7 +869,7 @@ function homeReturnCar(){   // своя тачка пережила смерть
   wallB.push(mkBox(1.5,0.86,0.35,18,Y+2.63,386.35,1,1,false));
   colliderRects.push({x0:17.45,z0:386.15,x1:18.55,z1:386.5,h:Y+3.1,hy:Y+2.2});
   roofB.push(gableGeo(6.6,7.6,1.9).rotateY(Math.PI/2).translate(HX,Y+3.1,HZ2));
-  floorRects.push({x0:14.5,z0:380.5,x1:21.5,z1:386.5,h:Y+3.1});
+  floorRects.push({x0:14.5,z0:380.5,x1:21.5,z1:386.5,h:Y+5.0, g:{ax:'z',c:383.5,y0:Y+3.1,y1:Y+5.0,hw:3.0}});   // ФБ50-5: крыша дома — скат от карниза (Y+3.1) к гребню (Y+5.0, конёк вдоль x после rotateY), а не плоскость
   drawBuild.push([14.5,380.5,7,6]);
   // --- гараж-бокс 5.4x5.4, ворота на восток (проём 3.4, h 2.3), плоская крыша
   wallB.push(mkBox(5.4,2.6,0.3,GX,Y+1.3,381.45,1,1,false));
@@ -1881,6 +1881,15 @@ const catPupG=(function(){ const l=[]; for(const sg of [-1,1]){ const p=new THRE
 const catNoseG=(function(){ const n=new THREE.ConeGeometry(0.019,0.012,3); n.rotateZ(Math.PI/2); n.rotateX(Math.PI/2); n.translate(0.0936,-0.03,0); return n; })();   // треугольник вершиной вниз, гранью вперёд, на морде
 const catMuzG=(function(){ const m=new THREE.SphereGeometry(0.05,10,8); m.scale(0.22,0.62,1.05); m.translate(0.083,-0.038,0); return m; })();   // светлая морда-«подушка» (материал — осветлённая масть)
 const catEarInG=(function(){ const l=[]; for(const sg of [-1,1]){ const e=new THREE.ConeGeometry(0.03,0.06,3); e.rotateY(Math.PI/6); e.scale(0.5,1,1.05); e.rotateX(sg*0.15); e.translate(-0.016,0.112,sg*0.058); l.push(e); } return mergeGeos(l); })();
+// ФБ53-5 (урок уток 338-342): нос и внутренности ушей — ОДИН материал catPinkMat, обе формы
+// запечены в вершины (мешам головы трансформации не ставятся, 1893) → сливаем ОДИН раз в общую
+// на всех котов catPinkG: голова кота 7 мешей → 6 (минус 1 draw call на видимого кота; котов 8,
+// катлинг 55 м; коты тень не кидают — двойного тенепрохода нет). Визуал идентичен: тот же
+// материал, те же конусы, трансформы идентичны (единичные). mergeGeos диспозит входы (контракт
+// 01_core:704) — catNoseG/catEarInG более нигде не используются (grep по js/); имена остаются
+// только метками исходных форм. Дальнейшее слияние (7→4) требует vertexColors/смены roughness –
+// это уже СМЕНА ВИЗУАЛА, сознательно не делаем (у fur/muz ещё и персональные материалы на кота).
+const catPinkG=mergeGeos([catNoseG,catEarInG]);
 const catWhiskG=(function(){ const l=[]; for(const sg of [-1,1]) for(const f of [-0.28,0,0.28]){ const w=new THREE.BoxGeometry(0.003,0.003,0.11); w.rotateY(sg*0.6); w.rotateX(sg*f); w.translate(0.09,-0.042,sg*0.08); l.push(w); } return mergeGeos(l); })();   // веером вперёд-в стороны
 function makeCat(cx,cz,ci){
   const fur=stdMat(CAT_COL[ci%4],0.9), muz=stdMat(new THREE.Color(CAT_COL[ci%4]).lerp(new THREE.Color(0xfff4e0),0.55).getHex(),0.9);
@@ -1890,7 +1899,7 @@ function makeCat(cx,cz,ci){
   // отрываясь от лап и головы («кота развалило по геометрии»)
   const body=new THREE.Mesh(mkBox(0.52,0.26,0.27,0,0,0,1,1,false),fur); g.add(body); body.position.y=0.36; P.body=body;
   const headG=new THREE.Group(); headG.position.set(0.33,0.5,0); g.add(headG); P.head=headG;   // перед = +x
-  for(const [geo,mat] of [[catHeadG,fur],[catMuzG,muz],[catEyeG,catEyeMat],[catPupG,catPupMat],[catNoseG,catPinkMat],[catEarInG,catPinkMat],[catWhiskG,catWhiskMat]]) headG.add(new THREE.Mesh(geo,mat));
+  for(const [geo,mat] of [[catHeadG,fur],[catMuzG,muz],[catEyeG,catEyeMat],[catPupG,catPupMat],[catPinkG,catPinkMat],[catWhiskG,catWhiskMat]]) headG.add(new THREE.Mesh(geo,mat));
   P.legs=[];
   for(const [lx,lz] of [[0.18,0.096],[0.18,-0.096],[-0.18,0.096],[-0.18,-0.096]]){   // 0.1+0.0375 > 0.135: грань лапы торчала из бока корпуса тонкой светлой полоской
     const leg=new THREE.Mesh(mkBox(0.075,0.3,0.075,0,-0.15,0,1,1,false),fur);   // пивот у бедра
@@ -2870,6 +2879,10 @@ function updateSay(dt){
                 mkBox(0.26,0.26,28,750.1,Y+7.8,74,1,1,false), mkBox(0.26,0.26,28,766.9,Y+7.8,74,1,1,false));
     { const arch=new THREE.Mesh(new THREE.CylinderGeometry(11.5,11.5,28,20,1,true,Math.PI/2,Math.PI).rotateX(Math.PI/2),sthGlass);
       arch.position.set(758.5,Y,74); scene.add(arch); }
+    // ФБ51: ПОТОЛОК зала — floorRect ради indoor-гейтов (rainCovered/indoorsK/SPLASH,
+    // гром): без него дождь лил сквозь крышу зала (тот же приём, что у потолка офиса).
+    // Ходьба по верху свода — как по кровле офиса (проходная кровля принята проектом).
+    floorRects.push({x0:747,z0:60,x1:770,z1:88,h:Y+11.5,_sthRoof:1});
     // --- ФБ33 ФИКС СТЕН (дефект high-1: торцы ФБ32 были открыты — проход блокировали
     // НЕВИДИМЫЕ коллайдеры): запад/восток/север/юг — ПОЛНЫЙ круг r11.5 (центр y=2.0 — нижняя
     // половина скрыта плитой/terrain), дырки ЦЕЛИКОМ ВНУТРЬ круга (углы дырок 4.10/10.595 <
@@ -3128,9 +3141,10 @@ function updateSay(dt){
       // было ВОЙТИ, и камера третьего лица зарывалась в белый борт. Корпус + два бустера.
       // Посадка: гейт boardB глушит физику — ps пишет boardTween; всадник: carry-хук
       // синкает ps каждый кадр; высадка (762,26) — ВНЕ rects корпуса (z25.5+r).
-      colliderRects.push({x0:755.5,z0:18.5,x1:762.5,z1:25.5,h:Y+26},
+      const rkR=[{x0:755.5,z0:18.5,x1:762.5,z1:25.5,h:Y+26},   // ФБ51: ссылки — гейт «ракета на площадке» в updateStarhaven
         {x0:753.1,z0:20.6,x1:755.9,z1:23.4,h:Y+19},
-        {x0:762.1,z0:20.6,x1:764.9,z1:23.4,h:Y+19}); }
+        {x0:762.1,z0:20.6,x1:764.9,z1:23.4,h:Y+19}];
+      for(const rkc of rkR) colliderRects.push(rkc); STH.rkCol=rkR; }
     // --- прожектора площадки: FB46-4 конусы УБРАНЫ (фидбек «дурацкие конусы») —
     // мачты+головы остались декором; свет у ракеты даёт ЕЁ ХВОСТ (STH.eng) ---
     for(const [sxp,szp] of [[748.6,11.6],[769.4,11.6],[748.6,32.4],[769.4,32.4]]){
@@ -3370,9 +3384,23 @@ function updateSay(dt){
       for(const rv of STH.radars) rv.rotation.y+=dt*0.8;
       // FB46-4: конусы прожекторов убраны — spotsMat больше нет
       STH.pool.material.opacity=(STH.st==='burn')?0.18:((STH.st==='landing')?0.15:0);
+      STH.pool.visible=(STH.st==='burn'||STH.st==='landing');   // ФБ53-3: в idle/count/away/dwell (~88% цикла) писался только opacity=0, а transparent-меш (AdditiveBlending, depthWrite:false — без early-Z) рисовался каждый кадр. При opacity=0 аддитивный вклад тождественно пуст — сокрытие пиксель-в-пиксель тот же кадр; урок FB46-4 про КОНСТАНТНОСТЬ СВЕТОВ тут не действует (это про PointLight STH.eng — он как был всегда в сцене), сокрытие обычного меша шейдеры не рекомпилирует
       const bop=0.25+0.5*Math.max(0,Math.sin(now*0.004));
       for(const bc of STH.beacons) bc.material.opacity=bop;
       const p3=playerState, rk=STH.rocket, d=Math.hypot(p3.x-759,p3.z-22);   // ФБ33: площадка (759,22)
+      // ФБ53-4: табло отправления (758.5,Y+6.5,74.5) — канва 1024×512; каждый тик отсчёта = полная
+      // догрузка текстуры (~2.1 МБ): r128 не умеет частичных догрузок CanvasTexture (updateRange
+      // только с r131). Секундную детализацию отсчётов ФБ36 СОХРАНЯЕМ, но тикаем только когда игрок
+      // у зала касс: радиус 30 м от табло покрывает зал 747..770×60..88 с запасом, а площадка
+      // (759,22) в ~52 м — табло за стеной и вне фрустума, перерисовка там — чистый CPU-тред-уэйт.
+      // Переходные sthRedraw (idle/count/burn/away/landing/dwell) — редкие и одиночные — не гейтим:
+      // после выхода из-под гейта тик сам увидит несовпадение boardKey и перерисует актуальный кадр.
+      const bdx=p3.x-758.5, bdz=p3.z-74.5, boardNear=bdx*bdx+bdz*bdz<900;
+      // ФБ51: корпус/бустеры гейтом «ракета стоит на площадке»: в полёте (~110 с) и
+      // весь спуск до последних метров центр площадки НЕ перегорожен невидимым коробом
+      // (площадка — цель пешего маршрута «дверь -> ракета»); стена включается к моменту
+      // физического приземления, а не за 14 с до него
+      { const onPad=rk.position.y<RKB+2.5; for(const rkc of STH.rkCol) rkc.open=!onPad; }
       // FB46-4: хвостовой свет — позиция за ракетой каждый кадр; интенсивность по фазам
       STH.eng.position.set(759,rk.position.y-2.6,22);
       STH.eng.intensity=0;
@@ -3383,7 +3411,7 @@ function updateSay(dt){
         STH.arm=Math.min(1,STH.arm+dt/3);
         STH.armPiv.rotation.y=Math.PI/2-1.25*STH.arm;   // ФБ33: покой рукава — НА ракету (−z от башни), отвод +π/2
         const sec=Math.ceil((10000-(now-STH.t))/1000);
-        if('count'+sec!==STH.boardKey) sthRedraw('count'+sec);
+        if(boardNear&&'count'+sec!==STH.boardKey) sthRedraw('count'+sec);   // ФБ53-4b: тик только когда табло может быть в кадре
         if(now-STH.t>10000){ STH.st='burn'; STH.t=now; STH.fire.visible=true; sthRedraw('burn'); }
       } else if(STH.st==='burn'){
         const tt=(now-STH.t)/1000;
@@ -3410,7 +3438,7 @@ function updateSay(dt){
         }
         if(tt>=4&&rk.visible&&!STH.ride) rk.visible=false;
         sthRoar(0.0001);
-        { const secA=Math.ceil((110000-(now-STH.t))/1000); if('away'+secA!==STH.boardKey) sthRedraw('away'+secA); }   // ФБ36: тик отсчёта
+        { const secA=Math.ceil((110000-(now-STH.t))/1000); if(boardNear&&'away'+secA!==STH.boardKey) sthRedraw('away'+secA); }   // ФБ36: тик отсчёта. ФБ53-4c: гейт по близости к табло
         // ФБ33: ВСАДНИК пропускает away (110 с) при tt>=4 — мгновенный заход на посадку
         if(STH.ride&&tt>=4){ STH.st='landing'; STH.t=now; rk.visible=true; rk.position.y=260; STH.fire.visible=true; sthRedraw('landing'); }
         else if(now-STH.t>110000){ STH.st='landing'; STH.t=now; rk.visible=true; rk.position.y=260; STH.fire.visible=true; sthRedraw('landing'); }
@@ -3426,7 +3454,7 @@ function updateSay(dt){
         STH.eng.intensity=2.6+0.4*Math.sin(now*0.027);   // FB46-4: хвост на посадке
         sthRoar(CL(1-d/240,0,1)*0.42);
         shake=Math.min(1.1,shake+dt*1.1*CL(1-d/180,0,1));
-        { const secL=Math.ceil((14000-(now-STH.t))/1000); if('land'+secL!==STH.boardKey) sthRedraw('land'+secL); }   // ФБ36: тик отсчёта посадки
+        { const secL=Math.ceil((14000-(now-STH.t))/1000); if(boardNear&&'land'+secL!==STH.boardKey) sthRedraw('land'+secL); }   // ФБ36: тик отсчёта посадки. ФБ53-4d: гейт по близости к табло
         if(k>=1){ rk.position.y=RKB; STH.st='dwell'; STH.t=now; STH.fire.visible=false; sthRedraw('dwell');
           // ФБ33: ВЫСАДКА всадника — на плато у площадки (5.0 м от ракеты > r3.5 — без
           // мгновенного ре-бординга; groundY 2.0 — БЕЗ падения с высоты)
@@ -3515,7 +3543,7 @@ function updateSay(dt){
       const p=playerState, c=STH;
       if(c.ride) return true;   // ФБ33: в полёте E «съеден» — ничего не происходит
       if(c.boarding) return true;   // ФБ34: идёт загрузка — E молчит
-      if(Math.hypot(p.x-763,p.z-30.5)<3.2&&p.y>1.7&&!driving&&(c.st==='idle'||c.st==='dwell')){   // ФБ36-C: узел на оси коридора
+      if(Math.hypot(p.x-763,p.z-30.5)<3.2&&p.y>1.7&&p.y<6&&!driving&&(c.st==='idle'||c.st==='dwell')){   // ФБ36-C: узел на оси коридора   // ФБ51: верх p.y<6 — стоящий на террасе (20.4) игрок ловил посадку и boardTween ронял его на 18 м
         c.boarding=true; c.boardT=0; c.boardFrom={x:p.x,z:p.z};
         showMsg('ПОСАДКА · СЕРВИСНЫЙ ПОРТАЛ ВЫШКИ ОБСЛУЖИВАНИЯ',3);
         return true;
@@ -4057,7 +4085,7 @@ const PEDR=(function(){
     }
     for(const im of BUCKETS.values()){
       im.visible=im.count>0;   // пустой бакет — спрятать: draw calls не жжёт
-      if(im.count>0){ im.instanceMatrix.needsUpdate=true; im.instanceColor.needsUpdate=true; }
+      if(im.count>0){ im.instanceMatrix.updateRange.count=im.count*16; im.instanceColor.updateRange.count=im.count*3; im.instanceMatrix.needsUpdate=true; im.instanceColor.needsUpdate=true; }   // ФБ53-2: r128 при updateRange.count=-1 грузит bufferSubData ВЕСЬ capacity-массив (WebGLAttributes 80-104), а живых им. count — десятки из 320/800/1600-слотовых буферов. Range ставим КАЖДЫЙ кадр перед needsUpdate: r128 сам сбрасывает count=-1 после загрузки — выставить один раз = молча потерять фикс (урок ФБ52-2 про чужие сбросы состояния). Единицы — элементы массива; записи идут с 0..count, offset=0 верен; переполненный фолбэк (4053) count не двигает — range <= capacity всегда
     }
   }
   return {frame:frame, stats:function(){return stats;}, meshes:function(){return Array.from(BUCKETS.values());}, inited:function(){return init;}};
@@ -4131,8 +4159,17 @@ const PEDR=(function(){
   // ползущий) поезд можно было ПРОБЕЖАТЬ: сбивание срабатывало только на spd>1.5.
   // Зарегистрирован по ВСЕЙ полосе пути — членство в ячейках пространственного
   // хеша стабильно, z0/z1 двигаются вдоль пути каждый кадр без colInvalidate.
-  const TRN_COL={x0:RX-1.4,z0:STOP-9.7,x1:RX+1.4,z1:FAR+2.3,h:3.4};
-  colliderRects.push(TRN_COL); TRN.col=TRN_COL;
+  // ФБ51: ОДИН rect-«полоса» не переживал штатных пересборок хеша (parkLand, руины
+  // Арасаки, сам поезд): colEnsure бинит по ТЕКУЩИМ полям — после перезаписи полосой
+  // габарита TRN_COL оседал в 1-2 ячейках, вне них colNear его не отдавал («сквозь
+  // стоящий состав снова можно пройти»). Полоса нарезана сегментами по 24 м: членство
+  // в ячейках стабильно (забит своей зоной), габарит кадра КЛИПАСЬЮ раскладывается по
+  // сегментам, вне габарита сегменты .open=true (идеома створок дверей).
+  const TRN_SEGS=[];
+  for(let zs=STOP-9.7;zs<FAR+2.3;zs+=24){ const zB=Math.min(zs+24,FAR+2.3);
+    const s={x0:RX-1.4,z0:zs,x1:RX+1.4,z1:zB,h:3.4,zA:zs,zB,open:true};
+    colliderRects.push(s); TRN_SEGS.push(s); }
+  TRN.col=TRN_SEGS;
   const darkM=new THREE.MeshStandardMaterial({color:0x26282c,roughness:0.7,metalness:0.3});
   const redM=new THREE.MeshStandardMaterial({color:0x7a2618,roughness:0.55,normalMap:detailNrm,normalScale:new THREE.Vector2(0.8,0.8)});
   const woodM=new THREE.MeshStandardMaterial({color:0x6b4a32,roughness:0.9,normalMap:detailNrm,normalScale:new THREE.Vector2(0.8,0.8)});
@@ -4220,7 +4257,9 @@ const PEDR=(function(){
     // [z-9.7,z+2.3] был верен только для 'out' (сбивание «призраком» перед
     // носом, хвост состава не задевался). Он же пишется в коллайдер габарита.
     const tb0=TRN.z-(south?9.7:2.3), tb1=TRN.z+(south?2.3:9.7);
-    TRN.col.z0=tb0; TRN.col.z1=tb1;
+    // ФБ51: габарит клипается по сегментам пути — ячейки хеша не «уезжают» от поезда
+    for(const s of TRN.col){ const z0=Math.max(tb0,s.zA), z1=Math.min(tb1,s.zB);
+      if(z1>z0){ s.open=false; s.z0=z0; s.z1=z1; } else s.open=true; }
     const dw=TRN.spd*dt/0.32*(south?1:-1);
     for(const w of TRN.wheels) w.rotation.x+=dw;
     // пыхтение из трубы (+ ленивый звук)
@@ -4236,7 +4275,7 @@ const PEDR=(function(){
     // сбивание пешехода (как чужая машина; платформа x>=315.2 не задевается).
     // ФБ27: отброс ПО ХОДУ поезда + подброс + тряска (был телепорт вбок ±2.4 — «рывком»)
     if(TRN.spd>1.5&&now>=TRN.hitT&&!driving&&playerFallT<0&&!STORY.dlgOn&&!ENDCAM.on&&!PHOTO.on){   // playerFallT<0: живой = -1 (урок ФБ25 — !playerFallT блокировал бы живого всегда)
-      if(Math.abs(ps.x-RX)<1.4&&ps.z>tb0&&ps.z<tb1){
+      if(Math.abs(ps.x-RX)<1.4&&ps.z>tb0&&ps.z<tb1&&ps.y<3.1){   // ФБ51: верх габарита 3.4-0.3: летящий на джетпаке/вертолёте над составом не сбивается
         TRN.hitT=now+1200;
         damagePlayer(Math.min(48,14+TRN.spd*2.6),'train');
         const dirz=south?1:-1, kn=1.2+TRN.spd*0.3;
