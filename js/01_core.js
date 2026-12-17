@@ -29,7 +29,21 @@ function mulberry(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;let t=M
 
 // ---------- renderer / scene ----------
 const canvas = document.getElementById('gl');
-const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+// ФБ53: холстовый MSAA нужен только там, где сцена льётся прямо в холст.
+// На WebGL2 штатные уровни (q0..q2) ведут сцену в rtA (WebGLMultisampleRenderTarget,
+// свой MSAA×4, комментарий у bloomTargets), а в холст летит только композит-квад:
+// мультисэмдовый бакбуфер холста оплачивается памятью и ×4 записью, но ни одного
+// треугольника сцены не сглаживает. antialias:true остаётся только когда прямого
+// пути не избежать (WebGL1 или THREE без WebGLMultisampleRenderTarget — тот же
+// критерий, что BLOOM.ok ниже). Осознанная плата: на q>=3 (прямой рендер в холст
+// на WebGL2) сглаживания больше нет — лестница на минимальных уровнях качества;
+// пересоздание рендерера на переходе q3 рискованно (общие геометрии CAR_SHARED_GEO,
+// инварианты диспозала ФБ51), поэтому решение одно — на старте, до постройки мира.
+// Проба контекста одноразовая и освобождается WEBGL_lose_context сразу.
+const _wgl2post=(()=>{try{const c=document.createElement('canvas');const g=c.getContext('webgl2');
+  if(g){const l=g.getExtension('WEBGL_lose_context');if(l)l.loseContext();}
+  return !!g&&!!THREE.WebGLMultisampleRenderTarget;}catch(e){return false;}})();
+const renderer = new THREE.WebGLRenderer({canvas, antialias:!_wgl2post});
 // ---------- adaptive quality ----------
 // внутреннее разрешение рендера падает, если FPS просел, и возвращается обратно,
 // когда всё хорошо. HUD/минекарта при этом остаются пиксель-в-пиксель.
@@ -105,7 +119,13 @@ function bloomInit(){
     'void main(){',
     '  vec2 uv=clamp(vUv,0.002,0.998);',   // ореолы у кромки кадра не тянут «мусор» от ClampToEdge
     '  vec3 c=texture2D(tScene,vUv).rgb;',
-    '  c+=texture2D(tTight,uv).rgb*s1+texture2D(tWide,uv).rgb*s2;',
+    // ФБ53: дневной композит вызывает mComp с s1=s2=0 (renderFrame, дневная ветка):
+    // обе bloom-выборки читали бы тот же текст в тех же координатах просто чтобы
+    // умножиться на ноль (ленивости в GLSL нет). Ветка по uniform-ам — весь draw
+    // идёт одной веткой, дивергенции нет; при s==0 результат побитово прежний
+    // (слагаемое = 0). Ночной путь (s1,s2>0) и clamp uv выше сохранены.
+    '  if(s1>0.0){ c+=texture2D(tTight,uv).rgb*s1; }',
+    '  if(s2>0.0){ c+=texture2D(tWide,uv).rgb*s2; }',
     // V4 grade: насыщенность/контраст вокруг среднего серого, виньетка, лёгкое зерно
     '  float l=dot(c,vec3(0.299,0.587,0.114));',
     '  c=mix(vec3(l),c,gSat);',
