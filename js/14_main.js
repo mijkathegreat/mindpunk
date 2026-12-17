@@ -99,6 +99,7 @@ const KNOCK_PROP={knock:knockProp,brake:0.93,push:0.12,relMin:1.0,relD:0.35,spin
 function hideCarGlows(ci){ for(let k=0;k<2;k++){ headGlowPos[(ci*2+k)*3+1]=-100; tailGlowPos[(ci*2+k)*3+1]=-100; } }
 
 let hudClkMq=-1, hudClkHh=-1;   // ФБ52: гейт пересбора строки часов (fmtClock квантует минуты)
+let _fb53bL=null;   // ФБ53b: список не-фонарных светов для visible-гейта (строится при первом кадре)
 const _laneB=new Map();   // ФБ52b: вёдра полос для «паровозика» (пересобирается в кадре)
 const PEDG=16, _PEDGW=Math.ceil((MAXX-MINX+80)/PEDG), _PEDGH=Math.ceil((MAXZ-MINZ+80)/PEDG);
 const _pedGrid=(function(){ const a=new Array(_PEDGW*_PEDGH); for(let i=0;i<a.length;i++)a[i]=[]; return a; })();   // ФБ52b: сетка видимых педов для дав machines
@@ -203,7 +204,7 @@ function frame(){
   headGlowMat.opacity=glE*0.95; tailGlowMat.opacity=glE*0.85;
   headMat2.emissive.setRGB(glE*2.0,glE*1.8,glE*1.3);
   tailMat2.emissive.setRGB(glE*1.5,glE*0.03,glE*0.03);
-  beamMat.opacity=glE*0.16;
+  beamMat.opacity=glE*0.32;   // ФБ53b: x2 — beamMat переехал на FrontSide (один аддитивный слой вместо двух), компенсация точна: аддитивный бленд линеен
   // дневной гейт лучей фар: порог on=glE>0.04, visible переключается ТОЛЬКО при смене
   // порога (цикл по всем лучам каждый кадр не нужен). Сгоревшие (userData.burned —
   // проставляет 09/10) обратно не включаем. allBeams объявляет патчер «Машины» в 03.
@@ -444,6 +445,7 @@ function frame(){
   const clubK=CL(1.15-cbd/26,0,1);
   const clubBeat=0.5+0.5*Math.sin(now*0.0062)*Math.sin(now*0.0017+1.3);
   clubLights[0].intensity=(0.30+clubK*4.0)*(0.5+clubBeat*0.7);
+  { const _clv=cbd<42; if(clubLights[0].visible!==_clv)clubLights[0].visible=_clv; }   // ФБ53b (отложенное «света с intensity=0»): у лампы дальность 40 м, за ней свет не видит никто, а платит весь экран; формула intensity всегда >0 — общий гейт по интенсивности тут не годится
   const clubEm=(0.01+gl*0.035)+clubK*clubK*(0.16+clubBeat*0.22);
   for(const m of clubGlowMats) m.emissiveIntensity=clubEm;
   const nk=Math.min(1,(0.14+gl*0.26)*(0.5+clubBeat*0.9)+clubK*0.55);
@@ -451,6 +453,7 @@ function frame(){
   clubHaloMat.color.setRGB(nk,nk*0.14,nk*0.52);
   clubHaloMat.opacity=(0.10+gl*0.38)*(0.5+clubBeat*0.6)+clubK*0.30;
   if(clubPoolMat) clubPoolMat.opacity=glE*(0.22+clubBeat*0.28)+clubK*clubK*0.35; // лужа у входа: своя, независимая от пульса баса
+  if(clubPoolMat){ const _ppv=clubPoolMat.opacity>0; if(clubPoolMat.visible!==_ppv)clubPoolMat.visible=_ppv; }   // ФБ53b: вдали/днём в стороне от клуба opacity ровно 0 — material.visible убирает объект из рендера (r128 при opacity=0 всё равно блендит); гало не тронуто: там opacity>=0.05 всегда, слабый дневной halo — осознанный дизайн
   clubDanceMat.color.setHSL(0.88+0.045*Math.sin(now*0.0013),0.9,CL(0.22+clubK*0.30+clubBeat*0.16,0.05,0.75));
   // enter / exit vehicle (E)
   const eNow=!!keys['KeyE'];
@@ -916,6 +919,7 @@ function frame(){
   // flashlight
   const on=ps.flashOn?1:0;
   flash.intensity=LP(flash.intensity,on*2.2,CL(dt*8,0,1));
+  if(!on&&flash.intensity<0.004)flash.intensity=0;   // ФБ53b: точный 0 при отпускании — visible-гейту (низ кадра) нужен ровно 0, LP к нулю асимптотична
   const fpX=Math.sin(yaw)*Math.cos(ps.pitch), fpY=Math.sin(ps.pitch), fpZ=Math.cos(yaw)*Math.cos(ps.pitch);
   flash.position.set(ps.x, ps.y+1.5, ps.z);
   flashTarget.position.set(ps.x+fpX*8, ps.y+1.5+fpY*8, ps.z+fpZ*8);
@@ -1536,6 +1540,16 @@ function frame(){
   // ----- police helicopter + idle rotors + hit flash -----
   officeHeli.rotor.rotation.y += 26*dt;
   officeHeli.tailRotor.rotation.x += 32*dt;
+  // ФБ53b (кросс-файловое отложенное): офисный вертолёт кидает тень только в полёте —
+  // на стоянке 13 тенекастеров каждые 2-4 кадра прогонялись тенепроходом, а тень лежала
+  // на собственной крыше (вклад почти нулевой); угон (driving=officeHeli ниже по кадру)
+  // поднимает машину — тень обязана вернуться (урок рантайм-фолбэков). Критерий — отрыв
+  // > 1.5 м от опоры (groundY знает и крышу, и плиты). Состояние на officeHeli,
+  // traverse только при смене: castShadow — свойство меша, общие геометрии не трогаем.
+  { const _gy0=groundY(officeHeli.g.position.x,officeHeli.g.position.z,officeHeli.g.position.y+2);
+    const _fl=officeHeli.g.position.y>_gy0+1.5;
+    if(officeHeli.shOn===undefined||_fl!==officeHeli.shOn){ officeHeli.shOn=_fl;
+      officeHeli.g.traverse(o=>{ if(o.isMesh) o.castShadow=_fl; }); } }
   if(policeHeli) heliUpdate(dt,now);   // track / search / away — вертолёт теряет скрытого игрока и периодически улетает (07_police)
   if(!policeHeli) heliSpotHide();   // вертолёт ушёл — луч и свет погасить
   const hitPrev=hitFlash;
@@ -1547,13 +1561,22 @@ function frame(){
   fireCd-=dt;
   if(locked&&shooting&&!STORY.dlgOn&&!ENDCAM.on&&!busted&&fireCd<=0&&!casino.open&&!shop.open&&!mission.open){ fireCd=WEAPONS[curWeapon].cd; doShoot(); }   // WASTED/арест: стрельба запрещена (аудит-3)
   gunFlash.intensity=LP(gunFlash.intensity,0,CL(dt*28,0,1));
+  if(gunFlash.intensity<0.004)gunFlash.intensity=0;   // ФБ53b: точный 0 — гейт не сработает на бесконечной лерпе
   // дуловая вспышка-спрайт (MUZZLE — патчер «Игрок и оружие» в 10): тик таймера
   // и затухание opacity спрайтов дула (один и тот же горизонт ~50 мс, что у gunFlash)
-  if(typeof MUZZLE!=='undefined'&&MUZZLE.t>0){
-    MUZZLE.t=Math.max(0,MUZZLE.t-dt);
-    const mo=CL(MUZZLE.t/0.05,0,1)*0.9;
-    const mspr=MUZZLE.spr||[];
-    for(const sp2 of mspr) if(sp2&&sp2.material) sp2.material.opacity=mo;
+  if(typeof MUZZLE!=='undefined'){
+    if(MUZZLE.t>0){
+      MUZZLE.t=Math.max(0,MUZZLE.t-dt);
+      const mo=CL(MUZZLE.t/0.05,0,1)*0.9;
+      const mspr=MUZZLE.spr||[];
+      for(const sp2 of mspr) if(sp2&&sp2.material) sp2.material.opacity=mo;
+    } else if(MUZZLE.spr){
+      // ФБ53b (отложенное «MUZZLE не прячется», низкая цена но навсегда): спрайт с
+      // opacity=0 r128 продолжает рендерить в прозрачной очереди — прячем пул по концу
+      // затухания; КОНТРАКТ не нарушен: затухание живёт здесь (14), в 10 только установка,
+      // следующий выстрел (muzzleFlash) сам вернёт visible=true
+      for(const sp2 of MUZZLE.spr) if(sp2&&sp2.visible) sp2.visible=false;
+    }
   }
   // трассеры/искры: жизненные циклы живут в пулах (updateFxPools — 10, пул ~12 Lines
   // + ~6 Points round-robin). Старый fallback-цикл по массивам tracers/sparks удалён:
@@ -1696,6 +1719,20 @@ function frame(){
     camera.lookAt(pt.x,pt.y+1.1,pt.z);
     camera.fov=PHOTO.fov; camera.updateProjectionMatrix();
   }
+  // ФБ53b (кросс-файловое отложенное GPU-workflow «оптимизация графики»): видимые-гейты
+  // не-фонарных светов. В r128 projectObject вырезает свет только по visible===false,
+  // интенсивности не смотрит — свет с intensity=0 стоит всем пикселям (находка «света
+  // живут в сцене 24/7», high). Приём — как у гейта lampAllLights выше по кадру: предикат
+  // перечитывается каждый кадр, запись только при смене (сам visible и есть состояние;
+  // grep-подтверждено, что для этих источников больше писателей visible нет).
+  // sun/moon меняются местами, давая ровно 1 directional — ключ программы для них не дёргается;
+  // point/spot-варианты (вспышка/взрыв) кэшируются programCache после первого раза.
+  if(!_fb53bL){
+    _fb53bL=[sun,moon,flash,gunFlash,boomLight,lampRealLights[0],lampRealLights[1],
+             headLights[0],headLights[1],officeLights[0]];
+    if(typeof STH!=='undefined'&&STH.eng)_fb53bL.push(STH.eng);
+  }
+  for(const _lgb of _fb53bL){ const _v0=_lgb.intensity>1e-4; if(_lgb.visible!==_v0)_lgb.visible=_v0; }
   flushParkedMeshes();   // ФБ52b: пересборка парковки одного кадра — один раз перед рендером (см. 03)
   renderFrame(glE);   // единый вывод кадра: ночью/в сумерках — со свечением (BLOOM), днём — напрямую
   if(!WARM.on) requestAnimationFrame(frame);   // ФБ48-3: в прогреве кадрами рулит warmStep (двойной цикл запрещён)
