@@ -3899,10 +3899,10 @@ let roadMat=null;   // ссылка нужна rainToggle: мокрый асфа
     RIVER.water.push(wm);
     bedQ.push(new THREE.PlaneGeometry(RIVER_W1-RIVER_W0,len,1,1).rotateX(-Math.PI/2).translate(442,BY,zc));
   }
-  addMerged(conc,CONC,false);
-  addMerged(conc2,CONC2,false);
-  addMerged(craneG,CRANE,true);
-  addMerged(bedQ,BED,false);
+  addMergedChunked(conc,CONC,false);   // ФБ53b чанк 150м
+  addMergedChunked(conc2,CONC2,false);   // ФБ53b чанк 150м
+  addMergedChunked(craneG,CRANE,true);   // ФБ53b чанк 150м
+  addMergedChunked(bedQ,BED,false);   // ФБ53b чанк 150м
   // пул-квады фонарей набережной: свой материал (opacity/visible крутит frame() — как lampPoolMat)
   {
     const pc2=document.createElement('canvas'); pc2.width=pc2.height=128; const px2=pc2.getContext('2d');
@@ -4024,7 +4024,7 @@ addMergedChunked(deadWoodBucket, trunkMat, true);  //ФБ53-GPU чанкинг 1
   if((pm4=addMerged(bushBucket,new THREE.MeshStandardMaterial({color:0x2f5e26,roughness:1,flatShading:true}),true))) pm4.userData.m4a='fbush';
   if((pm4=addMerged(forestWoodBucket,trunkMat,true))) pm4.userData.m4a='fwood';
 })();
-addMerged(barnBucket, barnMat, true);
+addMergedChunked(barnBucket, barnMat, true);   // ФБ53b чанк 150м
 for(let b=0;b<facadeBuckets.length;b++) addMergedChunked(facadeBuckets[b], facadeMats[b], true);  //ФБ53-GPU чанкинг 150м
 arasaka.mesh=addMerged(arasakaBucket, arasakaMat, true);
 arasaka.redMesh=addMerged(arasakaRedBucket, arasakaRedMat, false);
@@ -4052,12 +4052,12 @@ addMergedChunked(leafA, leafAMat, true);  //ФБ53-GPU чанкинг 150м
 addMergedChunked(leafB, leafBMat, true);  //ФБ53-GPU чанкинг 150м
 addMergedChunked(leafC, leafCMat, true);  //ФБ53-GPU чанкинг 150м
 addMergedChunked(poleBucket, poleMat, true);  //ФБ53-GPU чанкинг 150м
-addMerged(lampHeadBucket, headMat, true); // остался только от фонтана (чаша); уличные фонари теперь из CC0-модели
+addMergedChunked(lampHeadBucket, headMat, true);   // ФБ53b чанк 150м // остался только от фонтана (чаша); уличные фонари теперь из CC0-модели
 let lampPoleMesh=addMerged(lampPoleBucket, poleMat, true);
 let lampTrimMesh=addMerged(lampTrimBucket, lampTrimMat, false);
 let lampGlassMesh=addMerged(lampGlassBucket, lampGlassMat, false);
 let tlDarkMesh=addMerged(tlDarkBucket, darkTLMat, true);
-addMerged(redLightBucket, antennaBlinkMat, false);
+addMergedChunked(redLightBucket, antennaBlinkMat, false);   // ФБ53b чанк 150м
 // ---------- материалы убранства (п.2/п.3) ----------
 function texPot(c){ const t=new THREE.CanvasTexture(c); t.encoding=THREE.sRGBEncoding; t.anisotropy=ANISO; return t; }
 // витрины: 16 тайлов 128×128 — 11 «открыто» (тёплый/холодный/цветной интерьер с полками), 5 «закрыто»
@@ -4194,14 +4194,14 @@ const yardRustMat=useEnv(new THREE.MeshStandardMaterial({color:0x8f4a30,roughnes
 const yardSteelMat=useEnv(new THREE.MeshStandardMaterial({color:0x767c85,roughness:0.45,metalness:0.65}),0.5);
 const yardGraffMat=new THREE.MeshStandardMaterial({map:graffitiTex(),transparent:true,alphaTest:0.4,roughness:0.92,metalness:0});
 const yardClothMat=new THREE.MeshStandardMaterial({color:0xd9d3c3,roughness:1,side:THREE.DoubleSide});
-addMerged(shopBandBucket,shopBandMat,false);
-addMerged(shopDarkBucket,shopDarkMat,false);
-addMerged(shopGlassBucket,shopGlassMat,false);
-addMerged(shopSignBucket,shopSignMat,false);
-addMerged(bladeBucket,bladeMat,false);
-addMerged(bladeFlickBucket,bladeFlickMat,false);
-addMerged(billFrontBucket,billMat,false);
-addMerged(billBackBucket,shopBandMat,false);
+addMergedChunked(shopBandBucket,shopBandMat,false);   // ФБ53b чанк 150м
+addMergedChunked(shopDarkBucket,shopDarkMat,false);   // ФБ53b чанк 150м
+addMergedChunked(shopGlassBucket,shopGlassMat,false);   // ФБ53b чанк 150м
+addMergedChunked(shopSignBucket,shopSignMat,false);   // ФБ53b чанк 150м
+addMergedChunked(bladeBucket,bladeMat,false);   // ФБ53b чанк 150м
+addMergedChunked(bladeFlickBucket,bladeFlickMat,false);   // ФБ53b чанк 150м
+addMergedChunked(billFrontBucket,billMat,false);   // ФБ53b чанк 150м
+addMergedChunked(billBackBucket,shopBandMat,false);   // ФБ53b чанк 150м
 for(let i=0;i<3;i++) addMerged(awnBuckets[i],awnMats[i],true);
 neonBuckets.forEach((b,i)=>{ if(b.length) addMerged(b,neonMats[i],false); });
 addMergedChunked(propDarkBucket,darkTLMat,true);  //ФБ53-GPU чанкинг 150м
@@ -4210,11 +4210,11 @@ addMergedChunked(propWoodBucket,propWoodMat,true);  //ФБ53-GPU чанкинг 
 addMergedChunked(propStoneBucket,stoneMat,true);  //ФБ53-GPU чанкинг 150м
 addMergedChunked(propLeafBucket,leafAMat,true);  //ФБ53-GPU чанкинг 150м
 addMergedChunked(propLitBucket,propLitMat,false);  //ФБ53-GPU чанкинг 150м
-addMerged(kioskAwnBucket,kioskAwnMat,false);   // ФБ37: козырьки киосков
-addMerged(yardRustBucket,yardRustMat,true);      // шаг 1c: дворы — ржавый металл/сталь
-addMerged(yardSteelBucket,yardSteelMat,true);
-addMerged(yardGraffitiBucket,yardGraffMat,false);   // граффити: alphaTest, без теней
-addMerged(yardClothBucket,yardClothMat,false);      // бельё на сушилах (двустороннее)
+addMergedChunked(kioskAwnBucket,kioskAwnMat,false);   // ФБ53b чанк 150м   // ФБ37: козырьки киосков
+addMergedChunked(yardRustBucket,yardRustMat,true);   // ФБ53b чанк 150м      // шаг 1c: дворы — ржавый металл/сталь
+addMergedChunked(yardSteelBucket,yardSteelMat,true);   // ФБ53b чанк 150м
+addMergedChunked(yardGraffitiBucket,yardGraffMat,false);   // ФБ53b чанк 150м   // граффити: alphaTest, без теней
+addMergedChunked(yardClothBucket,yardClothMat,false);   // ФБ53b чанк 150м      // бельё на сушилах (двустороннее)
 
 // ============================================================
 // Шаг 4b — ЛЕС: ОРИЕНТИРЫ. Лесопилка (квартал 12,10), пожарная вышка (11,11),
@@ -4512,17 +4512,17 @@ function neonFrame(glE,now){
   // аддитивные точки с opacity=0 всё равно проходили бы blending
   if(garlandPts){ garlandMat.opacity=glE*0.9; garlandPts.visible=glE>0.02; }
 }
-addMerged(stoneBucket, stoneMat, true);
-addMerged(officeFurn, officeMat, true);
-addMerged(recDark, new THREE.MeshStandardMaterial({color:0x2b2f36,roughness:0.5,metalness:0.55}), false);
-addMerged(recGlow, new THREE.MeshStandardMaterial({color:0x39ff70,roughness:0.3,emissive:0x1f6b3a,emissiveIntensity:0.9}), false);
-addMerged(kitchenWhite, new THREE.MeshStandardMaterial({color:0xd8dde2,roughness:0.4,metalness:0.3}), false);
-addMerged(kitchenDark, new THREE.MeshStandardMaterial({color:0x1a1e24,roughness:0.5,metalness:0.5}), false);
-addMerged(screenFurn, screenMat, false);
-addMerged(officeSlabBucket, walkMat, true);
-addMerged(officeInnerBucket, officeInnerMat, true);   // лайнер крашёных стен (тень как у shell)
-addMerged(officeCarpetBucket, officeCarpetMat, false); // ковролин: тонкая накладка, тень не даёт
-addMerged(officeCeilBucket, officeCeilMat, false);    // подвесной потолок: то же
+addMergedChunked(stoneBucket, stoneMat, true);   // ФБ53b чанк 150м
+addMergedChunked(officeFurn, officeMat, true);   // ФБ53b чанк 150м
+addMergedChunked(recDark, new THREE.MeshStandardMaterial({color:0x2b2f36,roughness:0.5,metalness:0.55}), false);   // ФБ53b чанк 150м
+addMergedChunked(recGlow, new THREE.MeshStandardMaterial({color:0x39ff70,roughness:0.3,emissive:0x1f6b3a,emissiveIntensity:0.9}), false);   // ФБ53b чанк 150м
+addMergedChunked(kitchenWhite, new THREE.MeshStandardMaterial({color:0xd8dde2,roughness:0.4,metalness:0.3}), false);   // ФБ53b чанк 150м
+addMergedChunked(kitchenDark, new THREE.MeshStandardMaterial({color:0x1a1e24,roughness:0.5,metalness:0.5}), false);   // ФБ53b чанк 150м
+addMergedChunked(screenFurn, screenMat, false);   // ФБ53b чанк 150м
+addMergedChunked(officeSlabBucket, walkMat, true);   // ФБ53b чанк 150м
+addMergedChunked(officeInnerBucket, officeInnerMat, true);   // ФБ53b чанк 150м   // лайнер крашёных стен (тень как у shell)
+addMergedChunked(officeCarpetBucket, officeCarpetMat, false);   // ФБ53b чанк 150м // ковролин: тонкая накладка, тень не даёт
+addMergedChunked(officeCeilBucket, officeCeilMat, false);   // ФБ53b чанк 150м    // подвесной потолок: то же
 scene.add(flatMesh(markWhite, markWMat, 0.02));
 scene.add(flatMesh(markYellow, markYMat, 0.02));
 scene.add(flatMesh(crosswalk, markWMat, 0.02));
@@ -4652,8 +4652,8 @@ const edgeHillMat=new THREE.MeshStandardMaterial({color:0x54684a,roughness:1,fla
   hill(452,-64,30,44,false); hill(688,-60,34,50,true);
   hill(466,-30,16,20,false); hill(676,-26,18,24,false);
   hill(556,-128,40,84,true); hill(612,-118,36,70,false);
-  addMerged(hillBucket,hillMat,true);
-  addMerged(peakBucket,peakMat,true);
+  addMergedChunked(hillBucket,hillMat,true);   // ФБ53b чанк 150м
+  addMergedChunked(peakBucket,peakMat,true);   // ФБ53b чанк 150м
 
   // --- РАЗРУШЕННЫЙ МОСТ: шоссе x=572, палубы y=5.6 (физика — RAMPS 03_cars) ---
   const BX=572, DY=5.6;
@@ -4676,7 +4676,7 @@ const edgeHillMat=new THREE.MeshStandardMaterial({color:0x54684a,roughness:1,fla
   }
   // насыпи-абутменты по бокам моста строит 03_cars (там живёт rampGeo);
   // их коллайдеры — ниже, в блоке парапетов
-  addMerged(rebarB,trunkMat,false);
+  addMergedChunked(rebarB,trunkMat,false);   // ФБ53b чанк 150м
   // ходьба/джетпак: палубы — полы, пролом — насыпь щебня 1.4 м
   floorRects.push({x0:BX-6,z0:-10.2,x1:BX+6,z1:22.2,h:DY});
   floorRects.push({x0:BX-6,z0:-46.2,x1:BX+6,z1:-33.8,h:DY});
@@ -4728,8 +4728,8 @@ const edgeHillMat=new THREE.MeshStandardMaterial({color:0x54684a,roughness:1,fla
   signAt(582,682,Math.PI);   // шоссе, южный тупик
   signAt(478,682,Math.PI);   // кольцо, лесной тупик
   signAt(682,164,-Math.PI/2);// пустынное шоссе, восточный тупик
-  addMerged(poleB,poleMat,false);
-  addMerged(concB,concMat,true);   // ПОСЛЕДНИМ: джерси выше пушатся в concB после первых слияний — урок rampBucket
+  addMergedChunked(poleB,poleMat,false);   // ФБ53b чанк 150м
+  addMergedChunked(concB,concMat,true);   // ФБ53b чанк 150м   // ПОСЛЕДНИМ: джерси выше пушатся в concB после первых слияний — урок rampBucket
 })();
 
 // =====================================================================
@@ -5350,8 +5350,8 @@ const MESAS=[
   // Песок на картах остаётся. ----
   drawSand.push([694,-16,160,477]);
   const wm=addMerged(wallB, rockMat2, true); wm.userData.mesa=1; wm.name='mesaWalls';
-  addMerged(topB, sandMat, false);
-  addMerged(stoneB, rockMat2, true);
+  addMergedChunked(topB, sandMat, false);   // ФБ53b чанк 150м
+  addMergedChunked(stoneB, rockMat2, true);   // ФБ53b чанк 150м
 })();
 
 // Хук groundY шага 3a (вызывается из groundY в 11_ui_input ДО скана floorRects):
