@@ -369,6 +369,7 @@ for(const k in CARMETA){ const m=CARMETA[k];
 // FB42-5: пол кабины (вид от первого лица: сквозь днище/проёмы был виден асфальт)
 const floorMat=new THREE.MeshStandardMaterial({color:0x191d21,roughness:0.92,metalness:0.05});
 const lampBlockGeo=new THREE.BoxGeometry(1,1,1);   // FB42-4: гаранты оптики
+CAR_SHARED_GEO.add(lampBlockGeo);   // ФБ51: общая на все машины — roadblockDespawn/parkLand диспозили её «как уникальную» (пересыл буфера на каждый демонтаж)
 // FB43-4: материалы оптики-гарантов: красный с тёплой эмиссией / светлый полосой
 const tailLampMat=new THREE.MeshStandardMaterial({color:0xa01a22,emissive:0x7a1016,emissiveIntensity:0.9,roughness:0.35,metalness:0.2});
 const headLampMat=new THREE.MeshStandardMaterial({color:0xdde3e8,emissive:0x9aa3aa,emissiveIntensity:0.5,roughness:0.3,metalness:0.4});
@@ -376,11 +377,11 @@ const headLampMat=new THREE.MeshStandardMaterial({color:0xdde3e8,emissive:0x9aa3
 const tailPanelMat=new THREE.MeshStandardMaterial({color:0x08090c,roughness:0.5,metalness:0.4});
 const plateMat=new THREE.MeshStandardMaterial({color:0xc9ccd2,roughness:0.45,metalness:0.35});   // ФБ48-10: рамка номера — светло-серая, БЕЗ эмиссии (была в LightF: ночью рамка светилась прожектором)
 function carModelAdd(M,g,mat){
-  const m=new THREE.Mesh(M.geo,mat); m.castShadow=true; g.add(m);
-  if(M.glassGEO){ const gm=new THREE.Mesh(M.glassGEO,carGlassMat); gm.castShadow=true; g.add(gm); }
-  if(M.lfGEO){ const lm=new THREE.Mesh(M.lfGEO,headMat2); lm.castShadow=true; g.add(lm); }
-  if(M.lrGEO){ const lm=new THREE.Mesh(M.lrGEO,tailMat2); lm.castShadow=true; g.add(lm); }
-  if(M.plateGEO){ const pm=new THREE.Mesh(M.plateGEO,plateMat); pm.castShadow=true; g.add(pm); }   // ФБ48-10
+  const m=new THREE.Mesh(M.geo,mat); m.castShadow=true; g.add(m);   // ФБ53-4: castShadow остаётся ТОЛЬКО на кузове (конвенция фонаря castShadow=(i===0), 03:1506)
+  if(M.glassGEO){ const gm=new THREE.Mesh(M.glassGEO,carGlassMat); g.add(gm); }   // ФБ53-4: стёкла тень НЕ лить — внутри силуэта кузова; depth-проход r128 игнорирует transparency (лила бы короб-тень поверх кузовной)
+  if(M.lfGEO){ const lm=new THREE.Mesh(M.lfGEO,headMat2); g.add(lm); }   // ФБ53-4: оптика <1 дм — лишний depth-draw без визуального вклада
+  if(M.lrGEO){ const lm=new THREE.Mesh(M.lrGEO,tailMat2); g.add(lm); }   // ФБ53-4
+  if(M.plateGEO){ const pm=new THREE.Mesh(M.plateGEO,plateMat); g.add(pm); }   // ФБ48-10 / ФБ53-4: рамка в плоскости борта — тень НЕ лить
   if(M.floorGEO){ const fm=new THREE.Mesh(M.floorGEO,floorMat); g.add(fm); }   // FB42-5
   // FB42-4: у части моделей запечённой оптики НЕТ (fam-диагностика: hatchback
   // без красных ячеек — LightR=0; race без жёлтых — LightF=0, «машина без фар»).
@@ -422,8 +423,10 @@ const AR=0.39;   // FB41-1b: радиус арки кита (замер temp/fb4
                 // вершин body 0.39 вокруг колёсного узла; колесо 0.3)
 const wheelKitMat=useCarEnv(new THREE.MeshStandardMaterial({map:carMapTex,roughness:0.7,metalness:0.3}),0.6);
 const WHEEL_GEO={};
-function wheelGeo(k){ if(!WHEEL_GEO[k]) WHEEL_GEO[k]=mGeo(k+'Pos',k+'Nrm',k+'Uv',k+'Idx'); return WHEEL_GEO[k]; }
+function wheelGeo(k){ if(!WHEEL_GEO[k]){ const gg=WHEEL_GEO[k]=mGeo(k+'Pos',k+'Nrm',k+'Uv',k+'Idx'); CAR_SHARED_GEO.add(gg); }   // ФБ51: китовое колесо общего кэша — под гейтом реестра
+  return WHEEL_GEO[k]; }
 const wheelDiscGeo=new THREE.CircleGeometry(1,16);   // FB41-1b: юнит-круг, скейл по арке
+CAR_SHARED_GEO.add(wheelDiscGeo);   // ФБ51: общий диск заглушек арок — тот же гейт реестра
 // ФБ48-1 (фидбек «у китовых гигантские колёса, процедурные узкие»): колесо КРУГЛОЕ
 // и нормального радиуса — p[1]*WHEEL_R (седан 0.40 м = процедурному 0.36*1.12), ОДИН
 // масштаб на все оси (wheelScale). Было с ФБ42: масштаб ВЕКТОРОМ кузова × WHEEL_K —
@@ -450,7 +453,7 @@ function wheelTrack(M){
     const wg0=wheelGeo(M.wheel||'wheelCar');
     if(!wg0.boundingBox) wg0.computeBoundingBox();
     const sc=M.sc||[1,1,1];
-    M.hw=(wg0.boundingBox.max.x-wg0.boundingBox.min.x)/2*wheelScale(M,M.wp[0]);   // ФБ48-1: единый масштаб
+    M.hw=(M.ww!==undefined?M.ww/2:(wg0.boundingBox.max.x-wg0.boundingBox.min.x)/2*wheelScale(M,M.wp[0]));   // ФБ48-1: единый масштаб   // ФБ51: у CARMETA.ww — фактическая игровая полуширина (fwid-скейл), иначе race-шина вставала в борт
     let fw=0; const pos=M.geo.attributes.position.array;
     for(let i=0;i<pos.length;i+=3){
       const x=pos[i],y=pos[i+1],z=pos[i+2];
@@ -471,7 +474,10 @@ function carWheelsFrom(M,g){
   const sc=M.sc||[1,1,1];
   const hw=M.hw;
   for(const p of M.wp){ const wg=new THREE.Group();
-    const tz=Math.max(M.fw,Math.abs(p[2]))-hw;   // FB46-1: внешняя грань ВРОВЕНЬ с крылом
+    // ФБ51: открытые колёса (wp z вне борта) — центр НА колее: силаэт-проба fb48_11
+    // закладывала центр 0.833 (внутр. грань 0.633 > борт 0.583), старая формула тянула
+    // центр внутрь на полуширину — шина лезла в бортовую панель («торчат через детали»).
+    const tz=Math.abs(p[2])>M.fw?Math.abs(p[2]):Math.max(M.fw,Math.abs(p[2]))-hw;   // FB46-1: закрытые — внешняя грань ВРОВЕНЬ с крылом
     // ФБ48-1: колесо КРУГЛОЕ — единый масштаб wheelScale (радиус p[1]*WHEEL_R);
     // было: вектор кузова × WHEEL_K по осям — эллипс-гигант вдоль машины.
     // FB42-1: ЛЕВЫЕ (p[2]<0) разворачиваются на -π/2 — лицевой гранью НАРУЖУ
@@ -504,6 +510,7 @@ const procTireGeo=(function(){
   const g=new THREE.LatheGeometry(pts.map(function(p){ return new THREE.Vector2(p[0],p[1]); }),18);
   g.rotateX(Math.PI/2); return g;
 })();
+CAR_SHARED_GEO.add(procTireGeo);   // ФБ51: общая шина (дефолт WHEELS_PROC=true) — раньше сносилась при демонтаже блокпоста
 function procWheelsFrom(M,g){
   const ws=[];
   wheelTrack(M);
@@ -515,7 +522,7 @@ function procWheelsFrom(M,g){
   const Sw=(M.ww!==undefined?(M.ww/2)/PROC_W:1);   // ФБ48-10: ширина по CARMETA.ww БЕЗ деления на Sr (было лишнее: 0.90 вместо 0.50)
   const th=PROC_W*Sw;   // ФБ48-1: полуширина шины (фактическая, с масштабом)
   for(const p of M.wp){ const wg=new THREE.Group();
-    const tz=Math.max(M.fw,Math.abs(p[2]))-th;   // FB46-1: та же колея, что у китовых
+    const tz=Math.abs(p[2])>M.fw?Math.abs(p[2]):Math.max(M.fw,Math.abs(p[2]))-th;   // FB46-1: та же колея, что у китовых   // ФБ51: открытые колёса — центр на колее (kit/proc паритет: центры совпадают, скачка при тумблере K нет)
     const tire=new THREE.Mesh(procTireGeo,wheelMat); tire.castShadow=true;   // ФБ48-1b: широкий профиль
     const rim=new THREE.Mesh(wheelRimGeo,rimMat);
     wg.add(tire,rim); wg.scale.set(S,S,Sw);   // ФБ48-9: радиусы X/Y, ширина Z (ось шины); у race Sw<1; прочие Sw=1
@@ -578,7 +585,7 @@ function addCrack(c,where,sgn,at){
 function carDent(c,d,hx,hz){
   const m=carBodyMesh(c); if(!m||c.dead||!m.geometry.attributes.position) return;
   let D=c._dmg;
-  if(!D){ D=c._dmg={mesh:m,origGeo:m.geometry,orig:Float32Array.from(m.geometry.attributes.position.array),bb:new THREE.Box3(),f:0,r:0,rt:0,l:0,popF:0,popR:0,model:!!m.userData.modelBody};   // KITBACK: модельный кузов — один меш без vertex-групп
+  if(!D){ D=c._dmg={mesh:m,origGeo:m.geometry,orig:Float32Array.from(m.geometry.attributes.position.array),bb:new THREE.Box3(),f:0,r:0,rt:0,l:0,popF:0,popR:0,model:!!(m.geometry.userData&&m.geometry.userData.modelBody)};   // KITBACK/ФБ51: модельный кузов — один меш без vertex-групп; флаг на ГЕОМЕТРИИ (349/1401), Mesh.userData его не наследует — читать с m.geometry
     D.bb.set(_cv.set(D.orig[0],D.orig[1],D.orig[2]),_cv);
     for(let i=1;i<D.orig.length/3;i++) D.bb.expandByPoint(_cv.set(D.orig[i*3],D.orig[i*3+1],D.orig[i*3+2]));
     m.geometry=m.geometry.clone(); }   // своя копия — общую не трогаем
@@ -634,9 +641,10 @@ function makeMovingCar(forceTruck){
   carModelAdd(M,g,bm);
   const wheels=(WHEELS_PROC?procWheelsFrom:carWheelsFrom)(M,g);   // ФБ48-7-4: дефолт процедурные (procTireGeo+обод); кит (wheelCar/wheelTruck AMODELS) — тумблер K
   const hl0=M.L*0.5+0.3;
+  const beams=[];   // ФБ53-2: лучи этой машины (гейт carLod)
   for(const zz of [0.55,-0.55]){
     const beam=new THREE.Mesh(beamGeo,beamMat); beam.position.set(hl0+3.5,0.7,zz); beam.userData.noHit=true;
-    g.add(beam); allBeams.push(beam);
+    g.add(beam); allBeams.push(beam); beams.push(beam);   // ФБ53-2: refs на машине — carLod режет по дистанции
   }
   const {bg,doorL,doorR}=tuneCarBody(g,truck?0.412:-0.425,bm,M.side+0.03);   // KITBACK: двери по борту модели (CARMETA.side)
   if(taxi){ const sg=new THREE.Mesh(taxiSignGeo,taxiSignMat); sg.userData.noHit=true;
@@ -653,7 +661,7 @@ function makeMovingCar(forceTruck){
   const t=R(10,laneMaxOf(horiz,line)-10);   // спавн внутри маршрутной сети
   g.rotation.y = horiz? (dirIdx>0?0:Math.PI) : (dirIdx>0?-Math.PI/2:Math.PI/2);
   // spd0 — базовая скорость трафика: торможение у светофоров/в заторе возвращается к ней
-  cars.push({g,horiz,line,lane,dirIdx,spd,spd0:spd,t,L:M.L,truck,wheels,wheelsM:M,bodyG:bg,doorL,doorR,drv:null});
+  cars.push({g,horiz,line,lane,dirIdx,spd,spd0:spd,t,L:M.L,truck,wheels,wheelsM:M,bodyG:bg,doorL,doorR,beams,drv:null});   // ФБ53-2
   carIdxRegister(cars[cars.length-1]);   // фургон-инкассатор/дом-тачка из сейва — тоже мишень пуль
 }
 // послезагрузочные тачки (фургон/купе/миссионная/блокпост/выбитая паркованная/байк из сейва)
@@ -744,9 +752,10 @@ function makeCopCar(){
   haloR.visible=haloB.visible=false; g.add(haloR,haloB);
   const wheels=(WHEELS_PROC?procWheelsFrom:carWheelsFrom)(M,g);
   const hl0=M.L*0.5+0.3;
+  const beams=[];   // ФБ53-2: лучи этой машины (гейт carLod)
   for(const zz of [0.55,-0.55]){
     const beam=new THREE.Mesh(beamGeo,beamMat); beam.position.set(hl0+3.5,0.7,zz); beam.userData.noHit=true;
-    g.add(beam); allBeams.push(beam);
+    g.add(beam); allBeams.push(beam); beams.push(beam);   // ФБ53-2: refs на машине — carLod режет по дистанции
   }
   scene.add(g);
   const horiz=Math.random()<0.5;
@@ -757,7 +766,7 @@ function makeCopCar(){
   const t=R(10,laneMaxOf(horiz,line)-10);   // спавн внутри маршрутной сети
   g.rotation.y = horiz? (dirIdx>0?0:Math.PI) : (dirIdx>0?-Math.PI/2:Math.PI/2);
   const {bg,doorL,doorR}=tuneCarBody(g,-0.425,copBodyMat,M.side+0.03);
-  const c={g,horiz,line,lane,dirIdx,spd,spd0:spd,t,L:M.L,truck:false,wheels,wheelsM:M,bodyG:bg,doorL,doorR,cop:true,barR,barB,haloR,haloB,
+  const c={g,horiz,line,lane,dirIdx,spd,spd0:spd,t,L:M.L,truck:false,wheels,wheelsM:M,bodyG:bg,doorL,doorR,beams,/*ФБ53-2*/cop:true,barR,barB,haloR,haloB,
     copPursuit:false,shootCd:0,stuckT:0,revT:0};
   cars.push(c); copCars.push(c);
   carIdxRegister(c);   // блокпост-копы создаются после загрузки — без регистрации пуля проходит насквозь
@@ -1066,8 +1075,8 @@ scene.add(headGlowP,tailGlowP);
 const parkedCars=[];
 const parkedMeshes={body:[],detail:{}};
 var smallTargetsReady=false; // после первого scene.traverse можно пушить в smallTargets
-const parkedDetailMats=[['tires',wheelMat],['glass',carGlassMat],['tail',tailMat2]];   // KITBACK: стёкла модельных кузовов — carGlassMat; trim у процедурных кузовов больше нет
-function rebuildParkedMeshes(){
+const parkedDetailMats=[['tires',wheelMat],['glass',carGlassMat],['tail',tailMat2],['head',headMat2],['plate',plateMat],['disks',archMat]];   // KITBACK: стёкла модельных кузовов — carGlassMat; trim у процедурных кузовов больше нет   // ФБ50-4: + фары и рамка номера parked   // ФБ51: + заглушки арок — создавались, но в merged не попадали (просветы арок у parked)
+function rebuildParkedMeshesNow(){   // ФБ52b: ядро пересборки — только через flush (см. флаг ниже)
   for(let c=0;c<CAR_COLORS.length;c++){
     const geos=[];
     for(const r of parkedCars) if(!r.dead&&!r.unmerged&&r.colorIdx===c) geos.push(...r.body);
@@ -1102,6 +1111,13 @@ function rebuildParkedMeshes(){
     }
   }
 }
+// ФБ52b (workflow «Оптимизация FPS»): каждый выбой/честная посадка/взрыв паркованной
+// пересобирал ВСЮ парковку (15 полных сканов + merge ~1000 геометрий + загрузка 15 мешей).
+// Лавина (цепной взрыв = 2 пересборки синхронно; несколько parkedDyne в одном кадре)
+// складывается в ОДНУ на кадр: вызовы raise флаг, frame() вызывает flush перед рендером.
+let _parkDirty=false;
+function rebuildParkedMeshes(){ _parkDirty=true; }   // объявление-хелпер поднимается hoisting'ом — ранние вызовы генерации валидны
+function flushParkedMeshes(){ if(_parkDirty){ _parkDirty=false; rebuildParkedMeshesNow(); } }
 function destroyParkedCar(rec){
   if(rec.dead) return;
   rec.dead=true;
@@ -1116,11 +1132,13 @@ function destroyParkedCar(rec){
   function addParked(x,z,rotY,truck){
     const M=CAR_MODELS[carModelKey(truck,false)];   // KITBACK: кузов кита, merged по цветам
     const rec={colorIdx:RI(0,CAR_COLORS.length-1), x, z, dead:false, truck:!!truck, rotY,
-               body:[], tires:[], disks:[], glass:[], tail:[]};
+               body:[], tires:[], disks:[], glass:[], tail:[], head:[], plate:[]};   // ФБ50-4: оптика/рамка номера parked — раньше НЕ клались (дырки в кузове)
     function place(src,arr){ const gg=src.clone(); gg.rotateY(rotY); gg.translate(x,0,z); arr.push(gg); }
     place(M.geo, rec.body);
     if(M.glassGEO) place(M.glassGEO, rec.glass);
     if(M.lrGEO) place(M.lrGEO, rec.tail);
+    if(M.lfGEO) place(M.lfGEO, rec.head);   // ФБ50-4: фары parked — ячейки LightF отсутствовали = дырки в оболочке кузова
+    if(M.plateGEO) place(M.plateGEO, rec.plate);   // ФБ50-4: рамка номера (ФБ48-10) тоже отсутствовала — дырка на носу
     // FB41-1: колёса — kit-гео clone: rotateY(π/2+rotY) (толщина кита X -> в игру Z
     // с разворотом на курс), скейл вектором кузова FB41-1b; диски-заглушки третьим массивом
     const cy=Math.cos(rotY), sy=Math.sin(rotY);
@@ -1390,14 +1408,14 @@ function knockParked(rec,dx,dz,J){ // dx,dz — направление удар�
   // KITBACK8: схема rec модельного паркованного кузова (addParked): body/
   // glass/tail/tires/rims; cabin/trim от процедурных кузовов больше нет —
   // rec.cabin=undefined кидал TypeError на geos.length (фолбэк johnny)
-  const parts=[[rec.body,carBodyMats[rec.colorIdx]],[rec.glass,carGlassMat],[rec.tail,tailMat2],[rec.tires,wheelKitMat],[rec.disks,archMat]];
-  for(const [geos,mat] of parts){
+  const parts=[[rec.body,carBodyMats[rec.colorIdx],true],[rec.glass,carGlassMat,false],[rec.tail,tailMat2,false],[rec.tires,wheelKitMat,true],[rec.disks,archMat,false],[rec.head,headMat2,false],[rec.plate,plateMat,false]]   // ФБ53-4: 3-й элемент — castShadow (кузов/шины легитимно, остальное в силуэте);   // ФБ50-4: выбитая parked возит фары и рамку с собой
+  for(const [geos,mat,cs] of parts){   // ФБ53-4
     if(!geos.length) continue;
     // центр группы = центр машины; ориентацию «вокруг своей оси» снимает сам
     // rotation группы (=rec.rotY), поэтому локально геометрию разворачиваем обратно
     const merged=mergeGeos(geos.map(gg=>gg.clone().translate(-rec.x,0,-rec.z).rotateY(-(rec.rotY||0))));
     merged.userData.modelBody=true;   // кузов — китовая модель (один меш без vertex-групп): капот-задир/висящий бампер отключены, как у модельных машин
-    const m=new THREE.Mesh(merged,mat); m.castShadow=true; g.add(m);
+    const m=new THREE.Mesh(merged,mat); m.castShadow=!!cs; g.add(m);   // ФБ53-4: только кузов/шины
   }
   g.position.set(rec.x,0,rec.z); g.rotation.order='YXZ'; scene.add(g);
   rec.unmerged=true; rec.col.open=true;                 // выпала из меша; коллайдер не мешает полёту
@@ -1430,7 +1448,7 @@ function parkLand(c){
   for(let j=0;j<=N;j++){ const d=Math.abs(lz-j*P); if(d<bestC){bestC=d;jP=j*P;} }
   if(Math.abs(lz-jP)<4.6) lz=jP+(lz>=jP?5.6:-5.6);
   lx=CL(lx,MINX+3,MAXX-3); lz=CL(lz,MINZ+3,MAXZ-3);
-  for(const key of ['body','glass','tail','tires'])   // KITBACK8: схема rec китового кузова
+  for(const key of ['body','glass','tail','tires','head','plate','disks'])   // KITBACK8: схема rec китового кузова   // ФБ50-4: при честной посадке переставляются и оптика/рамка   // ФБ51: + disks — иначе оставались на старом месте и при повторном выбивании уезжали на величину перелёта (оторванные «арки»)
     for(const gg of rec[key]){ // геометрии в мире переставляем: старый центр → поворот → новый центр
       gg.translate(-rec.x,0,-rec.z); gg.rotateY(dyaw); gg.translate(lx,0,lz);
     }
@@ -1804,6 +1822,33 @@ function blockedNormal(x,z,y0){
 // дистанционный LOD мелочи (ФБ15-2): >35 м — без дисков и водителя, >60 м — без дверей-
 // пластинок (кузов под ними закрыт). 17 мешей машины → 10 у дальней; ближняя (игрока) — как была.
 function carLod(c,d2){
+  // ФБ53-2: дистанционная отсечка beam-конусов (находки GPU-workflow 03-2/07-1/13-1/14-2): ночной гейт
+  // 14_main:211-212 переключает visible ТОЛЬКО на флипе порога день/ночь — дальние конусы платят двойную
+  // аддитивную заливку (beamMat DoubleSide+depthWrite:false), а дневные рантайм-спавны (инкассатор/блокпост/
+  // дом-тачка из сейва) платят впустую до ближайшего флипа. Дистанция считается здесь: carLod вызывают по
+  // каждой видимой машине с готовым d2 (14:962) — новых пер-кадровых петель нет. Порог 100 м — конвенция
+  // дистанции отрисовки педов (04:4036); семиметровый конус дальше не читается. Инварианты сохранены:
+  // burned обратно НЕ включаем (гасят 09/10), pCar не трогаем (за ним блок 14:212), дневной/ночной флип
+  // остаётся мастер-выключателем — писатели переживают друг друга (урок ФБ52 «дешевле не писать»: пишем
+  // только при изменении; флип внутри кадра carLod перепишет для дальних позже в том же кадре — carLod
+  // отвечают ПОСЛЕ 14:960/211). beamGateOn — let из 14:37: carLod исполняется только из frame(), TDZ нет.
+  if(c.beams){ const bon=beamGateOn===true&&d2<10000;   // 100^2
+    for(const b of c.beams){ if(b.userData.pCar) continue;
+      const v=bon&&!b.userData.burned; if(b.visible!==v) b.visible=v; } }
+  // ФБ53-1: дальний трафик прячем ЦЕЛИКОМ (находка: у машин нет дистанционного гейта — единственный
+  // писатель видимости 14_main:960 дистанцию не смотрит, carLod гасил только диски/водителя/двери).
+  // Кузов/стёкла/фары/стопы/рамка/пол + 4 колеса = 12–16 рисующих мешей и ~2.3–2.9 тыс. трис на машину
+  // рисовались на любой дистанции. Порог 160 м — ВЫШЕ зоны подвоза преследователей к игроку (~130 м):
+  // «мигалки то есть, то нет» не возвращается (урок NaN-стража). Копы/погоня/блокпосты, миссионная,
+  // гонщики, шоу-кар/купе/свои/байк (player/showcar), инкассатор (van), вертолёт и driving — ИСКЛЮЧЕНЫ
+  // (рантайм-фолбэки и события не прячем). ТОЛЬКО visible, НИКАКОГО dispose — геометрии общие,
+  // CAR_SHARED_GEO (урок ФБ51-10). Огни дальних остаются в Points head/tailGlow (их пишет 14:1145-1147
+  // после carLod каждый кадр — hideCarGlows отсюда не догнать; точечный буфер общий, 2 draw-вызова
+  // всего — правка только косметическая и в 14). Осознанные побочки (из находки): дальние (>160 м)
+  // снайперские попадания лучом не находятся; коллизия пешего игрока уже гейтится c.g.visible (14:1083).
+  // При повторном появлении 14:960 восстановит visible; кэш c._lod не сбрасываем — уровень
+  // пересчитается по новому d2 сам.
+  if(d2>25600&&!c.player&&!c.mission&&!c.racer&&!c.showcar&&!c.van&&!c.cop&&!c.copPursuit&&!c.bike&&c.type!=='heli'&&c!==driving){ c.g.visible=false; return; }
   const lvl=d2>3600?2:(d2>1225?1:0);
   if(c._lod===lvl) return; c._lod=lvl;
   if(c.wheels) for(const wg of c.wheels){ if(wg.children.length>1) wg.children[1].visible=lvl<1; }
