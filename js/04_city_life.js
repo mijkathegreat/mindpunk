@@ -3350,8 +3350,8 @@ function updateSay(dt){
       const rows=[['ОРИОН-7 — ОРБИТА','—'],['ОРИОН-8 — ПРИЁМ','—'],['ЗЕТА-КРЫЛО — ГРУЗ','ПО ГРАФИКУ']];
       if(STH.st==='count') rows[0][1]='ЗАПУСК ЧЕРЕЗ '+Math.ceil((10000-(performance.now()-STH.t))/1000)+' С';
       else if(STH.st==='burn') rows[0][1]=blink?'СТАРТ':'· · ·';
-      else if(STH.st==='away') rows[0][1]='ВОЗВРАТ ЧЕРЕЗ '+Math.max(0,Math.ceil(110-(performance.now()-STH.t)/1000))+' С';   // ФБ36: отсчёт до возврата
-      else if(STH.st==='landing') rows[0][1]='ПОСАДКА ЧЕРЕЗ '+Math.max(0,Math.ceil(14-(performance.now()-STH.t)/1000))+' С';   // ФБ36: отсчёт до посадки
+      else if(STH.st==='away') rows[0][1]='ВОЗВРАТ ЧЕРЕЗ '+Math.max(0,Math.ceil(110-(performance.now()-STH.t)/1000))+' С';   // ФБ36: отсчёт до возврата; ФБ76: возврат восстановлен (ФБ75 ошибочно убрал) — точка исчезновения/появления поднята до 520 м
+      else if(STH.st==='landing') rows[0][1]='ПОСАДКА ЧЕРЕЗ '+Math.max(0,Math.ceil(20-(performance.now()-STH.t)/1000))+' С';   // ФБ36: отсчёт до посадки; ФБ76: 14->20 с
       else if(STH.st==='dwell') rows[0][1]='К РУЛЕЖНОЙ';
       for(let i=0;i<3;i++){
         x7.textAlign='left'; x7.fillStyle='#eef2f6'; x7.font='700 44px Arial';   // ФБ36-B: 52px не влезал рядом с отсчётом
@@ -3438,15 +3438,27 @@ function updateSay(dt){
           if(STH.smkA<=0){ STH.smkA=0.05;   // FB46-4: дым набора высоты — гуще и дольше
             spawnSmoke(759+R(-1.5,1.5),22+R(-1.5,1.5),R(-0.7,0.7),R(-0.7,0.7),false,rk.position.y-1,2.0); }
         }
-        if(tt>=4&&rk.visible&&!STH.ride) rk.visible=false;
+        else if(rk.position.y<520){   // ФБ76: набор высоты ПРОДОЛЖАЕТСЯ до точки исчезновения (было: скрытие на tt>=4 при ≈258 м — «исчезала слишком низко от земли»)
+          rk.position.y+=dt*22;
+          STH.fire.scale.set(1.3,1.3*(0.9+0.3*Math.sin(now*0.05)),1.3);
+          STH.eng.intensity=CL(1-(tt-4)/14,0,1)*(3.0+0.4*Math.sin(now*0.03));   // факел гаснет к точке (14 с набора)
+          STH.smkA-=dt;
+          if(STH.smkA<=0){ STH.smkA=0.05;
+            spawnSmoke(759+R(-1.5,1.5),22+R(-1.5,1.5),R(-0.7,0.7),R(-0.7,0.7),false,rk.position.y-1,2.0); }
+        }
+        // ФБ76: точка исчезновения/возврата = 520 м (было: скрытие ≈258 м, появление перед посадкой 260 м — «появлялась там же»):
+        // всадник заходит на посадку при достижении точки; зритель скрывается на точке и возвращается по истечении away
+        if(!STH.ride&&rk.visible&&rk.position.y>=520) rk.visible=false;
         sthRoar(0.0001);
         { const secA=Math.ceil((110000-(now-STH.t))/1000); if(boardNear&&'away'+secA!==STH.boardKey) sthRedraw('away'+secA); }   // ФБ36: тик отсчёта. ФБ53-4c: гейт по близости к табло
-        // ФБ33: ВСАДНИК пропускает away (110 с) при tt>=4 — мгновенный заход на посадку
-        if(STH.ride&&tt>=4){ STH.st='landing'; STH.t=now; rk.visible=true; rk.position.y=260; STH.fire.visible=true; sthRedraw('landing'); }
-        else if(now-STH.t>110000){ STH.st='landing'; STH.t=now; rk.visible=true; rk.position.y=260; STH.fire.visible=true; sthRedraw('landing'); }
+        // ФБ33: ВСАДНИК пропускает away (110 с) — заход на посадку при достижении точки (ФБ76: было tt>=4 при ≈258 м; телепорт на 260 дал бы видимый райд-камерой прыжок)
+        if(STH.ride&&rk.position.y>=520){ STH.st='landing'; STH.t=now; rk.visible=true; STH.fire.visible=true; sthRedraw('landing'); }
+        else if(now-STH.t>110000){   // ФБ76: зрительский возврат ВОЗВРАЩЁН (ФБ75 ошибочно убрал — юзер: «должна возвращаться, как и раньше»):
+          // появляется на точке 520 м и садится (landing 20 с)
+          STH.st='landing'; STH.t=now; rk.visible=true; rk.position.y=520; STH.fire.visible=true; sthRedraw('landing'); }
       } else if(STH.st==='landing'){
-        const k=Math.min(1,(now-STH.t)/14000);
-        rk.position.y=260+(RKB-260)*k*k;
+        const k=Math.min(1,(now-STH.t)/20000);   // ФБ76: 14->20 с — со 520 м скорость снижения та же, что была с 260 м за 14 с
+        rk.position.y=520+(RKB-520)*k*k;
         STH.fire.scale.set(1.1,1.1*(0.7+0.25*Math.sin(now*0.045)),1.1);
         STH.smkT-=dt;
         if(STH.smkT<=0){ STH.smkT=0.05;   // FB46-4: МНОГО дыма — ретро-кольцо + колонна, жизни х2.4
@@ -3456,7 +3468,7 @@ function updateSay(dt){
         STH.eng.intensity=2.6+0.4*Math.sin(now*0.027);   // FB46-4: хвост на посадке
         sthRoar(CL(1-d/240,0,1)*0.42);
         shake=Math.min(1.1,shake+dt*1.1*CL(1-d/180,0,1));
-        { const secL=Math.ceil((14000-(now-STH.t))/1000); if(boardNear&&'land'+secL!==STH.boardKey) sthRedraw('land'+secL); }   // ФБ36: тик отсчёта посадки. ФБ53-4d: гейт по близости к табло
+        { const secL=Math.ceil((20000-(now-STH.t))/1000); if(boardNear&&'land'+secL!==STH.boardKey) sthRedraw('land'+secL); }   // ФБ76: 20 с   // ФБ36: тик отсчёта посадки. ФБ53-4d: гейт по близости к табло
         if(k>=1){ rk.position.y=RKB; STH.st='dwell'; STH.t=now; STH.fire.visible=false; sthRedraw('dwell');
           // ФБ33: ВЫСАДКА всадника — на плато у площадки (5.0 м от ракеты > r3.5 — без
           // мгновенного ре-бординга; groundY 2.0 — БЕЗ падения с высоты)
