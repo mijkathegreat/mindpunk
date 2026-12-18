@@ -395,6 +395,8 @@ function tileBuildComp(){
 }
 // --- замена renderFrame при TILE.on ---
 function tileFrame(nightK){
+  scene.updateMatrixWorld();   // ФБ67: запечь матрицы ОДИН раз за кадр — tile обходит сцену 3 раза (A/B/FX),
+  // при scene.autoUpdate=false ни один renderer.render не запечёт заново (обход = 23.8% CPU до ФБ67)
   const sz=new THREE.Vector2(); renderer.getSize(sz);
   const pr=renderer.getPixelRatio();
   const w=Math.max(2,Math.floor(sz.x*pr)), h=Math.max(2,Math.floor(sz.y*pr));
