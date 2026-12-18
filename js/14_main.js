@@ -11,6 +11,7 @@
 const DAY_SECONDS=60;
 const DRIFT={score:0,t:0,key:''};   // дрифт-комбо (фидбек «5»)
 let startTime=performance.now();   // let: эпилог сюжета сдвигает отсчёт, чтобы цикл продолжился с его рассвета
+var TILE_ACTIVE=false;   // ФБ66: TDZ-безопасное зеркало TILE.on — city.html грузит скрипты ПОЭТАПНО, rAF может тикнуть между js/14 и js/15, а TILE (const в 15) до своей оценки в TDZ (typeof НЕ спасает — TDZ-let бросает ReferenceError, урок ФБ53); var вне TDZ, пишет его T-тумблер js/15
 let prevT=startTime;
 const camPos=new THREE.Vector3(playerState.x,2,playerState.z-6);
 const camAim=new THREE.Vector3(); let camAimOn=false;   // крышный кинематограф: скользящий прицел (без рывков)
@@ -293,7 +294,7 @@ function frame(){
   // источников и горят всегда. Перекомпиляции кэшируются после первого прохода,
   // как и существующие две за игровой день на рассвете/закате
   const inCab=ELEV.playerIn()||AELEV.playerIn();
-  const wantVis=lampAllOn&&glE>0.1&&!inCab;
+  const wantVis=lampAllOn&&glE>0.1&&!inCab&&!TILE_ACTIVE;   // ФБ66: в tile реальный пул фонарей NEVER visible — число источников постоянно (13), рекомпиляционная волна заката/рассвета (~17:00/6:00 экранного) мертва; фонари tile покрывает виртуальный пул (js/15 poolN=0)   // БИСЕКЦИЯ-РЕВЕРТ
   if(wantVis!==lampAllVis){ lampAllVis=wantVis; for(const l of lampAllLights) l.visible=wantVis; }
   if(lampAllVis) for(const l of lampAllLights) l.intensity=l.userData.on?glE*1.4:0;
   lampPoolMat.opacity=glE*0.78;
