@@ -43,7 +43,9 @@ const FACE_MATS=(function(){
       x.strokeStyle='#5a3a2c'; x.lineWidth=5; x.beginPath(); x.moveTo(52,89); x.lineTo(76,89); x.stroke();
     }
     const tx=new THREE.CanvasTexture(c); tx.encoding=THREE.sRGBEncoding;
-    out.push(new THREE.MeshStandardMaterial({map:tx,alphaTest:0.4,roughness:0.9,metalness:0}));
+    const fm=new THREE.MeshStandardMaterial({map:tx,alphaTest:0.4,roughness:0.9,metalness:0});
+    fm.userData.pedrKind='face'+v;   // ФБ70: бакеты по variant-материалу (pedrKind читает userData)
+    out.push(fm);
   }
   return out; })();
 function limb(len,r){ return new THREE.CylinderGeometry(r*0.85,r,len,6).clone().translate(0,-len/2,0); }
@@ -3985,9 +3987,12 @@ function updateWild(dt,now){
 // fragment — от vertexColors||instancingColor; color_vertex множит instanceColor в vColor).
 // ============================================================
 const PEDR=(function(){
-  const GEOS=[torsoGeo,torsoGeoF,headGeo,hairGeo,legGeo,armGeo,breastGeo,hairLongGeo,bikiniBottomGeo];
+  const GEOS=[torsoGeo,torsoGeoF,headGeo,hairGeo,legGeo,armGeo,breastGeo,hairLongGeo,bikiniBottomGeo,faceGeo];
+// ФБ70: лицо педа — слот 9: раньше ОБЫЧНЫЙ меш на каждого педа в графе (лиц в графе ~10-150
+// вызовов/кадр в толпе); теперь инстанс-бакеты по variant-материалу (см. FACE_SLOT).
   const SLOT=new Map(); for(let i=0;i<GEOS.length;i++) SLOT.set(GEOS[i],i);
-  const LODGEO=new Set([hairGeo,breastGeo,hairLongGeo]);   // direct-дети из LOD-списка (>45м не рисуем)
+  const LODGEO=new Set([hairGeo,breastGeo,hairLongGeo,faceGeo]);
+const FACE_SLOT=9;   // ФБ70: индекс faceGeo в GEOS — бакеты лица без тени и с own kind-маршрутом   // direct-дети из LOD-списка (>45м не рисуем)
   const CAP_A=320, CAP_B=800;   // A: педы <25м (тень); B: 25..100м. Ноги/руки x2 инстанса на педа
   // AUDIT-A (вариант A): БАКЕТЫ ПО ТИПУ ТКАНИ. Было: материал на слот с map:detailTex —
   // PBR-ткани fabMat (skin/hair) и узоры ФБ39 (clothMat) на толпе не рендерились
@@ -4015,7 +4020,7 @@ const PEDR=(function(){
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(cap*3),3);   // ПРЕД-аллокация
       im.instanceColor.setUsage(THREE.DynamicDrawUsage);
-      im.count=0; im.frustumCulled=false; im.castShadow=!sh;
+      im.count=0; im.frustumCulled=false; im.castShadow=!sh&&slot!==FACE_SLOT;
       im.userData.noHit=true;   // noHit: в рейкаст-списки не попасть; пед ищется по скрытому оригиналу
       scene.add(im); BUCKETS.set(key,im);
     }
