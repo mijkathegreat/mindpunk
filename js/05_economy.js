@@ -798,13 +798,16 @@ function initAudio(){ try{
     const f=a.createBiquadFilter(); f.type=type; f.frequency.value=freq; if(q)f.Q.value=q;
     const g=a.createGain(); g.gain.value=0; s.connect(f); f.connect(g); g.connect(master); s.start();
     return {f,g}; };
-  const osc=(type,freq)=>{ const o=a.createOscillator(); o.type=type; o.frequency.value=freq;
-    const g=a.createGain(); g.gain.value=0; o.connect(g); g.connect(master); o.start(); return {o,g}; };
-  // двигатель: пила + октава с лёгкими биениями + квадрат-«рычание» — ярче живого мотора,
-  // а не глухой гул; шум качения шин отдельно
-  const e1=osc('sawtooth',70), e2=osc('sawtooth',142), e3=osc('square',213);
+  const osc=(type,freq,dest)=>{ const o=a.createOscillator(); o.type=type; o.frequency.value=freq;
+    const g=a.createGain(); g.gain.value=0; o.connect(g); g.connect(dest||master); o.start(); return {o,g}; };
+  // двигатель v3 («звук поприятней, зудит»): прежняя схема (пила+пила+квадрат В ЛОБ в мастер)
+  // звенела верними гармониками + rasp выше 3 кГц. Теперь: общий ТОН-ФИЛЬТР (lowpass) на
+  // моторную шину — темпеёт с оборотами (холостые глуше, отсечка ярко но не режет), саб-октава
+  // синуса e0 даёт «тело»/вес (баланс вниз — меньше писка), e3 square->triangle (мягче).
+  const engTone=a.createBiquadFilter(); engTone.type='lowpass'; engTone.frequency.value=650; engTone.Q.value=0.5; engTone.connect(master);
+  const e0=osc('sine',35,engTone), e1=osc('sawtooth',70,engTone), e2=osc('sawtooth',142,engTone), e3=osc('triangle',213,engTone);
   const roll=noise('lowpass',260);
-  const rasp=noise('bandpass',1400,1.1); // шипение впуска/выпуска, растёт с газом
+  const rasp=noise('bandpass',900,0.7);   // шипение впуска/выпуска — приприжено (Q шире, центр ниже в updateLoops): прежние 1400/Q1.1 + разгон до 3.4 кГц = «зудящий» писк
   const nitroO=osc('sawtooth',1800);   // ДВ v2: турбинный свист нитро (нарастает медленно)
   const ilfo=osc('sine',7.5);          // ДВ v2: «подсадка» холостых — глубина в e1.g.gain
   const ilfoG=a.createGain(); ilfoG.gain.value=0;
@@ -826,8 +829,9 @@ function initAudio(){ try{
   const horn1=osc('square',392), horn2=osc('square',494);   // гудок: два расстроенных квадрата
   // чужие моторы (фидбек «от чужих тачек нет звука»): ОДИН голос на ближайшую
   // едущую машину — узлов константно, громкость 10-20% от своего двигателя
-  const t1=osc('sawtooth',72), t2=osc('square',145);
-  loops={e1,e2,e3,roll,rasp,nitroO,ilfoG,rot,chopG,turb,wh1,wh2,vibG,jet,skid,el1,el2,horn1,horn2,t1,t2};
+  const trafTone=a.createBiquadFilter(); trafTone.type='lowpass'; trafTone.frequency.value=750; trafTone.Q.value=0.5; trafTone.connect(master);
+  const t1=osc('sawtooth',72,trafTone), t2=osc('square',145,trafTone);
+  loops={e0,engTone,trafTone,e1,e2,e3,roll,rasp,nitroO,ilfoG,rot,chopG,turb,wh1,wh2,vibG,jet,skid,el1,el2,horn1,horn2,t1,t2};
 }catch(e){} }
 function _lp(p,v,tc){ try{ p.setTargetAtTime(v,actx.currentTime,tc); }catch(e){} }
 let loopsIdle=false;   // ФБ52: последний кадр был «всё нули» — см. гейт в начале updateLoops
@@ -862,15 +866,20 @@ function updateLoops(){
   const tf=62+(tcar||0)*6.2;
   const idleAll=!car&&!heli&&!jetOn&&!elOn&&!hornOn&&tv===0;
   if(idleAll&&loopsIdle) return;   // ФБ52: второй подряд нулевой кадр — не пишем ничего
+  // мотор v3: тон-фильтр темпеёт с оборотами (холостые ~420 Гц глухие, отсечка ~940 Гц —
+  // ярко но не режет); саб-октава e0 = вес; rasp приприжен (центр до ~1.7 кГц вместо 3.4)
+  _lp(loops.engTone.frequency,300+ef*2.2,0.06);
+  _lp(loops.e0.o.frequency,ef*0.5,0.05);
   _lp(loops.e1.o.frequency,ef,0.05); _lp(loops.e2.o.frequency,ef*2.03,0.05); _lp(loops.e3.o.frequency,ef*3.02,0.05);
+  _lp(loops.e0.g.gain,car?CL(0.024+gas*0.01+sv*0.002,0,0.075):0,0.06);
   _lp(loops.e1.g.gain,car?CL(0.042+gas*0.02+sv*0.0032+(nitroOn?0.012:0),0,0.16):0,0.06);
   _lp(loops.e2.g.gain,car?CL(0.026+gas*0.012+sv*0.0022,0,0.11):0,0.06);
   _lp(loops.e3.g.gain,car?CL(0.010+gas*0.005+sv*0.0011,0,0.055):0,0.06);
   _lp(loops.ilfoG.gain,car&&sv<2.5?0.013:0,0.3);   // подсадка холостых
   _lp(loops.nitroO.o.frequency,1500+sv*46,0.22);   // турбина накручивается НЕ мгновенно
   _lp(loops.nitroO.g.gain,nitroOn?0.02:0,0.18);
-  _lp(loops.rasp.f.frequency,1200+sv*60+gas*420,0.1);
-  _lp(loops.rasp.g.gain,car?CL(0.014+sv*0.003+gas*0.008,0,0.10):0,0.1);
+  _lp(loops.rasp.f.frequency,600+sv*32+gas*240,0.1);
+  _lp(loops.rasp.g.gain,car?CL(0.011+sv*0.0024+gas*0.006,0,0.075):0,0.1);
   _lp(loops.roll.f.frequency,200+sv*55,0.1);
   _lp(loops.roll.g.gain,car?CL(sv*0.006,0,0.11):0,0.1);
   // занос: порог ~2.2 м/с боковой — обычный проезд поворота не визжит
