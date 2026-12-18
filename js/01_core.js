@@ -176,6 +176,8 @@ function bloomPass(mat,src,rt){
 }
 // nightK — доля ночного света 0..1 (14_main: glE). Единственная точка вывода кадра.
 function renderFrame(nightK){
+  scene.updateMatrixWorld();   // ФБ67: запечь матрицы ОДИН раз за кадр (scene.autoUpdate=false — см. создание сцены);
+  // момент тот же, что был внутри renderer.render: логика кадра уже отработала, рендер ещё нет
   const B=BLOOM; B.k=nightK;
   renderer.info.reset();
   const act=(B.on&&B.ok&&qLevel<3)||B.debugPass;
@@ -215,6 +217,11 @@ function renderFrame(nightK){
 renderer.info.autoReset=false;   // статистика F3 — за весь кадр (сцена + проходы), а не за последний проход
 
 const scene  = new THREE.Scene();
+// ФБ67: обход матриц ОДИН раз за кадр вместо каждого renderer.render (CPU-профиль: updateMatrixWorld
+// = 23.8% кадра в tile — рендер зовётся 3 раза (пассы A/B/FX) и каждый запкавал compose+multiply для
+// всех 6781 объектов). Ручной вызов: начало renderFrame (здесь) и tileFrame (js/15). Сцены BLOOM/compScene
+// НЕ тронуты — у них свой autoUpdate (по паре объектов).
+scene.autoUpdate = false;
 scene.fog = new THREE.FogExp2(0x0a121e, 0.0030);
 const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.1, 2000);
 
