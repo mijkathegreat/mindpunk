@@ -57,7 +57,7 @@ function tilePatchBasic(m){
 function tileCollect(){
   TILE.hide.length=0; TILE.lights.length=0;
   scene.traverse(o=>{
-    if(o.isLight){ if((o.isPointLight||o.isSpotLight)&&o.intensity>0.01){ TILE.lights.push(o); } return; }
+    if(o.isLight){ if(o.visible&&(o.isPointLight||o.isSpotLight)&&o.intensity>0.01){ TILE.lights.push(o); } return; }   // ФБ66: скрытые НЕ собираем — остаточная intensity скрытых lampAllLights (в tile они всегда скрыты) не должна течь в пул тайлов
     if(!o.isMesh&&!o.isPoints&&!o.isLine&&!o.isSprite) return;
     const m=o.material; if(!m) return;
     // ФБ59: FX-гейт. Прозрачные/аддитивные/Points/Line/Sprite (кроме неба/звёзд/луны/солнца — они
@@ -108,12 +108,18 @@ function tileEnsureRT(w,h){
   if(TILE.RTa) TILE.RTa.dispose(); if(TILE.RTn) TILE.RTn.dispose();
   if(TILE.tiles) TILE.tiles.dispose();
   TILE.RTa=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,format:THREE.RGBAFormat});
-  TILE.RTn=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,format:THREE.RGBAFormat,depthTexture:new THREE.DepthTexture(w,h,THREE.UnsignedIntType)});   // ФБ59b: 16 бит по умолчанию квантовали глубину хуже 0.045 м на дистанции — FX-пасс терял пятна пулов
+  TILE.RTn=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.NearestFilter,magFilter:THREE.LinearFilter,format:THREE.RGBAFormat,depthTexture:new THREE.DepthTexture(w,h,THREE.UnsignedIntType)});   // ФБ65: magFilter Linear — нормали при апскейле капа (Nearest давал 2x2-блоки)   // ФБ59b: 16 бит по умолчанию квантовали глубину хуже 0.045 м на дистанции — FX-пасс терял пятна пулов
   // ФБ59: FX RT — поверх композита; depth SHARED с пасс B (окклюзия непрозрачной геометрией);
   // encoding sRGB — как B.rtA форварда: FX-материалы в fxRT получают ACES+кодирование как в сцене
   TILE.fxRT=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,format:THREE.RGBAFormat});
   TILE.fxRT.texture.encoding=THREE.sRGBEncoding;
   TILE.fxRT.depthTexture=TILE.RTn.depthTexture;
+  // ФБ66: compRT — композит в РАЗРЕШЕНИИ G-buffer: всё, что композит сэмплит (альбедо/нормали/
+  // глубина), уже (w,h)=G-buffer; полный разрешающий фрагмент-пасс на 4K был главным добавочным
+  // филлом тайла («fps вдвое ниже»). bright/grade апскейлят compRT линейно; глубина не нужна.
+  if(TILE.compRT) TILE.compRT.dispose();
+  TILE.compRT=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,format:THREE.RGBAFormat,depthBuffer:false,stencilBuffer:false});
+  TILE.compRT.texture.encoding=THREE.sRGBEncoding;   // ФБ66-fix: КАК B.rtA форварда (01_core:159) — без него композит пишет LINEAR, а bright/grade сэмплит как sRGB: средние тона темнеют (эмиссия у ~1.0 почти не страдает) — ночная улица без луж
   TILE.tx=Math.ceil(w/TILE.TS); TILE.ty=Math.ceil(h/TILE.TS);
   // ФБ54s: 2D список слотов — строка (yy*MAXL+k) тайла (xx,yy) есть слот k; r=индекс (255=пусто), a=занят
   TILE.tileArr=new Uint8Array(TILE.tx*TILE.ty*TILE.MAXL*4);
@@ -170,7 +176,7 @@ function tileVirtualLights(){
       if(ddx*ddx+ddz*ddz<48400) cand.push([ddx*ddx+ddz*ddz,lx,lz]);   // ФБ60: 220 м — «все фонари»: за радиусом fog и дистанция скрывают расклад света, pool-декали остаются
     }
     cand.sort((a,b)=>a[0]-b[0]);
-    const poolN=(lampAllOn&&lampAllVis)?lampAllLights.length:lampRealLights.length;
+    const poolN=0;   // ФБ66: в tile реальный пул фонарей ВСЕГДА скрыт (wantVis !TILE.on в 14_main) — виртуальные покрывают всех кандидатов с k=0 (VIRT_LAMPS=190 > 20 реальных; радиус 220 м шире реальных 95 м)
     const n=Math.min(cand.length,poolN+TILE.VIRT_LAMPS);
     for(let k=poolN;k<n;k++){
       if(TILE.lights.length>=TILE.NL) break;   // ФБ60: guard пула — юниформ-массив ровно NL
@@ -285,11 +291,19 @@ function tileBuildComp(){
         if(sc.x<0.0||sc.x>1.0||sc.y<0.0||sc.y>1.0||sc.z>1.0){ sunSh=1.0; }
         else {
           vec2 te=uShadowTexel;
-          float sh=(sc.z<=unpackRGBAToDepth(texture2D(uShadowMap,sc.xy))?1.0:0.0);
-          sh+=(sc.z<=unpackRGBAToDepth(texture2D(uShadowMap,sc.xy+vec2( te.x, te.y)))?1.0:0.0);
-          sh+=(sc.z<=unpackRGBAToDepth(texture2D(uShadowMap,sc.xy+vec2(-te.x, te.y)))?1.0:0.0);
+          // ФБ66: PCF 3x3 (было 4 диагональных тапа) — «тени пикселеватые очень»: 2048 на ±95 м
+          // = 9.3 см/тексел, рваные ступени; 9 тапов с центром дают мягкую кромку, как PCFSoft
+          // форварда на той же карте (4096 НЕ берём: 64 МБ depth-пэка = пейджинг на iGPU, урок ФБ65)
+          float sh=(sc.z<=unpackRGBAToDepth(texture2D(uShadowMap,sc.xy+vec2(-te.x,-te.y)))?1.0:0.0);
+          sh+=(sc.z<=unpackRGBAToDepth(texture2D(uShadowMap,sc.xy+vec2( 0.0,-te.y)))?1.0:0.0);
           sh+=(sc.z<=unpackRGBAToDepth(texture2D(uShadowMap,sc.xy+vec2( te.x,-te.y)))?1.0:0.0);
-          sunSh=sh*0.25;
+          sh+=(sc.z<=unpackRGBAToDepth(texture2D(uShadowMap,sc.xy+vec2(-te.x, 0.0)))?1.0:0.0);
+          sh+=(sc.z<=unpackRGBAToDepth(texture2D(uShadowMap,sc.xy             ))?1.0:0.0);
+          sh+=(sc.z<=unpackRGBAToDepth(texture2D(uShadowMap,sc.xy+vec2( te.x, 0.0)))?1.0:0.0);
+          sh+=(sc.z<=unpackRGBAToDepth(texture2D(uShadowMap,sc.xy+vec2(-te.x, te.y)))?1.0:0.0);
+          sh+=(sc.z<=unpackRGBAToDepth(texture2D(uShadowMap,sc.xy+vec2( 0.0, te.y)))?1.0:0.0);
+          sh+=(sc.z<=unpackRGBAToDepth(texture2D(uShadowMap,sc.xy+vec2( te.x, te.y)))?1.0:0.0);
+          sunSh=sh/9.0;
         }
       }
       if(uSunI>0.0) acc+=uSunCol*uSunI*sunSh*max(dot(N,uSunDirV),0.0);
@@ -384,7 +398,13 @@ function tileFrame(nightK){
   const sz=new THREE.Vector2(); renderer.getSize(sz);
   const pr=renderer.getPixelRatio();
   const w=Math.max(2,Math.floor(sz.x*pr)), h=Math.max(2,Math.floor(sz.y*pr));
-  tileEnsureRT(w,h);
+  // ФБ65: кап внутреннего разрешения tile G-buffer — на 2K/4K с масштабированием полный буфер
+  // (3840×2160) стоит ~33 МБ за RT (альбедо+нормали+depth+FX ≈ 130-260 МБ СВЕРХУ форварда);
+  // на iGPU с общей RAM это пейджинг — «фризы по многу секунд, CPU/GPU не 100%». Композит —
+  // в полном разрешении (финальная картинка не мылится); 1080p: sc=1, ничего не меняется
+  const _cap=[1920,1920,1536,1280,1280][qLevel]||1920, _sc=Math.min(1, _cap/Math.max(w,h));   // ФБ66: кап адаптивный по ступени качества — на просадке FPS G-buffer и композит дешевеют сами; гистерезис applyQuality редок, перевыделение RT разовое
+  const tw=Math.max(2,Math.floor(w*_sc)), th=Math.max(2,Math.floor(h*_sc));
+  tileEnsureRT(tw,th);
   TILE.nightK=nightK;                                          // ФБ54s-2: glE форварда — локальная переменная frame(), из js/15 не видна; nightK и есть она (01_core:164)
   camera.updateMatrixWorld();                                   // ФБ54l: куллинг по матрице ТЕКУЩЕГО кадра (раньше — инверс прошлого рендера)
   camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
@@ -417,7 +437,10 @@ function tileFrame(nightK){
   u.tAlbedo.value=TILE.RTa.texture; u.tNrm.value=TILE.RTn.texture;
   u.tEnv.value=(TILE.nightK>0.55)?carEnvNight:carEnvDay;   // ФБ63: день/ночь куб — порог как в carEnvFrame (js/03 glE>0.55)
   u.tDepth.value=TILE.RTn.depthTexture; u.tTiles.value=TILE.tiles;
-  u.uTilesDim.value.set(TILE.tx,TILE.ty*TILE.MAXL); u.uRes.value.set(w,h);   // ФБ54s: 2D список слотов
+  u.uTilesDim.value.set(TILE.tx,TILE.ty*TILE.MAXL);   // ФБ54s: 2D список слотов
+  // ФБ66: композит теперь в разрешении G-buffer (compRT tw/th) — грид и композит 1:1:
+  // uTilePx=TILE.TS, uRes — высота compRT для y-флица. Прямой пасс на экран (редкий) переставляет на полные.
+  u.uRes.value.set(tw,th); u.uTilePx.value=TILE.TS;
   const fovR=camera.fov*Math.PI/360;
   u.uTanHalf.value.set(Math.tan(fovR)*camera.aspect, Math.tan(fovR));
   u.uNear.value=camera.near; u.uFar.value=camera.far;
@@ -458,6 +481,7 @@ function tileFrame(nightK){
   const k=act?B.base*nightK:0; B.str=k;
   const grade=B.ok&&qLevel<3&&!B.gOff;
   if(k<=0.02&&!B.debugPass&&!grade){                       // низкое качество / WebGL1 / grade выкл — как прежде, прямо на экран
+    u.uRes.value.set(w,h); u.uTilePx.value=TILE.TS*w/tw;   // ФБ66: экранное разрешение (композит не в compRT)
     renderer.setRenderTarget(null); renderer.setClearColor(cc,1);
     renderer.render(TILE.compScene,TILE.compCam); return;
   }
@@ -465,7 +489,7 @@ function tileFrame(nightK){
   renderer.getDrawingBufferSize(_dbSize);
   const pw=Math.max(8,_dbSize.x|0), ph=Math.max(8,_dbSize.y|0);
   if(pw!==B.w||ph!==B.h) bloomTargets(pw,ph);
-  renderer.setRenderTarget(B.rtA); renderer.setClearColor(0x000000,1);
+  renderer.setRenderTarget(TILE.compRT); renderer.setClearColor(0x000000,1);   // ФБ66: композит в разрешении G-buffer (B.rtA — мишень bloom-цепочки форварда, тайлу больше не нужен как база)
   renderer.render(TILE.compScene,TILE.compCam);
   renderer.setClearColor(cc,1);
   // ФБ59: FX-пасс — объекты слоя 1 (прозрачные/аддитивные/Points/Line/Sprite) в fxRT: очистка
@@ -486,20 +510,20 @@ function tileFrame(nightK){
   B.mComp.uniforms.tFx.value=TILE.fxRT.texture; B.mComp.uniforms.sFx.value=1;
   if(k<=0.02&&!B.debugPass){                               // день: только grade (bloom-слагаемые в нуль)
     B.q.material=B.mComp;
-    B.mComp.uniforms.tScene.value=B.rtA.texture; B.mComp.uniforms.tTight.value=B.rtA.texture; B.mComp.uniforms.tWide.value=B.rtA.texture;
+    B.mComp.uniforms.tScene.value=TILE.compRT.texture; B.mComp.uniforms.tTight.value=TILE.compRT.texture; B.mComp.uniforms.tWide.value=TILE.compRT.texture;   // ФБ66: база — compRT
     B.mComp.uniforms.s1.value=0; B.mComp.uniforms.s2.value=0;
     gradeSet(B.mComp,nightK);
     renderer.setRenderTarget(null); renderRaw(B.sc,B.cam); return;
   }
   // ночь: bloom (bright->blur pass->comp) + grade
   B.mBright.uniforms.texel.value.set(1/pw,1/ph);
-  bloomPass(B.mBright,B.rtA,B.rtB);
+  bloomPass(B.mBright,TILE.compRT,B.rtB);   // ФБ66: bright берёт композит из compRT (линейный апскейл в rtB)
   B.mBlur.uniforms.dir.value.set(1/B.w4,0); bloomPass(B.mBlur,B.rtB,B.rtC);
   B.mBlur.uniforms.dir.value.set(0,1/B.h4); bloomPass(B.mBlur,B.rtC,B.rtB);
   B.mBlur.uniforms.dir.value.set(2/B.w4,0); bloomPass(B.mBlur,B.rtB,B.rtD);
   B.mBlur.uniforms.dir.value.set(0,2/B.h4); bloomPass(B.mBlur,B.rtD,B.rtE);
   B.q.material=B.mComp;
-  B.mComp.uniforms.tScene.value=B.rtA.texture; B.mComp.uniforms.tTight.value=B.rtB.texture; B.mComp.uniforms.tWide.value=B.rtE.texture;
+  B.mComp.uniforms.tScene.value=TILE.compRT.texture; B.mComp.uniforms.tTight.value=B.rtB.texture; B.mComp.uniforms.tWide.value=B.rtE.texture;   // ФБ66: база — compRT
   B.mComp.uniforms.s1.value=k*0.70; B.mComp.uniforms.s2.value=k*0.55;
   gradeSet(B.mComp,nightK);
   renderer.setRenderTarget(null); renderRaw(B.sc,B.cam);
@@ -519,7 +543,7 @@ function tileFrame(nightK){
   renderFrame=function(nightK){ if(TILE.on) tileFrame(nightK); else _rf(nightK); };
   window.addEventListener('keydown',e=>{
     if(e.code!=='KeyT'||e.repeat) return;
-    TILE.on=!TILE.on;
+    TILE.on=!TILE.on; TILE_ACTIVE=TILE.on;   // ФБ66: зеркало для frame() js/14 (var вне TDZ — см. объявление в js/14)
     // ФБ59: при выключении — слои обратно в 0 (1=FX-пасс, 2=бан-конусы/beam) и sFx в нуль:
     // юниформы mBright/mComp ОБЩИЕ с форвардом — протухший tFx размазал бы кадр
     if(!TILE.on){
@@ -530,3 +554,32 @@ function tileFrame(nightK){
     showMsg(TILE.on?'TILED LIGHT: ВКЛ (T — выкл, тени/стёкла/спрайты в G-buffer не входят)':'TILED LIGHT: ВЫКЛ',1.8);
   });
 })();
+
+// --- ФБ66-прегрев: компиляция night-only TILE-программ ВО ВРЕМЯ ЗАГРУЗКИ (первый закат чист) ---
+// Корень +30: outputEncoding часть cacheKey берётся из текущей render-цели (r128 WebGLPrograms:13145) —
+// tile-пассы A/B -> RTa/RTn Linear(3000), форвард/WARM -> экран sRGB(3001); WARM overview лишь форвард,
+// tile night-only материалы не прогревы -> +30 physical/STANDARD на первом закате (разово).
+// Прегрев рендерит ночной город (frame() с __forceNight ставит ночное состояние ГЛОБАЛЬНО, затем
+// tileFrame с обзорной камеры покрывает ВЕСЬ город) в 16x16 scissor — невидимо, draw calls исполняются.
+// TDZ-безопасно: js/15 (TILE объявлен); WARM/frame/CX/CZ — js/14 (оценён). frame() с WARM.on=true —
+// самподписка гаснет (js/14:1761), двойного цикла нет. При ошибке — молча pass (прегрев не обязателен).
+function tilePrewarmNight(){
+  if(window.__tileWarmDone) return; window.__tileWarmDone=true;
+  try{
+    const sForce=window.__forceNight, sTile=TILE.on, sAct=TILE_ACTIVE, sWARM=WARM.on;
+    const sPos=camera.position.clone(), sQuat=camera.quaternion.clone(), sFov=camera.fov;
+    const vp=new THREE.Vector4(), sc=new THREE.Vector4(); const sST=renderer.getScissorTest();
+    renderer.getViewport(vp); renderer.getScissor(sc);
+    renderer.setViewport(0,0,16,16); renderer.setScissor(0,0,16,16); renderer.setScissorTest(true);
+    window.__forceNight=true; TILE.on=true; TILE_ACTIVE=true; WARM.on=true;
+    frame();   // ночное состояние (lightsOn=1, glE=1) ГЛОБАЛЬНО + tile-рендер с текущей камеры
+    camera.position.set(CX,430,CZ+2); camera.lookAt(CX,0,CZ); camera.fov=72;   // обзор: весь город в кадре (как WARM overview)
+    camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+    tileFrame(1);   // tile-рендер всего города ночью -> компилируются все night-only tile-программы
+    WARM.on=sWARM; TILE.on=sTile; TILE_ACTIVE=sAct; window.__forceNight=sForce;
+    camera.position.copy(sPos); camera.quaternion.copy(sQuat); camera.fov=sFov;
+    camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+    renderer.setScissorTest(sST); renderer.setScissor(sc); renderer.setViewport(vp);
+  }catch(e){ /* прегрев не обязателен — загрузку не роняем */ }
+}
+requestAnimationFrame(function(){ requestAnimationFrame(function(){ tilePrewarmNight(); }); });
