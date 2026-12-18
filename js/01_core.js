@@ -88,19 +88,29 @@ const BLOOM={on:true, ok:renderer.capabilities.isWebGL2&&!!THREE.WebGLMultisampl
   w:0, h:0, w4:0, h4:0, w8:0, h8:0, rtA:null, rtB:null, rtC:null, rtD:null, rtE:null,
   sc:null, cam:null, q:null, mBright:null, mBlur:null, mComp:null};
 const _dbSize=new THREE.Vector3();
+// ФБ59: дефолт FX-текстуры (1x1 чёрная) — пока tile не включался, tFx не сэмплируется (sFx=0)
+const FXBLANK=new THREE.DataTexture(new Uint8Array([0,0,0,255]),1,1,THREE.RGBAFormat);
+FXBLANK.needsUpdate=true;
 const BLOOM_VS='varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }';
 function bloomInit(){
   const B=BLOOM; if(B.sc) return;
   B.sc=new THREE.Scene(); B.cam=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
   const opt={depthTest:false,depthWrite:false,fog:false};
-  B.mBright=new THREE.ShaderMaterial(Object.assign({uniforms:{tSrc:{value:null},texel:{value:new THREE.Vector2()},th:{value:B.th}},
+  B.mBright=new THREE.ShaderMaterial(Object.assign({uniforms:{tSrc:{value:null},texel:{value:new THREE.Vector2()},th:{value:B.th},
+    tFx:{value:FXBLANK},sFx:{value:0}},
     vertexShader:BLOOM_VS,fragmentShader:[
-    'uniform sampler2D tSrc; uniform vec2 texel; uniform float th; varying vec2 vUv;',
+    'uniform sampler2D tSrc; uniform vec2 texel; uniform float th; uniform sampler2D tFx; uniform float sFx; varying vec2 vUv;',
     'void main(){',
       // 4 отвода = коробка 2x2 исходных пикселей: даунсэмплинг без мерцания
     '  vec3 c=texture2D(tSrc,vUv+texel*vec2(-0.5,-0.5)).rgb+texture2D(tSrc,vUv+texel*vec2(0.5,-0.5)).rgb;',
     '  c+=texture2D(tSrc,vUv+texel*vec2(-0.5,0.5)).rgb+texture2D(tSrc,vUv+texel*vec2(0.5,0.5)).rgb;',
     '  c*=0.25;',
+    // ФБ59: FX (tile-режим, fxRT) участвуют в пороге bloom как в форварде, где они были в сцене
+    '  if(sFx>0.0){',
+    '    vec3 f=texture2D(tFx,vUv+texel*vec2(-0.5,-0.5)).rgb+texture2D(tFx,vUv+texel*vec2(0.5,-0.5)).rgb;',
+    '    f+=texture2D(tFx,vUv+texel*vec2(-0.5,0.5)).rgb+texture2D(tFx,vUv+texel*vec2(0.5,0.5)).rgb;',
+    '    c+=f*0.25;',
+    '  }',
     '  float b=max(c.r,max(c.g,c.b));',
     '  float k=clamp((b-th)*3.0,0.0,1.0);',   // мягкое колено: чуть выше порога — слабый ореол
     '  gl_FragColor=vec4(c*k,1.0);',
@@ -115,13 +125,16 @@ function bloomInit(){
     '  gl_FragColor=vec4(c,1.0);',
     '}'].join('\n')},opt));
   B.mComp=new THREE.ShaderMaterial(Object.assign({uniforms:{tScene:{value:null},tTight:{value:null},tWide:{value:null},s1:{value:0},s2:{value:0},
+      tFx:{value:FXBLANK},sFx:{value:0},
       gSat:{value:1},gCon:{value:1},gVig:{value:0},gGrain:{value:0},gTime:{value:0}},
     vertexShader:BLOOM_VS,fragmentShader:[
     'uniform sampler2D tScene; uniform sampler2D tTight; uniform sampler2D tWide;',
-    'uniform float s1; uniform float s2; uniform float gSat,gCon,gVig,gGrain,gTime; varying vec2 vUv;',
+    'uniform float s1; uniform float s2; uniform sampler2D tFx; uniform float sFx; uniform float gSat,gCon,gVig,gGrain,gTime; varying vec2 vUv;',
     'void main(){',
     '  vec2 uv=clamp(vUv,0.002,0.998);',   // ореолы у кромки кадра не тянут «мусор» от ClampToEdge
     '  vec3 c=texture2D(tScene,vUv).rgb;',
+    // ФБ59: FX поверх композита (tile); bloom-слагаемые уже учитывают их через tFx в mBright
+    '  if(sFx>0.0){ c+=texture2D(tFx,vUv).rgb; }',
     // ФБ53: дневной композит вызывает mComp с s1=s2=0 (renderFrame, дневная ветка):
     // обе bloom-выборки читали бы тот же текст в тех же координатах просто чтобы
     // умножиться на ноль (ленивости в GLSL нет). Ветка по uniform-ам — весь draw
