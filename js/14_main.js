@@ -152,7 +152,7 @@ function frame(){
         '\ndraw calls '+ri.render.calls+'   tri '+ri.render.triangles+
         '\npeds near '+activePeds.length+'   shadow 2048->'+sun.shadow.mapSize.x+
         '\ngeoms '+ri.memory.geometries+'   tex '+ri.memory.textures; }
-    if(!WARM.on&&now>qHoldUntil){   // ФБ48-3: прогревочные кадры (медленные) адаптивное качество не роняют
+    if(!WARM.on&&now>qHoldUntil&&!shooting){   // ФБ48-3: прогревочные кадры (медленные) адаптивное качество не роняют; ФБ73: на зажатом спуске качество НЕ тронуто — провал fps очереди/паники не платится реаллокацией холста+теней поперёк боя («дёргается экран»)
       // ФБ53g (фризы первой ночи): гистерезис — провал после ДВУХ подряд окон <40 (одиночный
       // провал ночью = туман/толпа, не деградация GPU), hold 7 с; подъём после ТРЁХ >=58,
       // hold 20 с (ФБ53h: таймеры вернули — 12/30 были слишком медленными). Раньше каскад шагов каждые 7 с на первой ночи сессии = серия реаллокаций
@@ -1624,7 +1624,7 @@ function frame(){
   // ----- weapon -----
   fireCd-=dt;
   if(locked&&shooting&&!STORY.dlgOn&&!ENDCAM.on&&!busted&&fireCd<=0&&!casino.open&&!shop.open&&!mission.open){ fireCd=WEAPONS[curWeapon].cd; doShoot(); }   // WASTED/арест: стрельба запрещена (аудит-3)
-  gunFlash.intensity=LP(gunFlash.intensity,0,CL(dt*28,0,1));
+  gunFlash.intensity=LP(gunFlash.intensity,0,CL(dt*(shooting?8:28),0,1));   // ФБ73: на очереди гашение медленнее зазора между выстрелами (75 мс) — свет ДЕРЖИТ, 13-Гц строб от 1-го лица гасится
   if(gunFlash.intensity<0.004)gunFlash.intensity=0;   // ФБ53b: точный 0 — гейт не сработает на бесконечной лерпе
   // дуловая вспышка-спрайт (MUZZLE — патчер «Игрок и оружие» в 10): тик таймера
   // и затухание opacity спрайтов дула (один и тот же горизонт ~50 мс, что у gunFlash)
@@ -2154,15 +2154,38 @@ const WARM={on:false};
     if(window.__bootDone) setTimeout(window.__bootDone,80);   // FB43: экран гаснет по готовности
     requestAnimationFrame(frame);
   }
+  // ФБ71: ПОИ-позы прогрева (крыша/интерьер офиса, клуб): материалы, впервые рисуемые У ИГРОКА,
+  // компилируются при загрузке, а не в полёте — проба probe_fb71_flight: +34 programs на крыше офиса,
+  // +22 на клубе = «долгая задача» 3 с в DevTools юзера во время полёта на джетпаке.
+  const POSES=[[234,234,33],[234,234,25],[250,180,0.2]];
   function warmStep(){
     try{
-      const st=STAMPS[k];
-      startTime=base-st; WARM.on=true; frame(); WARM.on=false;   // один настоящий кадр этого времени суток
-      if(OVPASS[st]) overview();
-      say('СУТКИ '+Math.round(st/600)+'% · '+ (k+1)+'/'+STAMPS.length, 90+Math.round((k+1)/STAMPS.length*10));
+      if(k<STAMPS.length){
+        const st=STAMPS[k];
+        startTime=base-st; WARM.on=true; frame(); WARM.on=false;   // один настоящий кадр этого времени суток
+        if(OVPASS[st]) overview();
+        say('СУТКИ '+Math.round(st/600)+'% · '+ (k+1)+'/'+STAMPS.length, 90+Math.round((k+1)/STAMPS.length*10));
+      } else if(k<STAMPS.length+POSES.length){
+        const P0=POSES[k-STAMPS.length];
+        const sx0=playerState.x, sy0=playerState.y, sz0=playerState.z, svy0=playerState.vy;
+        playerState.x=P0[0]; playerState.y=P0[1]; playerState.z=P0[2]; playerState.vy=0;
+        startTime=base; WARM.on=true; frame(); WARM.on=false;
+        playerState.x=sx0; playerState.y=sy0; playerState.z=sz0; playerState.vy=svy0;
+        say('ПОИ '+k+'/'+(STAMPS.length+POSES.length), 90+Math.round((k+1)/(STAMPS.length+POSES.length)*10));
+      } else {
+        // ФБ71-3: FORCE-SWEEP — ОДИН обзорный кадр СО ВСЕМИ принудительно видимыми: программы
+        // материалов, спрятанных игрок-дистанционными гейтами на спавне (интерьер/крыша офиса, клуб),
+        // компилируются при загрузке, а не у игрока (полёт-проба: +34/+22 programs = фриз в полёте).
+        // Светы НЕ трогаем: число светов = часть cacheKey программ. Камера обзорная (16x16), frame() не зовётся.
+        const snap=[];
+        scene.traverse(function(o){ if(o.isLight) return; snap.push([o,o.visible]); o.visible=true; });
+        overview();
+        for(let q=0;q<snap.length;q++) snap[q][0].visible=snap[q][1];
+        say('FORCE-SWEEP', 95);
+      }
     }catch(e){ startTime=base; finish(); return; }   // прогрев не обязателен для игры
     k++;
-    if(k>=STAMPS.length||performance.now()-t0>9000) finish(); else requestAnimationFrame(warmStep);
+    if(k>=STAMPS.length+POSES.length+1||performance.now()-t0>15000) finish(); else requestAnimationFrame(warmStep);
   }
   say('СТАРТ',90);
   requestAnimationFrame(warmStep);
