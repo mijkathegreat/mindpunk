@@ -13,6 +13,7 @@ const DRIFT={score:0,t:0,key:''};   // дрифт-комбо (фидбек «5»
 let startTime=performance.now();   // let: эпилог сюжета сдвигает отсчёт, чтобы цикл продолжился с его рассвета
 var TILE_ACTIVE=false;   // ФБ66: TDZ-безопасное зеркало TILE.on — city.html грузит скрипты ПОЭТАПНО, rAF может тикнуть между js/14 и js/15, а TILE (const в 15) до своей оценки в TDZ (typeof НЕ спасает — TDZ-let бросает ReferenceError, урок ФБ53); var вне TDZ, пишет его T-тумблер js/15
 let prevT=startTime;
+let fWkE=0,fIvE=0;   // ФБ67: EMA работы frame() и EMA интервала кадров — CPU-bound детектор для лестницы качества (ветка drop)
 const camPos=new THREE.Vector3(playerState.x,2,playerState.z-6);
 const camAim=new THREE.Vector3(); let camAimOn=false;   // крышный кинематограф: скользящий прицел (без рывков)
 camera.position.copy(camPos);
@@ -108,7 +109,8 @@ const _pedGrid=(function(){ const a=new Array(_PEDGW*_PEDGH); for(let i=0;i<a.le
 function _pedGIdx(x,z){ let gi=Math.floor((x-MINX+32)/PEDG), gj=Math.floor((z-MINZ+32)/PEDG); if(gi<0)gi=0; else if(gi>=_PEDGW)gi=_PEDGW-1; if(gj<0)gj=0; else if(gj>=_PEDGH)gj=_PEDGH-1; return gi*_PEDGH+gj; }
 function frame(){
   const now=performance.now();
-  const dt=CL((now-prevT)/1000,0.001,0.05); prevT=now;
+  const dt=CL((now-prevT)/1000,0.001,0.05); const rawDt=now-prevT; prevT=now;
+  if(rawDt>0&&rawDt<500) fIvE=fIvE?fIvE*0.9+rawDt*0.1:rawDt;   // ФБ67: EMA интервала (пропуск пауз вкладки >500 мс)
   // БОЛЬШАЯ КАРТА (M, фидбек «почти на весь экран, игру паузить»): весь апдейт
   // мира скипается — живёт только отрисовка карты поверх застывшего кадра
   if(BMAP.on){ bmapFrame(); if(bmapDirty){ bmapDirty=false; renderFrame(BLOOM.k); } requestAnimationFrame(frame); return; }   // renderFrame каждый кадр НЕ зовём: кадр под картой застывает
@@ -127,8 +129,13 @@ function frame(){
       // hold 20 с (ФБ53h: таймеры вернули — 12/30 были слишком медленными). Раньше каскад шагов каждые 7 с на первой ночи сессии = серия реаллокаций
       // холста+теней = дикий фриз; вторая ночь молчала (q на дне), утро = шаг подъёма.
       if(f<40 && qLevel<Q_STEPS.length-1){ qLowN++; qHiN=0;
-        if(qLowN>=2){ qLowN=0; qLevel++; applyQuality(); qHoldUntil=now+7000;   // ФБ53h: 7 с, как до ФБ53g
-          if(window.__qLog) window.__qLog.push({a:'drop',f:f,q:qLevel}); } }
+        if(qLowN>=2){ qLowN=0;
+          // ФБ67: CPU-bound гейт лестницы — EMA работы frame() >= 0.72*EMA интервала кадров значит,
+          // что узкое место НЕ разрешение (CPU/three.js-обходы/submission): понижение внутреннего
+          // разрешения fps не поднимет, а каждый шаг = реаллокация холста+~9 RT (хич) и мыло без выгоды.
+          if(fIvE>0&&fWkE>0.72*fIvE){ if(window.__qLog) window.__qLog.push({a:'cpubound',f:f,q:qLevel}); }
+          else { qLevel++; applyQuality(); qHoldUntil=now+7000;   // ФБ53h: 7 с, как до ФБ53g
+            if(window.__qLog) window.__qLog.push({a:'drop',f:f,q:qLevel}); } } }
       else if(f>=58 && qLevel>0){ qHiN++; qLowN=0;
         if(qHiN>=3){ qHiN=0; qLevel--; applyQuality(); qHoldUntil=now+20000;   // ФБ53h: 20 с, как до ФБ53g
           if(window.__qLog) window.__qLog.push({a:'rise',f:f,q:qLevel}); } }
@@ -1758,7 +1765,7 @@ function frame(){
   // (режим L) выше по кадру НЕ тронут: он редкий и конфигурация кэшируется на первом проходе.
   flushParkedMeshes();   // ФБ52b: пересборка парковки одного кадра — один раз перед рендером (см. 03)
   renderFrame(glE);   // единый вывод кадра: ночью/в сумерках — со свечением (BLOOM), днём — напрямую
-  if(!WARM.on) requestAnimationFrame(frame);   // ФБ48-3: в прогреве кадрами рулит warmStep (двойной цикл запрещён)
+  if(!WARM.on){ const wk=performance.now()-now; fWkE=fWkE?fWkE*0.9+wk*0.1:wk; requestAnimationFrame(frame); }   // ФБ67: EMA работы кадра (CPU-bound гейт) + ФБ48-3: в прогреве кадрами рулит warmStep (двойной цикл запрещён)
 }
 // ============================================================
 // ДИНАМИЧЕСКИЙ СЛОЙ КАРТЫ — общий для угловой миникарты и большой карты (M):
