@@ -60,6 +60,34 @@ function pedVisible(x,z,y,sd2){
   return true;
 }
 
+// ФБ69: куллинг педов вне кадра (фидбек «а нельзя не рисовать педов которые не в кадре? За углом или
+// просто за спиной»). Два гейта: (1) фрустум камеры — сфера r=2 м, тело не отрезается на середине шага
+// у кромки экрана; (2) окклюзия стенами — segBlocked (js/10) с честной высотой: забор h<1.4 не прячет
+// пешехода, стекло (sg=true) не прячет, низкие rc.hy (под балконом) не прячут. Срезанный пед уходит в
+// штатный setPedVisible(p,false): группа снимается с графа — PEDR-синк (гейт !p.g.parent в js/04), лица,
+// волосы и shadow-проход пропускают его автоматически, js/04 не тронут. Мемоизация по кадру (_pcStamp
+// инкремент в frame()); window.__pedCullOff — флаг A/B для проб (принудительно не куллить).
+let _pcStamp=0, _pcFrS=-1;
+const _pcFr=new THREE.Frustum(), _pcPm=new THREE.Matrix4(), _pcSp=new THREE.Sphere();
+function pedCulled(p){
+  if(window.__pedCullOff) return false;
+  if(p._pcS===_pcStamp) return p._pc;
+  let c=false;
+  if(_pcFrS!==_pcStamp){ _pcFrS=_pcStamp;
+    _pcPm.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    _pcFr.setFromProjectionMatrix(_pcPm); }
+  _pcSp.set(p.g.position,2.0);
+  if(!_pcFr.intersectsSphere(_pcSp)) c=true;
+  else{
+    const dx=camera.position.x-p.g.position.x, dz=camera.position.z-p.g.position.z;
+    // ближние педы по окклюзии НЕ куллим: пешеход в метре от камеры за тонкой колонной обязан быть виден
+    if(dx*dx+dz*dz>9 && segBlocked(p.g.position.x,p.g.position.z,camera.position.x,camera.position.z,p.g.position.y+1.4,true)) c=true;
+  }
+  p._pcS=_pcStamp; p._pc=c; return c;
+}
+function pedVis(x,z,y,sd2,p){ return pedVisible(x,z,y,sd2) && !pedCulled(p); }
+function pedVisP(p,x,z,y,sd2){ return pedVis(x,z,y,sd2,p); }   // ФБ69 фикс: вызовы несли p первым аргументом setPedVisible — обёртка прокидывает его в pedVis
+
 // AUDIT: общий хелпер сбивания уличной мебели (фонари/светофорные стойки/пропсы) —
 // раньше ТРИ почти идентичных блока дублировали проекционный гейт и схему
 // spinK/shake/thud. Константы по типам (Rc/тормоз/пороги) передаются как есть —
@@ -109,6 +137,7 @@ const _pedGrid=(function(){ const a=new Array(_PEDGW*_PEDGH); for(let i=0;i<a.le
 function _pedGIdx(x,z){ let gi=Math.floor((x-MINX+32)/PEDG), gj=Math.floor((z-MINZ+32)/PEDG); if(gi<0)gi=0; else if(gi>=_PEDGW)gi=_PEDGW-1; if(gj<0)gj=0; else if(gj>=_PEDGH)gj=_PEDGH-1; return gi*_PEDGH+gj; }
 function frame(){
   const now=performance.now();
+  _pcStamp++;   // ФБ69: штамп кадра для мемоизации pedCulled
   const dt=CL((now-prevT)/1000,0.001,0.05); const rawDt=now-prevT; prevT=now;
   if(rawDt>0&&rawDt<500) fIvE=fIvE?fIvE*0.9+rawDt*0.1:rawDt;   // ФБ67: EMA интервала (пропуск пауз вкладки >500 мс)
   // БОЛЬШАЯ КАРТА (M, фидбек «почти на весь экран, игру паузить»): весь апдейт
@@ -1272,7 +1301,7 @@ function frame(){
     if(p.seated){
       const sdx=p.g.position.x-ps.x, sdz=p.g.position.z-ps.z;
       const sd2=sdx*sdx+sdz*sdz;
-      setPedVisible(p, pedVisible(p.g.position.x,p.g.position.z,p.g.position.y,sd2));
+      setPedVisible(p, pedVisP(p, p.g.position.x,p.g.position.z,p.g.position.y,sd2));
       if(!p.noSh && p.sh!==(sd2<625)) setPedShadow(p, sd2<625);
       if(sd2<1600){
         p.phase+=dt*7;
@@ -1286,7 +1315,7 @@ function frame(){
       const sdx=p.g.position.x-ps.x, sdz=p.g.position.z-ps.z, sd2=sdx*sdx+sdz*sdz;
       // через pedVisible: с крыши/этажей танцовщиц клуба не видно (был сырой sd2<10000 —
       // три танцовщицы рисовались под крышей Mindbox зря)
-      setPedVisible(p, pedVisible(p.g.position.x,p.g.position.z,p.g.position.y,sd2));
+      setPedVisible(p, pedVisP(p, p.g.position.x,p.g.position.z,p.g.position.y,sd2));
       if(p.sh!==(sd2<625)) setPedShadow(p, sd2<625);
       if(sd2<2000){
         p.phase+=dt*5.4;
@@ -1308,7 +1337,7 @@ function frame(){
     // статичные мужики (бармен, вышибала, продавец): живая стойка вместо манекена
     if(p.idle){
       const sdx=p.g.position.x-ps.x, sdz=p.g.position.z-ps.z, sd2=sdx*sdx+sdz*sdz;
-      setPedVisible(p, pedVisible(p.g.position.x,p.g.position.z,p.g.position.y,sd2));
+      setPedVisible(p, pedVisP(p, p.g.position.x,p.g.position.z,p.g.position.y,sd2));
       if(!p.noSh && p.sh!==(sd2<625)) setPedShadow(p, sd2<625);
       if(sd2<1600){
         p.phase+=dt*1.7;
@@ -1324,7 +1353,7 @@ function frame(){
     if(p.ev){   // актёр случайного события (п.8, 07_police): перестрелка банды с копами
       eventPedAI(p,dt);
       const edx=ps.x-p.g.position.x, edz=ps.z-p.g.position.z, ed2=edx*edx+edz*edz;
-      setPedVisible(p, pedVisible(p.g.position.x,p.g.position.z,p.g.position.y,ed2));
+      setPedVisible(p, pedVisP(p, p.g.position.x,p.g.position.z,p.g.position.y,ed2));
       if(p.sh!==(ed2<625)) setPedShadow(p, ed2<625);
       if(p.g.visible) activePeds.push(p);
       continue;
@@ -1420,7 +1449,7 @@ function frame(){
     if(p.courier){   // курьер гл.3: линия к башне своей веткой (не периметр)
       courierAI(p,dt);
       const cdx=ps.x-p.g.position.x, cdz=ps.z-p.g.position.z, cd2=cdx*cdx+cdz*cdz;
-      setPedVisible(p, pedVisible(p.g.position.x,p.g.position.z,p.g.position.y,cd2));
+      setPedVisible(p, pedVisP(p, p.g.position.x,p.g.position.z,p.g.position.y,cd2));
       if(p.sh!==(cd2<625)) setPedShadow(p, cd2<625);
       if(p.g.visible) activePeds.push(p);
       continue;
@@ -1428,7 +1457,7 @@ function frame(){
     if(p.guard||p.gang){   // охрана холла и банды во дворах: своя ветка (не периметр), остальное — как у копов
       guardAI(p,dt);
       const gdx=ps.x-p.g.position.x, gdz=ps.z-p.g.position.z, gd2=gdx*gdx+gdz*gdz;
-      setPedVisible(p, pedVisible(p.g.position.x,p.g.position.z,p.g.position.y,gd2));
+      setPedVisible(p, pedVisP(p, p.g.position.x,p.g.position.z,p.g.position.y,gd2));
       if(p.sh!==(gd2<625)) setPedShadow(p, gd2<625);
       if(p.g.visible) activePeds.push(p);
       continue;
@@ -1436,7 +1465,7 @@ function frame(){
     if(p===ADAM&&!p.down){   // Смэшер живёт своей веткой: погоня/блуждание, не периметр
       adamAI(p,dt);
       const adx=ps.x-p.g.position.x, adz=ps.z-p.g.position.z, ad2=adx*adx+adz*adz;
-      setPedVisible(p, pedVisible(p.g.position.x,p.g.position.z,p.g.position.y,ad2));
+      setPedVisible(p, pedVisP(p, p.g.position.x,p.g.position.z,p.g.position.y,ad2));
       if(p.sh!==(ad2<625)) setPedShadow(p, ad2<625);
       if(p.g.visible) activePeds.push(p);
       continue;
@@ -1468,7 +1497,7 @@ function frame(){
       p.g.position.x=mx; p.g.position.z=mz; p.g.position.y=p.y||PLAT_H;
       p.g.rotation.y=Math.atan2(dirx,dirz);
       const pdx2=p.g.position.x-ps.x, pdz2=p.g.position.z-ps.z, pd2=pdx2*pdx2+pdz2*pdz2;
-      setPedVisible(p, pedVisible(p.g.position.x,p.g.position.z,p.y||PLAT_H,pd2));
+      setPedVisible(p, pedVisP(p, p.g.position.x,p.g.position.z,p.y||PLAT_H,pd2));
       if(p.sh!==(pd2<625)) setPedShadow(p, pd2<625);
       if(pd2<6400){ p.phase+=dt*fspd*2.7; const sw=Math.sin(p.phase)*0.75;   // бег: частота шага от РЕАЛЬНОЙ скорости спринта (гейт ×2 под дистанцию рисования)
         p.parts.legL.rotation.x=sw; p.parts.legR.rotation.x=-sw;
@@ -1480,7 +1509,7 @@ function frame(){
     else p.s+=p.spd*dt;
     pedPathTo(p,p.s);
     const pdx2=p.px-ps.x, pdz2=p.pz-ps.z, pd2=pdx2*pdx2+pdz2*pdz2;
-    setPedVisible(p, pedVisible(p.px,p.pz,p.y||PLAT_H,pd2));
+    setPedVisible(p, pedVisP(p, p.px,p.pz,p.y||PLAT_H,pd2));
     p.g.position.x=p.px; p.g.position.y=p.y||PLAT_H; p.g.position.z=p.pz;
     // heading along path — дальним поворот не считаем: 2500 atan2 в кадр ни к чему
     if(pd2<10000){   // поворот головы к игроку: ×2 (фидбек)
