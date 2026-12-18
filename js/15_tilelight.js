@@ -56,7 +56,9 @@ function tilePatchBasic(m){
 }
 function tileCollect(){
   TILE.hide.length=0; TILE.lights.length=0;
-  scene.traverse(o=>{
+  // ФБ68-2: отсечка скрытых поддеревьев (было scene.traverse целиком — ~3564 скрытых узла
+    // платили материальные проверки каждый кадр впустую; паттерн updateWorldPruned ФБ68-1)
+  const visit=(o)=>{
     if(o.isLight){ if(o.visible&&(o.isPointLight||o.isSpotLight)&&o.intensity>0.01){ TILE.lights.push(o); } return; }   // ФБ66: скрытые НЕ собираем — остаточная intensity скрытых lampAllLights (в tile они всегда скрыты) не должна течь в пул тайлов
     if(!o.isMesh&&!o.isPoints&&!o.isLine&&!o.isSprite) return;
     const m=o.material; if(!m) return;
@@ -83,7 +85,9 @@ function tileCollect(){
     if(o.isPoints&&window.__stars&&o.material===window.__stars) return;
     // ФБ56b: луна/солнце+ореолы НЕ гасим в пассе A (пишут альбедо неба аддитивно, как звёзды); в пассе B гасятся отдельно
     if(o===sunSprite||o===sunHalo||o===moonSprite||o===moonHalo) return;
-  });
+  };
+  const walk=(o)=>{ visit(o); if(!o.visible) return; const ch=o.children; for(let i=0;i<ch.length;i++) walk(ch[i]); };
+  walk(scene);
   tileVirtualLights();   // ФБ54s: виртуальные фонари/фары сверх реальных пулов форварда
   // ФБ54s: куллинг ДО сортировки/обрезки — слоты пула достаются ВИДИМЫМ источникам (раньше
   // обрезка по дистанции до игрока оставляла в пуле невидимое и выбрасывала дальнее видимое:
@@ -395,7 +399,7 @@ function tileBuildComp(){
 }
 // --- замена renderFrame при TILE.on ---
 function tileFrame(nightK){
-  scene.updateMatrixWorld();   // ФБ67: запечь матрицы ОДИН раз за кадр — tile обходит сцену 3 раза (A/B/FX),
+  updateWorldPruned(scene,false);   // ФБ68: отсечка скрытых поддеревьев (было scene.updateMatrixWorld — ФБ67);
   // при scene.autoUpdate=false ни один renderer.render не запечёт заново (обход = 23.8% CPU до ФБ67)
   const sz=new THREE.Vector2(); renderer.getSize(sz);
   const pr=renderer.getPixelRatio();
@@ -542,7 +546,9 @@ function tileFrame(nightK){
   TILE.nrmMat=new THREE.MeshNormalMaterial();
   tileBuildComp();
   const _rf=renderFrame;
-  renderFrame=function(nightK){ if(TILE.on) tileFrame(nightK); else _rf(nightK); };
+  renderFrame=function(nightK){ renderer.info.reset();   // ФБ68: reset за кадр — оригинал renderFrame ресетит сам,
+    // но tile-ветка его минует; без этого info.render копилось от открытия страницы (dbg-HUD/пробы читали накопленное)
+    if(TILE.on) tileFrame(nightK); else _rf(nightK); };
   window.addEventListener('keydown',e=>{
     if(e.code!=='KeyT'||e.repeat) return;
     TILE.on=!TILE.on; TILE_ACTIVE=TILE.on;   // ФБ66: зеркало для frame() js/14 (var вне TDZ — см. объявление в js/14)
