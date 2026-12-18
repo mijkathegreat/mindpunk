@@ -1445,6 +1445,9 @@ function buildArasaka(bx0,bz0,bx1,bz1){
   gIn.push(mkBox(ARS.SH0+0.05-ARS.CR0,0.12,ARS.CRZ1-ARS.CRZ0-0.65,(ARS.CR0+ARS.SH0+0.05)/2,ARS.RFLOOR-0.06,(ARS.CRZ0+ARS.CRZ1)/2,1,1,false));
   gIn.push(mkBox(ARS.CR1-0.25-(ARS.SH0-0.2),0.12,ARS.CRZ1-(ARS.SHZ1+0.3),(ARS.SH0-0.2+ARS.CR1-0.25)/2,ARS.RFLOOR-0.06,(ARS.SHZ1+0.3+ARS.CRZ1)/2,1,1,false));
   gIn.push(mkBox(ARS.CR1-ARS.CR0,0.14,ARS.CRZ1-ARS.CRZ0,(ARS.CR0+ARS.CR1)/2,RFT,(ARS.CRZ0+ARS.CRZ1)/2,1,1,false));
+  floorRects.push({x0:ARS.CR0,z0:ARS.CRZ0,x1:ARS.CR1,z1:ARS.CRZ1,h:RFT+0.07});   // ФБ72-4: крыша короны Арасаки —
+  // приземление на джетпаке/ход сверху; верх плиты RFT+0.07≈133.27 — ВЫШЕ полосы indoorsK (RFLOOR+3.64=133.2),
+  // дождь на крыше не гасится
   const RCY=ARS.RFLOOR+1.8;
   for(const [sx,sz,sw,sd] of [[342,233.6,13.4,0.1],[342,246.05,19.6,0.1],[350.05,240,0.1,12.4],[329.95,240,0.1,12.7]])
     gRIn.push(mkBox(sw,0.1,sd,sx,RFT-0.22,sz,1,1,false));                     // неон по периметру потолка
@@ -1714,6 +1717,8 @@ function yContainer(x,z,horiz,occ){
   if(horiz) yardSteelBucket.push(BX(0.06,H-0.3,1.0,dx2+0.04,PLAT_H+(H-0.3)/2,dz2-0.55), BX(0.06,H-0.3,1.0,dx2+0.04,PLAT_H+(H-0.3)/2,dz2+0.55));
   else yardSteelBucket.push(BX(1.0,H-0.3,0.06,dx2-0.55,PLAT_H+(H-0.3)/2,dz2+0.04), BX(1.0,H-0.3,0.06,dx2+0.55,PLAT_H+(H-0.3)/2,dz2+0.04));
   yOcc(occ,x-w/2-0.06,z-d/2-0.06,x+w/2+0.06,z+d/2+0.06,PLAT_H+H);
+  floorRects.push({x0:x-w/2,z0:z-d/2,x1:x+w/2,z1:z+d/2,h:PLAT_H+H});   // ФБ72-4: верх контейнера порта —
+  // раньше groundY не знал про контейнеры: джетпак пролетал сквозь них на землю
 }
 function yBarrel(x,z,occ,tip){
   if(tip){ const g=CYL(0.31,0.31,0.92,10); g.rotateZ(Math.PI/2); g.translate(x,PLAT_H+0.31,z); yardRustBucket.push(g);
