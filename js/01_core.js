@@ -174,9 +174,25 @@ function bloomPass(mat,src,rt){
   const B=BLOOM; B.q.material=mat; mat.uniforms.tSrc.value=src.texture;
   renderer.setRenderTarget(rt); renderRaw(B.sc,B.cam);
 }
+// ФБ68: запекание матриц с ОТСЕЧКОЙ скрытых поддеревьев. r128-овский updateMatrixWorld обходит
+// ВСЕ 6766 объекта кадра, включая ~3734 СКРЫТЫХ (дальний пул педов, спрятанные props) — каждый
+// кадр впустую compose+multiply. Скрытое поддерево в рендер не попадает, его матрицы никому не
+// нужны; при показе объект композится в ТОМ ЖЕ кадре (логика frame() до рендера) — отстающего
+// matrixWorld нет. force-пропагация как в r128 Object3D.updateMatrixWorld.
+function updateWorldPruned(root,force){
+  if(root.matrixAutoUpdate) root.updateMatrix();
+  if(force||root.matrixWorldNeedsUpdate){
+    if(root.parent===null) root.matrixWorld.copy(root.matrix);
+    else root.matrixWorld.multiplyMatrices(root.parent.matrixWorld, root.matrix);
+    root.matrixWorldNeedsUpdate=false; force=true;
+  }
+  const ch=root.children;
+  for(let i=0;i<ch.length;i++){ const c=ch[i]; if(c.visible) updateWorldPruned(c,force); }
+}
+
 // nightK — доля ночного света 0..1 (14_main: glE). Единственная точка вывода кадра.
 function renderFrame(nightK){
-  scene.updateMatrixWorld();   // ФБ67: запечь матрицы ОДИН раз за кадр (scene.autoUpdate=false — см. создание сцены);
+  updateWorldPruned(scene,false);   // ФБ68: отсечка скрытых поддеревьев (было scene.updateMatrixWorld — ФБ67);
   // момент тот же, что был внутри renderer.render: логика кадра уже отработала, рендер ещё нет
   const B=BLOOM; B.k=nightK;
   renderer.info.reset();
