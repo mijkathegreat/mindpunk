@@ -311,6 +311,13 @@ function frame(){
     headCand.length=0;
     for(const c of cars){
       if(c.dead||raceHideCar(c)) continue;
+      // ФБ53i (фидбек «фары гаснут, а свет от них остаётся»): выбор прожектора НЕ смотрел на
+      // car.lightsOn — ночная шоукара/купе с выключенными фарами попадала в headCand как
+      // ближайшая машина и получала SpotLight «бесплатно» (лужа света перед кузовом оставалась).
+      // Машина игрока (showcar-флаг) участвует в выборе только с включёнными фарами; в
+      // машине и так форс lightCar — гейт по playerLightsOn для симметрии. Трафик/парковка
+      // не тронуты: ночной свет чужих машин — дизайн города.
+      if(c.showcar&&!(c===driving?playerLightsOn:(c.lightsOn!==false))) continue;
       const dx=c.g.position.x-PX, dz=c.g.position.z-PZ, d2=dx*dx+dz*dz;
       if(d2<4225) headCand.push([d2,c]);
     }
