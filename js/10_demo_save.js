@@ -548,8 +548,15 @@ function updateRockets(dt){
         if(dx*dx+dz*dz+dy*dy<3.5){ boom=true; break; }
       }
     }
-    if(boom||r.t>4){
-      if(boom) explodeAt(r.m.position);
+    // ФБ72-1: срок жизни 4 с -> 10 с и по истечении — ВЗРЫВ на месте, а не молчаливое удаление:
+    // старый код снимал ракету без взрыва на t>4 (≈136 м от дула — «улетает и исчезает на глазах у земли»).
+    // ФБ72-1: срок жизни 4 с -> 10 с и по истечении — ВЗРЫВ на месте, а не молчаливое удаление:
+    // старый код снимал ракету без взрыва на t>4 (≈136 м от дула — «улетает и исчезает на глазах у земли»).
+    // ФБ75: откат ФБ74-1 (тихое исчезновение) — фидбек «возвращается потом» был про ракету
+    // STARHAVEN, не про оружие; поведение оружия = ФБ72.
+    if(r.t>10) boom=true;
+    if(boom){
+      explodeAt(r.m.position);
       scene.remove(r.m);
       rockets.splice(i,1);
     }
@@ -988,14 +995,20 @@ function doShoot(){
   // луч короткий (ray.far=60), дальние педы не проверяем; у снайперки — 420 м (п.7)
   const far=W.scope?420:60, far2=far>60?far*far:5200;
   ray.far=far; pedTargets.length=0;
-  // ФБ52b (workflow «Оптимизация FPS»): обход видимых activePeds вместо всего пула 3000
-  // (фильтр p.vis уже отрезал невидимых — обход был впустую; автомата >100 м не доскочить
-  // по тем же причинам, по каким их нет в activePeds). down/дистанция — как прежде.
-  for(let ai=0;ai<activePeds.length;ai++){
-    const p=activePeds[ai]; if(!p.vis || p.down>0) continue;   // только реально отрисовываемые (у них свежая matrixWorld)
+  // ФБ73: обход ПУЛА peds (семантика до ФБ52b), а не activePeds: ветки seated/dance/idle
+  // (js/14) делают continue ДО push в activePeds — эти педы ВИДИМЫ и рисуются, но в список
+  // не попадают, и пуля проходила насквозь («пешеходов нельзя застрелить»). 3114 дистанционных
+  // проверок на выстрел ничто против рейкаста — ФБ52b экономил здесь зря.
+  for(let ai=0;ai<peds.length;ai++){
+    const p=peds[ai]; if(!p.vis || p.down>0) continue;
     const dx=p.g.position.x-playerState.x, dz=p.g.position.z-playerState.z;
     if(dx*dx+dz*dz<far2) pedTargets.push(p.g);
   }
+  // ФБ73: матрицы скрытых частей — updateWorldPruned (js/01_core) отсекает скрытые поддеревья,
+  // а PEDR гасит оригиналы педов КАЖДЫЙ кадр: их matrixWorld не композится (identity/старая),
+  // а r128-рейкаст бьёт по скрытым оригиналам — без форс-рефреша луч тестит геометрию не там
+  // (корень «педов и полицию нельзя застрелить» — регресс ФБ68).
+  for(let pi=0;pi<pedTargets.length;pi++) pedTargets[pi].updateMatrixWorld(true);
   const pw=W.scope?14:7, carDmg=W.scope?40:(curWeapon===1?10:8);
   let hits=ray.intersectObjects(smallTargets.concat(pedTargets),true);
   if(!hits.length){
@@ -1048,7 +1061,7 @@ function doShoot(){
   if(W.scope) _vTray.copy(ray.ray.origin).addScaledVector(ray.ray.direction,0.7);
   addTracer(W.scope?_vTray:mp,end,W.scope?0.2:0.07,W.scope?0xfff3c4:0xffdf96);   // луч снайперки: видимая полоса 0.2 с, горячий бело-золотой
   ray.far=60;
-  gunFlash.position.copy(mp); gunFlash.intensity=W.scope?6.2:3.2; muzzleFlash(mp);   // дульная вспышка (КОНТРАКТ MUZZLE); у снайперки сильнее
+  gunFlash.position.copy(mp); gunFlash.intensity=(fpOn?0.5:1)*(W.scope?6.2:3.2); muzzleFlash(mp);   // дуловая вспышка (КОНТРАКТ MUZZLE); у снайперки сильнее; ФБ73: в 1-м лице якорь дула в ~0.8 м от камеры — вдвое тише, пул у ног не слепит
   if(W.scope) shake=Math.min(1.2,shake+0.2);   // отдача: выстрел должен читаться и тряской камеры
   playerState.pitch=CL(playerState.pitch+(W.scope?0.03:0.011),-1.42,1.35);   // верхний кламп поднят: с земли можно смотреть на макушку Arasaka (~155 м)
   if(W.scope) sniperSound(); else shotSound();
@@ -1060,7 +1073,8 @@ const _vEnd=new THREE.Vector3(), _vMuz=new THREE.Vector3(), _vTray=new THREE.Vec
 function shootShotgun(W){
   const mp=shotMuzzle.getWorldPosition(_vMuz);
   const _shP=[];   // ФБ52b: видимые педы собраны ОДИН раз на выстрел (было 7 дробин × весь пул 3000 = 21 тыс. итераций); по-дробинный отсев vis/down/дистанции ниже — как в прежнем полном рескане
-  for(let ai=0;ai<activePeds.length;ai++){ const p0=activePeds[ai]; if(!p0.vis || p0.down>0) continue; _shP.push(p0); }
+  for(let ai=0;ai<peds.length;ai++){ const p0=peds[ai]; if(!p0.vis || p0.down>0) continue; _shP.push(p0); }   // ФБ73: пул, не activePeds (seated/dance/idle видимы, но в список не пушат)
+  for(let ri=0;ri<_shP.length;ri++) _shP[ri].g.updateMatrixWorld(true);   // ФБ73: матрицы скрытых частей — см. рефреш в doShoot
   for(let k=0;k<W.pellets;k++){
     const a=R(0,6.2832), r=Math.sqrt(Math.random())*W.spread;
     aimV2.set(Math.cos(a)*r,Math.sin(a)*r);
@@ -1075,7 +1089,7 @@ function shootShotgun(W){
     if(k<4) addTracer(mp,end);
   }
   ray.far=60;
-  gunFlash.position.copy(mp); gunFlash.intensity=4.2; muzzleFlash(mp);   // дуловая вспышка (КОНТРАКТ MUZZLE)
+  gunFlash.position.copy(mp); gunFlash.intensity=(fpOn?0.5:1)*4.2; muzzleFlash(mp);   // дуловая вспышка (КОНТРАКТ MUZZLE); ФБ73: масштаб 1-го лица
   playerState.pitch=CL(playerState.pitch+0.045,-1.42,1.35); shake=Math.min(1.2,shake+0.25);
   shotgunSound(); panicAt(playerState.x,playerState.z,30,'shot');
 }
