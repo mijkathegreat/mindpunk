@@ -1,0 +1,532 @@
+"use strict";
+// js/15_tilelight.js — NEON GRID: ЭКСПЕРИМЕНТАЛЬНЫЙ tiled/clustered-свет (фидбек-раунд
+// после ФБ53i: «можем попробовать в отдельном файле такой рендер запилить? И по кнопке его
+// активировать»). КЛАВИША T — тумблер. Идея (взрослые движки, Forward+/tiled deferred):
+// не один глобальный массив света на весь кадр (forward r128 платит посимвольно за КАЖДЫЙ
+// свет в КАЖДОМ фрагменте), а нарезка экрана на тайлы TS px + CPU-куллинг: каждый свет
+// записывается в те тайлы, что пересекает его сфера; композит-пасс на пиксель берёт список
+// тайла из RGBA8-текстуры (rgb=индекс света, a=count) и циклится только по СВОИМ источникам.
+// Пайплайн (TILE.on): пасс A — альбедо-RT: lit-материалы запечены onBeforeCompile с
+// uniform-гейтом uTileMode (ОДНА программа на материал: у гейта 0 шейдер светит как раньше,
+// у 1 отдаёт diffuseColor+emissive и return — перекомпиляции при тумблере нет, волна уходит
+// в загрузку); пасс B — нормали (override MeshNormalMaterial, view-space) + depth-текстура;
+// пасс C — композит: альбедо/нормаль/глубина + солнце/луна/hemi глобально + по-тайловый цикл
+// по пулу point/spot + exp2-туман + ACES/sRGB в конце.
+// ОСОЗНАННЫЕ ограничения эксперимента: теней в композите нет; прозрачные/аддитивные меши
+// (стёкла, спрайты, дождь, брызги, конусы, лица педов) скрыты из G-buffer; фон = альбедо-RT
+// (небо skyMesh рендерится в пасс A и выходит как есть); спекуляр не считаем; z-кластеризации
+// глубины нет (только экранные тайлы).
+const TILE={on:false, uMode:{value:0}, TS:32, MAXL:8, NL:156,   // ФБ54s: бюджет — MAXL слотов на тайл 3->8 (2D список слотов); ФБ60b: пул 128->156 (6 векторов uniform на источник; клейм по лимиту — в init)
+            VIRT_LAMPS:190, VIRT_CARS:40,   // ФБ60: ВСЕ фонари в радиусе / ВСЕ машины в радиусе; реально ограничивает радиус (220/120 м) + guard пула NL
+            RTa:null, RTn:null, fxRT:null, nrmMat:null, compScene:null, compCam:null, comp:null,
+            tiles:null, tileArr:null, tileCnt:null, hide:[], lights:[], tx:0, ty:0, w:0, h:0};
+
+// --- запечить lit-материалы: у гейта 1 фрагмент отдаёт альбедо и выходит ---
+function tilePatchMat(m){
+  if(m.userData.tilePatched) return;
+  m.userData.tilePatched=true;
+  m.onBeforeCompile=(sh)=>{
+    sh.uniforms.uTileMode=TILE.uMode;
+    sh.fragmentShader='uniform float uTileMode;\n'+sh.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n'+
+      // ФБ61: alpha = gate эмиссии (hard step вместо partial clamp — partial смешался бы с gloss)
+      // + gloss*0.25 (gloss=metalness*(1-roughness): композит recoverит gloss=(a-gate)*4);
+      // материал знает свои metalness/roughness здесь — дешевле, чем упаковывать в RT
+      '  if(uTileMode>0.5){ float maxE=max(max(totalEmissiveRadiance.r,totalEmissiveRadiance.g),totalEmissiveRadiance.b);'+
+      ' float gLoss=clamp(metalness*(1.0-roughness),0.0,1.0)*0.25;'+
+      ' gl_FragColor=vec4(diffuseColor.rgb+totalEmissiveRadiance, step(0.333,maxE)+gLoss); return; }');
+  };
+  m.needsUpdate=true;
+}
+// --- сбор на кадр: пул point/spot, lit-материалы (включая новые), hide-лист ---
+// ФБ54f: unlit (Basic) в пасс A отдаёт LINEAR-цвет и выходит ДО tonemapping/encoding — иначе RT
+// получал уже закодированное значение и композит кодировал его ВТОРАЖ (небо белесое);
+// alpha=opacity(1) => в композите passthrough (вывески, головки ламп, sky)
+function tilePatchBasic(m){
+  if(m.userData.tilePatched) return;
+  m.userData.tilePatched=true;
+  m.onBeforeCompile=(sh)=>{
+    sh.uniforms.uTileMode=TILE.uMode;
+    sh.fragmentShader='uniform float uTileMode;\n'+sh.fragmentShader.replace(
+      '#include <tonemapping_fragment>',
+      'if(uTileMode>0.5){ return; }\n#include <tonemapping_fragment>');
+  };
+  m.needsUpdate=true;
+}
+function tileCollect(){
+  TILE.hide.length=0; TILE.lights.length=0;
+  scene.traverse(o=>{
+    if(o.isLight){ if((o.isPointLight||o.isSpotLight)&&o.intensity>0.01){ TILE.lights.push(o); } return; }
+    if(!o.isMesh&&!o.isPoints&&!o.isLine&&!o.isSprite) return;
+    const m=o.material; if(!m) return;
+    // ФБ59: FX-гейт. Прозрачные/аддитивные/Points/Line/Sprite (кроме неба/звёзд/луны/солнца — они
+    // и раньше жили в G-buffer по своим правилам) -> LAYER 1: в пассы A/B НЕ входят (никакого
+    // albedo-passthrough и конусов-артефактов), но рисуются FX-пассом поверх композита с окклюзией.
+    // Конусы фонарей (lampConeMat) и beam-конусы фар (beamMat) -> LAYER 2: в tile не рисуются вовсе
+    // (фидбек: «ненатуральные конусы ... только хуже делают»); forward рисует их как были.
+    // lit (standard/physical — вкл. прозрачную воду) и НЕПРОЗРАЧНЫЙ basic (вывески/гирлянды/головки
+    // ламп — albedo-passthrough) остаются на слое 0.
+    if(o!==skyMesh && !(o.isPoints&&window.__stars&&o.material===window.__stars)
+       && o!==sunSprite&&o!==sunHalo&&o!==moonSprite&&o!==moonHalo
+       && !m.isMeshStandardMaterial && !m.isMeshPhysicalMaterial
+       && (m.transparent||m.blending!==THREE.NormalBlending||o.isPoints||o.isLine||o.isSprite)){
+      if(!o.userData.__tl){ o.userData.__tl=1; o.layers.set((m===lampConeMat||m===beamMat)?2:1); }
+      return;
+    }
+    if(m.isMeshStandardMaterial||m.isMeshPhysicalMaterial){ tilePatchMat(m); return; }
+    if(m.isMeshBasicMaterial){ tilePatchBasic(m); return; }   // ФБ54f
+    // unlit/transparent в G-buffer не кладём; НЕБО (skyMesh) — исключение: оно и есть фон
+    // композита через альбедо-RT (пасс A рендерит его как есть)
+    if(o===skyMesh) return;
+    // ФБ54s-4: звёзды НЕ гасим в пассе A — пишут альбедо неба (точечный фон); в пассе B гасятся отдельно
+    if(o.isPoints&&window.__stars&&o.material===window.__stars) return;
+    // ФБ56b: луна/солнце+ореолы НЕ гасим в пассе A (пишут альбедо неба аддитивно, как звёзды); в пассе B гасятся отдельно
+    if(o===sunSprite||o===sunHalo||o===moonSprite||o===moonHalo) return;
+  });
+  tileVirtualLights();   // ФБ54s: виртуальные фонари/фары сверх реальных пулов форварда
+  // ФБ54s: куллинг ДО сортировки/обрезки — слоты пула достаются ВИДИМЫМ источникам (раньше
+  // обрезка по дистанции до игрока оставляла в пуле невидимое и выбрасывала дальнее видимое:
+  // aerial-вид терял фонари вообще). Дистанция сортировки — до КАМЕРЫ, не игрока.
+  const vis=[];
+  for(let i=0;i<TILE.lights.length;i++){ if(tileRect(TILE.lights[i])) vis.push(TILE.lights[i]); }
+  for(const L of vis){ _tvw.copy(L.position); L.getWorldPosition(_tvw);
+    const ddx=_tvw.x-camera.position.x, ddz=_tvw.z-camera.position.z; L.__d2=ddx*ddx+ddz*ddz; }
+  vis.sort((a,b)=>a.__d2-b.__d2);
+  if(vis.length>TILE.NL) vis.length=TILE.NL;
+  TILE.lights=vis;
+}
+function tileHide(v){ for(const h of TILE.hide) h[0].visible=v?false:h[1]; }
+let _starsPts=null;   // ФБ54s-4: объект Points звёзд (window.__stars — МАТЕРИАЛ, не объект)
+function tileStarsPts(){ if(!_starsPts&&window.__stars){ scene.traverse(o=>{ if(o.isPoints&&o.material===window.__stars) _starsPts=o; }); } return _starsPts; }
+// --- RT и текстура тайлов под размер буфера рендера ---
+function tileEnsureRT(w,h){
+  if(TILE.RTa&&TILE.w===w&&TILE.h===h) return;
+  TILE.w=w; TILE.h=h;
+  // ФБ59: fxRT отделяем ДО dispose — r128-Dispose RT убивает ЕЁ depthTexture (а он SHARED с RTn)
+  if(TILE.fxRT){ TILE.fxRT.depthTexture=null; TILE.fxRT.dispose(); }
+  if(TILE.RTa) TILE.RTa.dispose(); if(TILE.RTn) TILE.RTn.dispose();
+  if(TILE.tiles) TILE.tiles.dispose();
+  TILE.RTa=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,format:THREE.RGBAFormat});
+  TILE.RTn=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,format:THREE.RGBAFormat,depthTexture:new THREE.DepthTexture(w,h,THREE.UnsignedIntType)});   // ФБ59b: 16 бит по умолчанию квантовали глубину хуже 0.045 м на дистанции — FX-пасс терял пятна пулов
+  // ФБ59: FX RT — поверх композита; depth SHARED с пасс B (окклюзия непрозрачной геометрией);
+  // encoding sRGB — как B.rtA форварда: FX-материалы в fxRT получают ACES+кодирование как в сцене
+  TILE.fxRT=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,format:THREE.RGBAFormat});
+  TILE.fxRT.texture.encoding=THREE.sRGBEncoding;
+  TILE.fxRT.depthTexture=TILE.RTn.depthTexture;
+  TILE.tx=Math.ceil(w/TILE.TS); TILE.ty=Math.ceil(h/TILE.TS);
+  // ФБ54s: 2D список слотов — строка (yy*MAXL+k) тайла (xx,yy) есть слот k; r=индекс (255=пусто), a=занят
+  TILE.tileArr=new Uint8Array(TILE.tx*TILE.ty*TILE.MAXL*4);
+  for(let i=0;i<TILE.tileArr.length;i+=4){ TILE.tileArr[i]=255; TILE.tileArr[i+3]=0; }
+  TILE.tileCnt=new Int8Array(TILE.tx*TILE.ty);
+  TILE.tiles=new THREE.DataTexture(TILE.tileArr,TILE.tx,TILE.ty*TILE.MAXL,THREE.RGBAFormat);
+  TILE.tiles.minFilter=THREE.NearestFilter; TILE.tiles.magFilter=THREE.NearestFilter;
+  TILE.tiles.needsUpdate=true;
+}
+// --- CPU-куллинг: сферы point/spot -> экранные тайлы (строки текстуры сверху вниз) ---
+const _tv=new THREE.Vector3(); const _tvw=new THREE.Vector3();   // ФБ54j: _tvw = мировая позиция источника
+// ФБ54s: проекция сферы источника в экранные тайлы; null = целиком за near-плоскостью или
+// целиком вне кадра. Общая математика для куллинг-гейта пула (tileCollect) и записи тайлов (tileCull).
+function tileRect(L){
+  const w=TILE.w, h=TILE.h, TS=TILE.TS, tx=TILE.tx, ty=TILE.ty;
+  const fovR=camera.fov*Math.PI/360;
+  const fy=(h/2)/Math.tan(fovR), fx=fy;
+  _tvw.copy(L.position); L.getWorldPosition(_tvw);
+  _tv.copy(_tvw).applyMatrix4(camera.matrixWorldInverse);
+  const rad=(L.distance>0?L.distance:20)*(L.isSpotLight?Math.sin((L.angle||0.5)*0.5)+0.3:1.0);
+  if(_tv.z>rad-camera.near) return null;
+  const camD=_tvw.distanceTo(camera.position);
+  if(camD<rad || _tv.z>-rad) return [0,0,tx-1,ty-1];
+  const iz=1/(-_tv.z);
+  const cx=(_tv.x*iz)*fx+w/2, cy=h/2-(_tv.y*iz)*fy;
+  const rp=rad*iz*Math.min(fx,fy);
+  const x0=Math.max(0,Math.floor((cx-rp)/TS)), x1=Math.min(tx-1,Math.floor((cx+rp)/TS));
+  const y0=Math.max(0,Math.floor((cy-rp)/TS)), y1=Math.min(ty-1,Math.floor((cy+rp)/TS));
+  if(x1<x0||y1<y0) return null;
+  return [x0,y0,x1,y1];
+}
+// --- ФБ54s: ВИРТУАЛЬНЫЕ источники сверх реальных пулов форварда ---
+// Forward-шейдер платит посимвольно за КАЖДЫЙ свет в кадре — поэтому реальные пулы урезаны
+// (2 фонаря + 20 в режиме L, 2 прожектора фар). Tiled платит за источник только в тайлах его
+// сферы — бюджет тратится шире. Виртуальные источники живут ТОЛЬКО в пуле композита: в scene
+// их нет — форвард их не видит, перекомпиляций шейдеров нет.
+const TILE_LAMP_COL=new THREE.Color(0xffd9a0); const TILE_HEAD_COL=new THREE.Color(0xfff0d2);
+function tileVirt(pos,color,inten,dist,decay,spot,tgt,angle,pen){
+  const self={ isPointLight:!spot, isSpotLight:!!spot, position:pos.clone(), color:color.clone(),
+    intensity:inten, distance:dist, decay:decay, angle:angle||0, penumbra:pen||0,
+    getWorldPosition(v){ return v.copy(self.position); } };
+  if(spot) self.target={ getWorldPosition(v){ return v.copy(tgt); } };
+  return self;
+}
+function tileVirtualLights(){
+  const glE=TILE.nightK||0;   // ФБ54s-2: nightK = glE форварда
+  // фонари: кандидаты как в 14_main:270 (lampGlowArr; сбитый y<0 не светит), сверх пула
+  if(glE>0.1 && typeof lampGlowArr!=='undefined'){
+    const cand=[];
+    for(let k=0;k<lampGlowArr.length;k+=3){
+      if(lampGlowArr[k+1]<0) continue;
+      const lx=lampGlowArr[k], lz=lampGlowArr[k+2];
+      const ddx=lx-playerState.x, ddz=lz-playerState.z;
+      if(ddx*ddx+ddz*ddz<48400) cand.push([ddx*ddx+ddz*ddz,lx,lz]);   // ФБ60: 220 м — «все фонари»: за радиусом fog и дистанция скрывают расклад света, pool-декали остаются
+    }
+    cand.sort((a,b)=>a[0]-b[0]);
+    const poolN=(lampAllOn&&lampAllVis)?lampAllLights.length:lampRealLights.length;
+    const n=Math.min(cand.length,poolN+TILE.VIRT_LAMPS);
+    for(let k=poolN;k<n;k++){
+      if(TILE.lights.length>=TILE.NL) break;   // ФБ60: guard пула — юниформ-массив ровно NL
+      TILE.lights.push(tileVirt(new THREE.Vector3(cand[k][1],6.2,cand[k][2]),TILE_LAMP_COL,glE*1.4,16,1.9,false));
+    }
+  }
+  // фары машин: сверх реальных прожекторов (выбор как в 14_main:311)
+  if(glE>0.12 && typeof cars!=='undefined'){
+    const cand=[];
+    for(const c of cars){
+      if(c.dead||raceHideCar(c)) continue;
+      if(c.showcar&&!(c.lightsOn!==false)) continue;
+      const dx=c.g.position.x-playerState.x, dz=c.g.position.z-playerState.z;
+      if(dx*dx+dz*dz<14400) cand.push([dx*dx+dz*dz,c]);   // ФБ60: 120 м — «все фары» в радиусе
+    }
+    cand.sort((a,b)=>a[0]-b[0]);
+    const n=Math.min(cand.length,headLights.length+TILE.VIRT_CARS);
+    for(let k=headLights.length;k<n;k++){
+      if(TILE.lights.length>=TILE.NL) break;   // ФБ60: guard пула
+      const c=cand[k][1];
+      const ry=c.g.rotation.y, hl=c.L*0.5-0.15;
+      const fx=Math.cos(ry), fz=-Math.sin(ry);
+      TILE.lights.push(tileVirt(new THREE.Vector3(c.g.position.x+fx*hl,0.82,c.g.position.z+fz*hl),
+        TILE_HEAD_COL,glE*3.3,34,1.4,true,
+        new THREE.Vector3(c.g.position.x+fx*(hl+26),0.15,c.g.position.z+fz*(hl+26)),0.5,0.55));
+    }
+  }
+}
+function tileCull(){
+  const tx=TILE.tx, ty=TILE.ty, MAXL=TILE.MAXL;
+  TILE.tileCnt.fill(0);
+  for(let i=0;i<TILE.tileArr.length;i+=4){ TILE.tileArr[i]=255; TILE.tileArr[i+3]=0; }
+  const n=TILE.lights.length;
+  for(let li=0; li<n; li++){
+    const r=tileRect(TILE.lights[li]);
+    if(!r) continue;
+    for(let yy=r[1]; yy<=r[3]; yy++) for(let xx=r[0]; xx<=r[2]; xx++){
+      const c=TILE.tileCnt[yy*tx+xx];
+      if(c>=MAXL) continue;   // ФБ54s: слот = строка 2D-списка (до MAXL источников на тайл)
+      const o=((yy*MAXL+c)*tx+xx)*4;
+      TILE.tileArr[o]=li; TILE.tileArr[o+3]=1; TILE.tileCnt[yy*tx+xx]=c+1;
+    }
+  }
+  TILE.tiles.needsUpdate=true;
+}
+// --- композит-пасс (fullscreen-треугольник) ---
+function tileBuildComp(){
+  const uni={
+    tAlbedo:{value:null}, tNrm:{value:null}, tDepth:{value:null}, tTiles:{value:null},
+    uTilesDim:{value:new THREE.Vector2(1,1)}, uTilePx:{value:TILE.TS}, uRes:{value:new THREE.Vector2(1,1)},
+    uTanHalf:{value:new THREE.Vector2(1,1)},
+    uNear:{value:0.1}, uFar:{value:1000},
+    uSunDirV:{value:new THREE.Vector3(0,1,0)}, uSunCol:{value:new THREE.Color(1,1,1)}, uSunI:{value:0},
+    uMoonDirV:{value:new THREE.Vector3(0,1,0)}, uMoonCol:{value:new THREE.Color(0,0,0)}, uMoonI:{value:0},
+    uHemiSky:{value:new THREE.Color(0,0,0)}, uHemiGnd:{value:new THREE.Color(0,0,0)}, uHemiI:{value:0}, uHemiDirV:{value:new THREE.Vector3(0,1,0)},
+    uFogCol:{value:new THREE.Color(0,0,0)}, uFogD:{value:0.0022},
+    uLVPos:{value:Array.from({length:TILE.NL},()=>new THREE.Vector3())},
+    uLVDir:{value:Array.from({length:TILE.NL},()=>new THREE.Vector3(0,0,-1))},
+    uLVCol:{value:Array.from({length:TILE.NL},()=>new THREE.Color())},
+    uLVPar:{value:Array.from({length:TILE.NL},()=>new THREE.Vector4(20,0,0.9,0.5))}, // dist, intensity, cosInner, cosOuter
+    uLVType:{value:new Float32Array(TILE.NL)},
+    uLVDecay:{value:new Float32Array(TILE.NL)},
+    uLN:{value:0},
+    tEnv:{value:null},   // ФБ63: куб carEnv (день/ночь переключает JS в tileFrame)
+    uShadowMap:{value:null}, uShadowMat:{value:new THREE.Matrix4()}, uCamWorld:{value:new THREE.Matrix4()},
+    uShadowTexel:{value:new THREE.Vector2(1/2048,1/2048)}, uShadowBias:{value:0}, uShadowNB:{value:0},
+    uShadowOn:{value:0}
+  };
+  const frag=`
+    precision highp float;
+    #include <packing>
+    uniform sampler2D tAlbedo, tNrm, tDepth, tTiles;
+    uniform samplerCube tEnv;   // ФБ63: куб carEnv — env-член спекуляра вместо лобов
+    uniform vec2 uTilesDim, uRes, uTanHalf; uniform float uTilePx, uNear, uFar;
+    uniform vec3 uSunDirV, uSunCol, uMoonDirV, uMoonCol, uHemiSky, uHemiGnd, uFogCol, uHemiDirV;
+    uniform float uSunI, uMoonI, uHemiI, uFogD;
+    uniform vec3 uLVPos[${TILE.NL}]; uniform vec3 uLVDir[${TILE.NL}]; uniform vec3 uLVCol[${TILE.NL}];
+    uniform vec4 uLVPar[${TILE.NL}]; uniform float uLVType[${TILE.NL}]; uniform float uLVDecay[${TILE.NL}];
+    uniform int uLN;
+    uniform sampler2D uShadowMap; uniform mat4 uShadowMat, uCamWorld; uniform vec2 uShadowTexel;
+    uniform float uShadowBias, uShadowNB, uShadowOn;
+    varying vec2 vUv;
+    float linZ(float d){ float z=d*2.0-1.0; return (2.0*uNear*uFar)/(uFar+uNear-z*(uFar-uNear)); }
+    void main(){
+      vec4 alb=texture2D(tAlbedo, vUv);
+      float vz=linZ(texture2D(tDepth, vUv).x);
+      // фон (небо из пасс A) — как есть, без освещения и тумана
+      // ФБ54h: небо (skyMat — ShaderMaterial без encoding-чанка) приехало в RT в том же виде,
+      // в котором форвард пишет его на экран: ре-кодировать нельзя (sRGB поверх sRGB = белесость);
+      // lit/unlit-Basic из пасс A дают LINEAR (ФБ54f) и кодируются ниже ОДИН раз
+      if(vz>=uFar*0.999){ gl_FragColor=vec4(alb.rgb,1.0); return; }
+      vec3 N=normalize(texture2D(tNrm, vUv).xyz*2.0-1.0);
+      vec3 base=alb.rgb;
+      // позиция пикселя в view-space (луч из камеры) — ФБ54d: поднята до теней (тени используют dv)
+      vec3 dv=vec3((vUv.x*2.0-1.0)*uTanHalf.x*vz, (vUv.y*2.0-1.0)*uTanHalf.y*vz, -vz);
+      // ФБ54r: направление hemi и форма mix*I подтверждены по r128 (getHemisphereLightIrradiance);
+      // множитель PI из этой строки убран ФБ58 (см. комментарий ниже) — PI сокращается в legacy-режиме.
+      // Направление hemi = normalize(hemi.position) в view-space (r128 WebGLLights), не N.y.
+      // ФБ58: множитель PI УБРАН — в r128 legacy иррадианс hemi (*PI в getHemisphereLightIrradiance)
+      // сокращается с RECIPROCAL_PI BRDF_Diffuse_Lambert; итог = mix*I*albedo, глобального /PI больше нет
+      vec3 acc=mix(uHemiGnd,uHemiSky,dot(N,uHemiDirV)*0.5+0.5)*uHemiI;
+      // ФБ54d: тень солнца в композите — карта теней форварда (sun.shadow.map), PCF 4 тэпа;
+      // normalBias смещает точку вдоль мир-нормали до shadow-матрицы; sc/=w (matrix=bias0.5*P*V)
+      float sunSh=1.0;
+      if(uSunI>0.0 && uShadowOn>0.5){
+        vec3 wp=(uCamWorld*vec4(dv,1.0)).xyz;
+        vec3 wn=normalize(mat3(uCamWorld)*N);
+        wp+=wn*uShadowNB;
+        vec4 sc=uShadowMat*vec4(wp,1.0);
+        sc/=sc.w;
+        sc.z+=uShadowBias;
+        if(sc.x<0.0||sc.x>1.0||sc.y<0.0||sc.y>1.0||sc.z>1.0){ sunSh=1.0; }
+        else {
+          vec2 te=uShadowTexel;
+          float sh=(sc.z<=unpackRGBAToDepth(texture2D(uShadowMap,sc.xy))?1.0:0.0);
+          sh+=(sc.z<=unpackRGBAToDepth(texture2D(uShadowMap,sc.xy+vec2( te.x, te.y)))?1.0:0.0);
+          sh+=(sc.z<=unpackRGBAToDepth(texture2D(uShadowMap,sc.xy+vec2(-te.x, te.y)))?1.0:0.0);
+          sh+=(sc.z<=unpackRGBAToDepth(texture2D(uShadowMap,sc.xy+vec2( te.x,-te.y)))?1.0:0.0);
+          sunSh=sh*0.25;
+        }
+      }
+      if(uSunI>0.0) acc+=uSunCol*uSunI*sunSh*max(dot(N,uSunDirV),0.0);
+      if(uMoonI>0.0) acc+=uMoonCol*uMoonI*max(dot(N,uMoonDirV),0.0);
+      // по-тайловый цикл по списку тайла
+      vec2 tile=vec2(floor(gl_FragCoord.x/uTilePx), floor((uRes.y-gl_FragCoord.y)/uTilePx));
+      // ФБ54s: 2D список слотов — слот k тайла (x,y) лежит в строке y*MAXL+k; a=занят, r=индекс
+      for(int k=0;k<${TILE.MAXL};k++){
+        vec4 tl=floor(texture2D(tTiles,(vec2(tile.x, tile.y*${TILE.MAXL}.0+float(k))+0.5)/uTilesDim)*255.0+0.5);
+        if(tl.a<0.5) break;
+        int li=int(tl.r+0.5);
+        if(li>=uLN) continue;
+        vec3 Lv=uLVPos[li]-dv;
+        float dist=length(Lv); vec3 L=Lv/dist;
+        float att=clamp(1.0-dist/uLVPar[li].x,0.0,1.0);   // ФБ54c: не квадрат; ФБ54d: decay-экспонента источника (фонари 1.9)
+        att=pow(att,max(uLVDecay[li],0.0));
+        if(uLVType[li]>0.5) att*=smoothstep(uLVPar[li].z,uLVPar[li].w,dot(normalize(dv-uLVPos[li]),uLVDir[li]));   // ФБ54n: края конуса в порядке three.js (cosOuter<cosInner); было w,z — маска инвертирована (1 везде, кроме ядра луча)
+        acc+=uLVCol[li]*uLVPar[li].y*att*max(dot(N,L),0.0);
+      }
+      // ФБ61: спекуляр/env-аппроксимация для glossy (gloss из alpha пасс A): Fresnel + hemi-градиент
+      // по отражёжному вектору + блики солнца/луны + по-тайловый блик от источников. Матовое (gloss=0)
+      // не платит ничего; gate (самосвеч/unlit) спекуляра не получает.
+      vec3 specS=vec3(0.0);
+      float gateS=step(0.5, alb.a);
+      float glossS=(alb.a-gateS)*4.0;
+      if(gateS<0.5 && glossS>0.001){
+        vec3 Rf=reflect(normalize(dv), N);
+        float ndv=max(dot(N, -normalize(dv)), 0.0);
+        vec3 f0=mix(vec3(0.04), base, glossS);
+        vec3 fr=f0+(vec3(1.0)-f0)*pow(vec3(1.0-ndv), vec3(5.0));
+        // ФБ63: вместо процедурных лобов — НАСТОЯЩИЙ куб carEnv (тот же, что у forward-материалов):
+        // лобы ФБ62 (ночной земля-лоб 0.30 против кубовой 0.003) светили кузов в тёмном закрытом
+        // боксе — «купе светится без света». Выборка как в r128 envmap_physical: мир-пространство
+        // (view-space Rf -> world через uCamWorld), flip X на -1 (конструкторный CubeTexture
+        // _needsFlipEnvMap=true); ночной куб тёмный с локальными неоновыми пятнами, дневной —
+        // светлая полоса неба по панелям = форма, как в forward. envMapIntensity (0.6-1.3) свёрнут
+        // в 1.25; MIP-блюр roughness forward пропущен (implicit lod композита чуть резче — в сторону GGX).
+        vec3 Rw=normalize(mat3(uCamWorld)*Rf);
+        vec3 envS=textureCube(tEnv, vec3(-Rw.x, Rw.yz)).rgb;
+        specS=envS*fr*glossS*1.25;
+        specS+=uSunCol*uSunI*sunSh*pow(max(dot(Rf,uSunDirV),0.0),48.0)*fr*glossS*1.5;
+        specS+=uMoonCol*uMoonI*pow(max(dot(Rf,uMoonDirV),0.0),64.0)*fr*glossS*1.5;
+        for(int k2=0;k2<${TILE.MAXL};k2++){
+          vec4 tl2=floor(texture2D(tTiles,(vec2(tile.x, tile.y*${TILE.MAXL}.0+float(k2))+0.5)/uTilesDim)*255.0+0.5);
+          if(tl2.a<0.5) break;
+          int li2=int(tl2.r+0.5);
+          if(li2>=uLN) continue;
+          vec3 Lv2=uLVPos[li2]-dv; float dist2=length(Lv2); vec3 L2=Lv2/dist2;
+          float att2=clamp(1.0-dist2/uLVPar[li2].x,0.0,1.0);
+          att2=pow(att2,max(uLVDecay[li2],0.0));
+          if(uLVType[li2]>0.5) att2*=smoothstep(uLVPar[li2].z,uLVPar[li2].w,dot(normalize(dv-uLVPos[li2]),uLVDir[li2]));
+          specS+=uLVCol[li2]*uLVPar[li2].y*att2*pow(max(dot(Rf,L2),0.0),mix(12.0,80.0,glossS))*fr*glossS*2.2;   // ФБ62: пик GGX forward острее pow-блика
+        }
+      }
+      // ФБ54f: alpha = маска самосвеч/unlit: col = base*acc + base*(1-acc)*a (самосвеч поверх света)
+      // ФБ58: /PI УБРАН (ошибка ФБ54p — она видела только BRDF_Diffuse_Lambert=RECIPROCAL_PI*color,
+      // но не строкой выше 'irradiance *= PI' в RE_Direct_*/RE_Indirect_*: в legacy-режиме PI
+      // СОКРАЩАЕТСЯ, форвардный diffuse = dotNL*lightColor*albedo БЕЗ деления). Деление делало
+      // точечный/солнечный/лунный свет в tile в 3.14x темнее форварда. Замер same-frame: белый
+      // лист под фонарём fwd [150,141,126] vs tile [82,77,68]. Passthrough самосвечения (alb.a):
+      // при a=1 col=base при любом масштабе accD — эмиссия не тронута.
+      vec3 accD=acc;
+      // ФБ61b: маска в формуле — ВОССТАНОВЛЕННЫЙ gate (step по alpha), а не сырая alpha:
+      // упакованный туда gloss*0.25 тек в аддитивный бленд самосвечения — ночью glossy-кузова
+      // получали ~10-17% альбедо passthrough = «само светится» (фидбек купе СТО).
+      // ФБ61c: форвардный metal-диффуз = albedo*(1-metalness); композит metalness не знает —
+      // глушим полный альбедо множителем (1-gloss*0.75) (gloss=m*(1-r) из alpha; диэлектрик=1)
+      vec3 col=base*(accD+(vec3(1.0)-accD)*gateS)*(1.0-glossS*0.75);
+      col+=specS;   // ФБ61: блик поверх diffuse (не тонмаппится дважды — до чанков ACES)
+      gl_FragColor=vec4(col,1.0);
+      #include <tonemapping_fragment>
+      #include <encodings_fragment>
+      // ФБ54r: туман ПОСЛЕ tonemapping+encoding — порядок чанков r128 meshphysical_frag
+      // (... encodings_fragment, fog_fragment ...); раньше туман мешался в LINEAR до
+      // кодирования — дальний план уходил в другой тон
+      float fg=1.0-exp(-uFogD*uFogD*vz*vz);
+      gl_FragColor.rgb=mix(gl_FragColor.rgb,uFogCol,clamp(fg,0.0,1.0));
+    }`;
+  const mat=new THREE.ShaderMaterial({uniforms:uni, vertexShader:
+    'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }', fragmentShader:frag,
+    depthTest:false, depthWrite:false});
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(new Float32Array([-1,-1,0, 3,-1,0, -1,3,0]),3));
+  g.setAttribute('uv',new THREE.BufferAttribute(new Float32Array([0,0, 2,0, 0,2]),2));
+  const mesh=new THREE.Mesh(g,mat); mesh.frustumCulled=false;
+  TILE.compScene=new THREE.Scene(); TILE.compScene.add(mesh);
+  TILE.compCam=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+  TILE.comp=mat;
+}
+// --- замена renderFrame при TILE.on ---
+function tileFrame(nightK){
+  const sz=new THREE.Vector2(); renderer.getSize(sz);
+  const pr=renderer.getPixelRatio();
+  const w=Math.max(2,Math.floor(sz.x*pr)), h=Math.max(2,Math.floor(sz.y*pr));
+  tileEnsureRT(w,h);
+  TILE.nightK=nightK;                                          // ФБ54s-2: glE форварда — локальная переменная frame(), из js/15 не видна; nightK и есть она (01_core:164)
+  camera.updateMatrixWorld();                                   // ФБ54l: куллинг по матрице ТЕКУЩЕГО кадра (раньше — инверс прошлого рендера)
+  camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+  tileCollect();
+  tileCull();
+  const cc=renderer.getClearColor(new THREE.Color());
+  // пасс A: альбедо (uTileMode=1: lit-материалы отдают diffuseColor+emissive)
+  TILE.uMode.value=1;   // ФБ59: FX на слое 1 — в пасс A/B не входят, tileHide не нужен
+  renderer.setRenderTarget(TILE.RTa); renderer.setClearColor(0x000000,1);
+  renderer.render(scene,camera);
+  TILE.uMode.value=0;
+  // ФБ54l: небо в пассе нормалей скрыто — его глубина = 1.0 (clear), linZ=uFar, и ветка неба
+  // композита (vz>=uFar*0.999) срабатывает надёжно; сфера радиуса 950 в пасс B давала глубину
+  // ~950 < uFar*0.999=1998 — ночное небо «освещалось» как геометрия
+  const skyWas=skyMesh.visible; skyMesh.visible=false;
+  const stPts=tileStarsPts(); const stWas=stPts?stPts.visible:false; if(stPts) stPts.visible=false;   // ФБ54s-4: звёзды не пишут глубину в пасс B
+  const smWas=[sunSprite.visible,sunHalo.visible,moonSprite.visible,moonHalo.visible];   // ФБ56b
+  sunSprite.visible=false; sunHalo.visible=false; moonSprite.visible=false; moonHalo.visible=false;   // ФБ56b: луна/солнце не пишут глубину в пасс B
+  // пасс B: нормали + глубина (тени воpass B не рендерим: override-материал бы их испортил)
+  const cs=sun.castShadow; sun.castShadow=false;
+  scene.overrideMaterial=TILE.nrmMat;
+  renderer.setRenderTarget(TILE.RTn); renderer.setClearColor(0x8080ff,1);
+  renderer.render(scene,camera);
+  scene.overrideMaterial=null; sun.castShadow=cs; skyMesh.visible=skyWas; if(stPts) stPts.visible=stWas;   // ФБ54s-4
+  sunSprite.visible=smWas[0]; sunHalo.visible=smWas[1]; moonSprite.visible=smWas[2]; moonHalo.visible=smWas[3];   // ФБ56b
+  // пасс C: композит
+  camera.updateMatrixWorld();                                    // ФБ54j: матрица камеры на момент копии
+  camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+  const u=TILE.comp.uniforms;
+  u.tAlbedo.value=TILE.RTa.texture; u.tNrm.value=TILE.RTn.texture;
+  u.tEnv.value=(TILE.nightK>0.55)?carEnvNight:carEnvDay;   // ФБ63: день/ночь куб — порог как в carEnvFrame (js/03 glE>0.55)
+  u.tDepth.value=TILE.RTn.depthTexture; u.tTiles.value=TILE.tiles;
+  u.uTilesDim.value.set(TILE.tx,TILE.ty*TILE.MAXL); u.uRes.value.set(w,h);   // ФБ54s: 2D список слотов
+  const fovR=camera.fov*Math.PI/360;
+  u.uTanHalf.value.set(Math.tan(fovR)*camera.aspect, Math.tan(fovR));
+  u.uNear.value=camera.near; u.uFar.value=camera.far;
+  const mwi=camera.matrixWorldInverse;
+  _tv.copy(sun.position).sub(sun.target.position).transformDirection(mwi); u.uSunDirV.value.copy(_tv);
+  u.uSunI.value=sun.intensity; u.uSunCol.value.copy(sun.color);
+  _tv.copy(moon.position).sub(moon.target.position).transformDirection(mwi); u.uMoonDirV.value.copy(_tv);
+  u.uMoonI.value=moon.intensity; u.uMoonCol.value.copy(moon.color);
+  u.uHemiI.value=hemi.intensity; u.uHemiSky.value.copy(hemi.color); u.uHemiGnd.value.copy(hemi.groundColor);
+  u.uHemiDirV.value.copy(hemi.position).transformDirection(mwi);   // ФБ54r: как в r128 (normalize(position) в view-space)
+  u.uFogCol.value.copy(scene.fog.color); u.uFogD.value=scene.fog.density;
+  // ФБ54d: тени солнца из карты форварда (обновляется штатным shadowTick-циклом frame())
+  u.uShadowOn.value=(sun.shadow.map?1:0);
+  if(sun.shadow.map) u.uShadowMap.value=sun.shadow.map.texture;
+  u.uShadowMat.value.copy(sun.shadow.matrix);
+  u.uShadowTexel.value.set(1/(sun.shadow.mapSize.x||2048), 1/(sun.shadow.mapSize.y||2048));
+  u.uShadowBias.value=sun.shadow.bias||0; u.uShadowNB.value=sun.shadow.normalBias||0;
+  u.uCamWorld.value.copy(camera.matrixWorld);
+  const n=TILE.lights.length;
+  u.uLN.value=n;
+  for(let i=0;i<n;i++){
+    const L=TILE.lights[i];
+    _tvw.copy(L.position); L.getWorldPosition(_tvw);             // ФБ54j: мировая позиция
+    u.uLVPos.value[i].copy(_tvw).applyMatrix4(mwi);
+    u.uLVCol.value[i].copy(L.color);
+    u.uLVPar.value[i].set(L.distance>0?L.distance:20, L.intensity, Math.cos(L.angle||0.5), Math.cos((L.angle||0.5)*(1-(L.penumbra||0))));   // ФБ54o: penumbraCos r128 = cos(angle*(1-penumbra))
+    if(L.isSpotLight){                                                                                     // ФБ54b: у point .target НЕТ
+      const _tw=new THREE.Vector3(); L.target.getWorldPosition(_tw);
+      _tw.sub(_tvw); _tw.transformDirection(mwi); u.uLVDir.value[i].copy(_tw);   // ФБ54r: трансформировать НАПРАВЛЕНИЕ (_tw), а не позицию лампы (_tvw) — ФБ54m трансформировал _tvw, и в юниформ уходил world-вектор длиной 26 без нормализации: маска конуса спота была мусором (левый фасад чёрный, правый пересвечен)
+    }
+    u.uLVType.value[i]=L.isSpotLight?1:0;
+    u.uLVDecay.value[i]=L.decay||1;   // ФБ54d: экспонента затухания источника (фонари 1.9)
+  }
+  // ФБ56: композит -> пост-цепь форварда (bloom+grade), а не прямо на экран. Рендерер форварда
+  // не тронут: та же логика, что renderFrame (01_core:165), только источником служит композит.
+  const B=BLOOM; B.k=nightK;
+  const act=(B.on&&B.ok&&qLevel<3)||B.debugPass;
+  const k=act?B.base*nightK:0; B.str=k;
+  const grade=B.ok&&qLevel<3&&!B.gOff;
+  if(k<=0.02&&!B.debugPass&&!grade){                       // низкое качество / WebGL1 / grade выкл — как прежде, прямо на экран
+    renderer.setRenderTarget(null); renderer.setClearColor(cc,1);
+    renderer.render(TILE.compScene,TILE.compCam); return;
+  }
+  B.act=true; bloomInit();
+  renderer.getDrawingBufferSize(_dbSize);
+  const pw=Math.max(8,_dbSize.x|0), ph=Math.max(8,_dbSize.y|0);
+  if(pw!==B.w||ph!==B.h) bloomTargets(pw,ph);
+  renderer.setRenderTarget(B.rtA); renderer.setClearColor(0x000000,1);
+  renderer.render(TILE.compScene,TILE.compCam);
+  renderer.setClearColor(cc,1);
+  // ФБ59: FX-пасс — объекты слоя 1 (прозрачные/аддитивные/Points/Line/Sprite) в fxRT: очистка
+  // ТОЛЬКО цвета (clearColor) — глубина SHARED с пасс B и должна остаться для окклюзии; blending/
+  // toneMapped/fog — как авторено в материалах (та же семантика, что в форварде, где FX рисовались
+  // в сцену). Конусы/beam (слой 2) не рисуются. В прямом режиме (k<=0.02&&!grade) FX пропускаются —
+  // там композит идёт на экран без rtA (низкое качество/WebGL1/gOff).
+  // ФБ59b: fxRT чистим ЧЁРНЫМ, а не цветом сцены cc: mComp добавляет tFx на весь экран —
+  // с cc в буфере днём светлый цвет неба выжигал бы кадр (ночь спасалась темнотой cc);
+  // аддитивные FX на чёрном = ровно семантика «FX поверх композита». cc возвращаем.
+  renderer.setRenderTarget(TILE.fxRT);
+  renderer.setClearColor(0x000000,1); renderer.clearColor(); renderer.setClearColor(cc,1);
+  const wasAC=renderer.autoClear; renderer.autoClear=false;
+  const camMask=camera.layers.mask; camera.layers.set(1);
+  renderer.render(scene,camera);
+  camera.layers.mask=camMask; renderer.autoClear=wasAC;
+  B.mBright.uniforms.tFx.value=TILE.fxRT.texture; B.mBright.uniforms.sFx.value=1;
+  B.mComp.uniforms.tFx.value=TILE.fxRT.texture; B.mComp.uniforms.sFx.value=1;
+  if(k<=0.02&&!B.debugPass){                               // день: только grade (bloom-слагаемые в нуль)
+    B.q.material=B.mComp;
+    B.mComp.uniforms.tScene.value=B.rtA.texture; B.mComp.uniforms.tTight.value=B.rtA.texture; B.mComp.uniforms.tWide.value=B.rtA.texture;
+    B.mComp.uniforms.s1.value=0; B.mComp.uniforms.s2.value=0;
+    gradeSet(B.mComp,nightK);
+    renderer.setRenderTarget(null); renderRaw(B.sc,B.cam); return;
+  }
+  // ночь: bloom (bright->blur pass->comp) + grade
+  B.mBright.uniforms.texel.value.set(1/pw,1/ph);
+  bloomPass(B.mBright,B.rtA,B.rtB);
+  B.mBlur.uniforms.dir.value.set(1/B.w4,0); bloomPass(B.mBlur,B.rtB,B.rtC);
+  B.mBlur.uniforms.dir.value.set(0,1/B.h4); bloomPass(B.mBlur,B.rtC,B.rtB);
+  B.mBlur.uniforms.dir.value.set(2/B.w4,0); bloomPass(B.mBlur,B.rtB,B.rtD);
+  B.mBlur.uniforms.dir.value.set(0,2/B.h4); bloomPass(B.mBlur,B.rtD,B.rtE);
+  B.q.material=B.mComp;
+  B.mComp.uniforms.tScene.value=B.rtA.texture; B.mComp.uniforms.tTight.value=B.rtB.texture; B.mComp.uniforms.tWide.value=B.rtE.texture;
+  B.mComp.uniforms.s1.value=k*0.70; B.mComp.uniforms.s2.value=k*0.55;
+  gradeSet(B.mComp,nightK);
+  renderer.setRenderTarget(null); renderRaw(B.sc,B.cam);
+}
+// --- инициализация и тумблер (T) ---
+(function(){
+  // ФБ60b: NL клеймится лимитом fragment uniform vectors — 6 ВЕКТОРОВ на источник (uLVPos/uLVDir/
+  // uLVCol/uLVPar + float-массивы uLVType/uLVDecay): замер desktop ANGLE 1024 -> (1024-80)/6=157;
+  // при NL=192 (1152) компиляция композита падала и кадр выходил чёрным (FX-пасс жил);
+  // на слабом драйвере пул сам уползёт вниз
+  const _gl=renderer.getContext();
+  const _uv=(_gl.getParameter(_gl.MAX_FRAGMENT_UNIFORM_VECTORS)||1024);
+  TILE.NL=Math.max(32,Math.min(156,Math.floor((_uv-80)/6)));
+  TILE.nrmMat=new THREE.MeshNormalMaterial();
+  tileBuildComp();
+  const _rf=renderFrame;
+  renderFrame=function(nightK){ if(TILE.on) tileFrame(nightK); else _rf(nightK); };
+  window.addEventListener('keydown',e=>{
+    if(e.code!=='KeyT'||e.repeat) return;
+    TILE.on=!TILE.on;
+    // ФБ59: при выключении — слои обратно в 0 (1=FX-пасс, 2=бан-конусы/beam) и sFx в нуль:
+    // юниформы mBright/mComp ОБЩИЕ с форвардом — протухший tFx размазал бы кадр
+    if(!TILE.on){
+      scene.traverse(o=>{ if(o.userData.__tl){ o.layers.set(0); o.userData.__tl=0; } });
+      if(BLOOM.mComp) BLOOM.mComp.uniforms.sFx.value=0;
+      if(BLOOM.mBright) BLOOM.mBright.uniforms.sFx.value=0;
+    }
+    showMsg(TILE.on?'TILED LIGHT: ВКЛ (T — выкл, тени/стёкла/спрайты в G-buffer не входят)':'TILED LIGHT: ВЫКЛ',1.8);
+  });
+})();
