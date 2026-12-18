@@ -111,7 +111,12 @@ function tileEnsureRT(w,h){
   if(TILE.fxRT){ TILE.fxRT.depthTexture=null; TILE.fxRT.dispose(); }
   if(TILE.RTa) TILE.RTa.dispose(); if(TILE.RTn) TILE.RTn.dispose();
   if(TILE.tiles) TILE.tiles.dispose();
-  TILE.RTa=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,format:THREE.RGBAFormat});
+  TILE.RTa=(_wgl2post
+  ?new THREE.WebGLMultisampleRenderTarget(w,h,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,format:THREE.RGBAFormat,depthBuffer:true})
+  :new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,format:THREE.RGBAFormat}));
+  // ФБ74: MSAA×4 на альбедо-RT — в tile края заборов/углов вдали рвались (фидбек «в forward все
+  // края выглядят ровнее издалека»): forward льёт сцену в rtA с MSAA (ФБ53), а tile-RT был обычный.
+  // Проба _wgl2post (js/01) — та же, что у холста/BLOOM: WebGL1 или старый THREE -> обычный RT.
   TILE.RTn=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.NearestFilter,magFilter:THREE.LinearFilter,format:THREE.RGBAFormat,depthTexture:new THREE.DepthTexture(w,h,THREE.UnsignedIntType)});   // ФБ65: magFilter Linear — нормали при апскейле капа (Nearest давал 2x2-блоки)   // ФБ59b: 16 бит по умолчанию квантовали глубину хуже 0.045 м на дистанции — FX-пасс терял пятна пулов
   // ФБ59: FX RT — поверх композита; depth SHARED с пасс B (окклюзия непрозрачной геометрией);
   // encoding sRGB — как B.rtA форварда: FX-материалы в fxRT получают ACES+кодирование как в сцене
@@ -588,6 +593,13 @@ function tilePrewarmNight(){
     camera.position.copy(sPos); camera.quaternion.copy(sQuat); camera.fov=sFov;
     camera.updateProjectionMatrix(); camera.updateMatrixWorld();
     renderer.setScissorTest(sST); renderer.setScissor(sc); renderer.setViewport(vp);
+    // ФБ71: прегрев возвращал флаги/камеру/viewport, но НЕ слои и НЕ sFx: tileCollect уже разложил
+    // прозрачные/аддитивные/Points/Sprite в LAYER 1 (одноразовый __tl), FX-пасс оставил sFx=1 с устаревшим
+    // fxRT (ночной город) — форвард композитил старый буфер поверх ДНЕВНОГО экрана («бледный силуэт огней»
+    // на старте); первый T гасит sFx и возвращает слои — силуэт исчезал. Тот же cleanup, что у обработчика T.
+    scene.traverse(function(o){ if(o.userData.__tl){ o.layers.set(0); o.userData.__tl=0; } });
+    if(BLOOM.mComp) BLOOM.mComp.uniforms.sFx.value=0;
+    if(BLOOM.mBright) BLOOM.mBright.uniforms.sFx.value=0;
   }catch(e){ /* прегрев не обязателен — загрузку не роняем */ }
 }
 requestAnimationFrame(function(){ requestAnimationFrame(function(){ tilePrewarmNight(); }); });
