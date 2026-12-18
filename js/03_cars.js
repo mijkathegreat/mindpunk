@@ -1256,7 +1256,8 @@ function makeCoupeCar(){
   g.position.set(X,0,Z); g.rotation.y=0;
   scene.add(g);
   const c={g,L:M.L,wheels,wheelsM:M,bodyG:bg,doorL,doorR,horiz:true,line:Z,lane:0,dirIdx:1,spd:0,spd0:0,t:X,truck:false,
-           player:true,showcar:true,sport:true,hitRy:0,hitHl:M.L*0.5+0.3,carHp:100};
+           player:true,showcar:true,sport:true,hitRy:0,hitHl:M.L*0.5+0.3,carHp:100,
+           lightsOn:false};   // ФБ64: фары ВЫКЛ по умолчанию — never-driven lightsOn=undefined давал _lon=true (js/14:1183): emissive 2.0 + свечки + headCand + виртуальные = «яркое как лампа» в тёмном боксе
   cars.push(c);
   carIdxRegister(c);   // купе СТО покупают/восстанавливают после загрузки
   c.lampMat=headMat2.clone();   // ФБ53f: как у шоукара — свой ламповый материал под гейт lightsOn
