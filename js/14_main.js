@@ -330,9 +330,11 @@ function frame(){
   // источников и горят всегда. Перекомпиляции кэшируются после первого прохода,
   // как и существующие две за игровой день на рассвете/закате
   const inCab=ELEV.playerIn()||AELEV.playerIn();
-  const wantVis=lampAllOn&&glE>0.1&&!inCab&&!TILE_ACTIVE;   // ФБ66: в tile реальный пул фонарей NEVER visible — число источников постоянно (13), рекомпиляционная волна заката/рассвета (~17:00/6:00 экранного) мертва; фонари tile покрывает виртуальный пул (js/15 poolN=0)   // БИСЕКЦИЯ-РЕВЕРТ
-  if(wantVis!==lampAllVis){ lampAllVis=wantVis; for(const l of lampAllLights) l.visible=wantVis; }
-  if(lampAllVis) for(const l of lampAllLights) l.intensity=l.userData.on?glE*1.4:0;
+  // ФБ78-4: пул фонарей ВСЕГДА visible — число точечных ПОСТОЯННО 24/7 (доктрина ФБ53d: рекомпиляция = смена КЛЮЧА, не интенсивности). Гейт целиком в интенсивности: день/кабина/tile = 0.
+  //lampAllVis больше не флипается: волна рекомпиляций стыков (17:00/6:00 экранного, ~31+31 программы) мертва структурно
+  lampAllVis=true;
+  const lampGate=lampAllOn&&glE>0.1&&!inCab&&!TILE_ACTIVE;   // tile по-прежнему не платит за пул в композите — виртуальные покрывают (js/15 poolN=0)
+  for(const l of lampAllLights) l.intensity=(lampGate&&l.userData.on)?glE*1.4:0;
   lampPoolMat.opacity=glE*0.78;
   lampPoolMat.visible=glE>0.02;   // дневной гейт тёплых пятен фонарей (см. lampGlowMat)
   if(rivPoolMat){ rivPoolMat.opacity=glE*0.78; rivPoolMat.visible=glE>0.02; }   // шаг 2b: пятна набережной — тот же гейт
@@ -2172,7 +2174,7 @@ const WARM={on:false};
         startTime=base; WARM.on=true; frame(); WARM.on=false;
         playerState.x=sx0; playerState.y=sy0; playerState.z=sz0; playerState.vy=svy0;
         say('ПОИ '+k+'/'+(STAMPS.length+POSES.length), 90+Math.round((k+1)/(STAMPS.length+POSES.length)*10));
-      } else {
+      } else if(k===STAMPS.length+POSES.length){
         // ФБ71-3: FORCE-SWEEP — ОДИН обзорный кадр СО ВСЕМИ принудительно видимыми: программы
         // материалов, спрятанных игрок-дистанционными гейтами на спавне (интерьер/крыша офиса, клуб),
         // компилируются при загрузке, а не у игрока (полёт-проба: +34/+22 programs = фриз в полёте).
@@ -2182,10 +2184,51 @@ const WARM={on:false};
         overview();
         for(let q=0;q<snap.length;q++) snap[q][0].visible=snap[q][1];
         say('FORCE-SWEEP', 95);
+      } else if(k===STAMPS.length+POSES.length+1){
+        // ФБ78-3: СТЫКИ СУТОК — два обзорных кадра с лампами и всеми объектами видимыми:
+        // {20pt, без тени} (флип castShadow на стыках 17:50/6:09 экранного) и {20pt, с тенью}
+        // (флип видимости пула фонарей glE 0.1 на рампах 17:09/5:30). Парс-тайм рендеры не
+        // годились: машины/педы спавнятся ПОСЛЕ IIFE прегрева, и их материалы не получали
+        // {20pt} (стык компилировал ровно их: +62 = 31x2, diff ключа numPointLights 7->27).
+        // compile() тоже не годится: r128-compile не пушит туман — ключ fog/useFog разойдётся.
+        renderer.setRenderTarget(null);
+        const snap78=[];
+        scene.traverse(function(o){ if(o.isLight) return; snap78.push([o,o.visible]); o.visible=true; });
+        const cs78=sun.castShadow;   // ФБ78-4b: лампы НЕ трогаем — пул всегда visible (78-4), прятать после фазы нельзя: flip-блока больше нет, некому вернуть visible
+        try{ sun.castShadow=false; renderer.setRenderTarget(null); overview(); }catch(e78a){ }   // ночной стык: {20pt, без тени}; null перед КАЖДЫМ обзором — чужая Linear-цель между фазами меняла outputEncoding ключа
+        try{ sun.castShadow=true; renderer.setRenderTarget(null); overview(); }catch(e78b){ }    // дневной стык/закат: {20pt, с тенью}
+        sun.castShadow=cs78;
+        for(let q78=snap78.length-1;q78>=0;q78--) snap78[q78][0].visible=snap78[q78][1];
+        lampAllVis=true;   // ФБ78-4b: пул остаётся visible — пост-фазовое прятанье ломало ночь (ptl падал до 7, стык компилировал заново)
+      }
+      else if(k===STAMPS.length+POSES.length+2){
+        // ФБ78-8: ФАСАДЫ — ov смотрит сверху вниз (крыши), вертикальные стены с полным набором
+        // PBR-карт (map+emissiveMap+normalMap+roughnessMap) впервые компилировались У ИГРОКА при
+        // ходьбе (замер probe_fb78_lights: +29 physical 4-map, фриз 1.2 с на 14-й секунде).
+        // 4 горизонтальных взгляда с высоты глаз, оба варианта тени (как СТЫКИ).
+        renderer.setRenderTarget(null);
+        const cs78b=sun.castShadow;
+        renderer.getViewport(vp); renderer.getScissor(sc);
+        const st78=renderer.getScissorTest();
+        renderer.setViewport(0,0,16,16); renderer.setScissor(0,0,16,16); renderer.setScissorTest(true);
+        const px78=playerState.x, pz78=playerState.z;
+        for(let d78=0;d78<4;d78++){
+          const a78=d78*Math.PI/2;
+          ov.position.set(px78,2.2,pz78);
+          ov.lookAt(px78+Math.sin(a78)*30, 2.2, pz78+Math.cos(a78)*30);
+          ov.updateMatrixWorld();
+          try{ sun.castShadow=false; renderer.render(scene,ov); }catch(e78c){}
+          try{ sun.castShadow=true; renderer.render(scene,ov); }catch(e78d){}
+        }
+        sun.castShadow=cs78b;
+        ov.position.set(CX,430,CZ+2); ov.lookAt(CX,0,CZ); ov.updateMatrixWorld();
+        renderer.setScissorTest(st78); renderer.setScissor(sc); renderer.setViewport(vp);
+        say('ФАСАДЫ', 97);
       }
     }catch(e){ startTime=base; finish(); return; }   // прогрев не обязателен для игры
     k++;
-    if(k>=STAMPS.length+POSES.length+1||performance.now()-t0>15000) finish(); else requestAnimationFrame(warmStep);
+    if(performance.now()-t0>15000&&k<STAMPS.length+POSES.length) k=STAMPS.length+POSES.length;   // ФБ78-3b: бюджет 15 с режет только штампы/ПОИ (прыжок к FORCE-SWEEP) — фазы FORCE-SWEEP и СТЫКИ исполняются всегда (на SwiftShader штампы с компиляциями съедали бюджет до фазы стыков, и стык 17:00 снова фризил)
+    if(k>=STAMPS.length+POSES.length+3) finish(); else requestAnimationFrame(warmStep);   // ФБ78-8: +фаза ФАСАДЫ   // бюджет 15 с режет только штампы/ПОИ — FORCE-SWEEP и СТЫКИ исполняются всегда (на SwiftShader штампы с компиляциями съедают бюджет до фазы стыков, и стык 17:00 снова фризил)
   }
   say('СТАРТ',90);
   requestAnimationFrame(warmStep);
