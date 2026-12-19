@@ -42,7 +42,7 @@ const carEnvNight=(function(){
 const carEnvMats=[]; let carEnvNightOn=false;
 function useCarEnv(m,i){ m.envMap=carEnvDay; m.userData.envI=i; envMats.push(m); carEnvMats.push(m); return m; }
 function carEnvFrame(glE){ const night=glE>0.55; if(night===carEnvNightOn) return; carEnvNightOn=night;
-  for(const m of carEnvMats){ m.envMap=night?carEnvNight:carEnvDay; m.needsUpdate=true; } }
+  for(const m of carEnvMats){ m.envMap=night?carEnvNight:carEnvDay; } }   // ФБ78-4: без needsUpdate — swap куб->куб одной кодировки не меняет ключ программ, envMap-униформа перечитывается каждый кадр (needsUpdate бампал version и выпиливал программы из кэша -> рекомпиляция следующих стыков)
 // FB40-FIX3: «текстур нет, кузова однотонные» — краска-канвас ПОВЕРХ белого (map
 // умножается на цвет материала): швы дверей/капота по четвертям face-UV, линия
 // плеча, металлическая крошка, затемнение к низу — рисунок виден, а не «плоский
