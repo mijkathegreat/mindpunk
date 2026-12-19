@@ -94,8 +94,7 @@ function tileCollect(){
   // aerial-вид терял фонари вообще). Дистанция сортировки — до КАМЕРЫ, не игрока.
   const vis=[];
   for(let i=0;i<TILE.lights.length;i++){ if(tileRect(TILE.lights[i])) vis.push(TILE.lights[i]); }
-  for(const L of vis){ _tvw.copy(L.position); L.getWorldPosition(_tvw);
-    const ddx=_tvw.x-camera.position.x, ddz=_tvw.z-camera.position.z; L.__d2=ddx*ddx+ddz*ddz; }
+  for(const L of vis){ const ddx=L.__wx-camera.position.x, ddz=L.__wz-camera.position.z; L.__d2=ddx*ddx+ddz*ddz; }   // ФБ-r1-1: __wx/_wz записаны tileRect'ом этим же кадром, до сортировки
   vis.sort((a,b)=>a.__d2-b.__d2);
   if(vis.length>TILE.NL) vis.length=TILE.NL;
   TILE.lights=vis;
@@ -146,19 +145,20 @@ function tileRect(L){
   const w=TILE.w, h=TILE.h, TS=TILE.TS, tx=TILE.tx, ty=TILE.ty;
   const fovR=camera.fov*Math.PI/360;
   const fy=(h/2)/Math.tan(fovR), fx=fy;
-  _tvw.copy(L.position); L.getWorldPosition(_tvw);
+  L.getWorldPosition(_tvw);
+  L.__wx=_tvw.x; L.__wy=_tvw.y; L.__wz=_tvw.z;   // ФБ-r1-1: кэш мировых координат, plain numbers без аллокаций; dead copy(L.position) убран: r128 getWorldPosition перезаписывает цель через setFromMatrixPosition
   _tv.copy(_tvw).applyMatrix4(camera.matrixWorldInverse);
   const rad=(L.distance>0?L.distance:20)*(L.isSpotLight?Math.sin((L.angle||0.5)*0.5)+0.3:1.0);
-  if(_tv.z>rad-camera.near) return null;
+  if(_tv.z>rad-camera.near){ L.__rect=null; return null; }
   const camD=_tvw.distanceTo(camera.position);
-  if(camD<rad || _tv.z>-rad) return [0,0,tx-1,ty-1];
+  if(camD<rad || _tv.z>-rad){ if(!L.__rect) L.__rect=[0,0,0,0]; L.__rect[0]=0; L.__rect[1]=0; L.__rect[2]=tx-1; L.__rect[3]=ty-1; return L.__rect; }
   const iz=1/(-_tv.z);
   const cx=(_tv.x*iz)*fx+w/2, cy=h/2-(_tv.y*iz)*fy;
   const rp=rad*iz*Math.min(fx,fy);
   const x0=Math.max(0,Math.floor((cx-rp)/TS)), x1=Math.min(tx-1,Math.floor((cx+rp)/TS));
   const y0=Math.max(0,Math.floor((cy-rp)/TS)), y1=Math.min(ty-1,Math.floor((cy+rp)/TS));
-  if(x1<x0||y1<y0) return null;
-  return [x0,y0,x1,y1];
+  if(x1<x0||y1<y0){ L.__rect=null; return null; }
+  if(!L.__rect) L.__rect=[0,0,0,0]; L.__rect[0]=x0; L.__rect[1]=y0; L.__rect[2]=x1; L.__rect[3]=y1; return L.__rect;   // ФБ-r1-1: прямоугольник хранится на источнике, ленивая аллокация, мутация на месте
 }
 // --- ФБ54s: ВИРТУАЛЬНЫЕ источники сверх реальных пулов форварда ---
 // Forward-шейдер платит посимвольно за КАЖДЫЙ свет в кадре — поэтому реальные пулы урезаны
@@ -166,18 +166,36 @@ function tileRect(L){
 // сферы — бюджет тратится шире. Виртуальные источники живут ТОЛЬКО в пуле композита: в scene
 // их нет — форвард их не видит, перекомпиляций шейдеров нет.
 const TILE_LAMP_COL=new THREE.Color(0xffd9a0); const TILE_HEAD_COL=new THREE.Color(0xfff0d2);
-function tileVirt(pos,color,inten,dist,decay,spot,tgt,angle,pen){
-  const self={ isPointLight:!spot, isSpotLight:!!spot, position:pos.clone(), color:color.clone(),
-    intensity:inten, distance:dist, decay:decay, angle:angle||0, penumbra:pen||0,
-    getWorldPosition(v){ return v.copy(self.position); } };
-  if(spot) self.target={ getWorldPosition(v){ return v.copy(tgt); } };
-  return self;
+// ФБ-r1-2: пул шеллов виртуальных источников — шелл создаётся ОДИН раз по требованию, пул растёт и не
+// сжимается, максимум VIRT_LAMPS+VIRT_CARS=230; поля мутируются на месте каждый кадр; счётчик _virtN
+// сбрасывается на входе tileVirtualLights. Заменяет фабрику tileVirt: она аллоцировала new Vector3 и
+// clone на каждый шелл каждый кадр — двойная аллокация, аргумент клонировался внутри. color: общие
+// константы TILE_LAMP_COL/TILE_HEAD_COL присваиваются НАПРЯМУЮ — юниформ-цикл только ЧИТАЕТ L.color,
+// мутаторов .color у пула нет. Модульные scratch ниже заменяют per-frame аллокации tileFrame.
+const VIRT_POOL=[]; let _virtN=0; const _vcand=[];
+const _szV2=new THREE.Vector2();
+const _CAPS=[1920,1920,1536,1280,1280];
+const _ccCol=new THREE.Color();
+const _twV3=new THREE.Vector3();
+function tileVirtGet(){
+  let s;
+  if(_virtN<VIRT_POOL.length) s=VIRT_POOL[_virtN];
+  else{
+    s={ isPointLight:true, isSpotLight:false, position:new THREE.Vector3(), color:TILE_LAMP_COL,
+      intensity:0, distance:0, decay:1, angle:0, penumbra:0, tgtV:new THREE.Vector3(), target:null };
+    s.getWorldPosition=function(v){ return v.copy(s.position); };
+    s.target={ getWorldPosition:function(v){ return v.copy(s.tgtV); } };
+    VIRT_POOL.push(s);
+  }
+  _virtN++;
+  return s;
 }
 function tileVirtualLights(){
+  _virtN=0;   // ФБ-r1-2: сброс счётчика пула шеллов
   const glE=TILE.nightK||0;   // ФБ54s-2: nightK = glE форварда
   // фонари: кандидаты как в 14_main:270 (lampGlowArr; сбитый y<0 не светит), сверх пула
   if(glE>0.1 && typeof lampGlowArr!=='undefined'){
-    const cand=[];
+    _vcand.length=0; const cand=_vcand;   // ФБ-r1-2: модульный контейнер вместо new [] на кадр
     for(let k=0;k<lampGlowArr.length;k+=3){
       if(lampGlowArr[k+1]<0) continue;
       const lx=lampGlowArr[k], lz=lampGlowArr[k+2];
@@ -189,12 +207,17 @@ function tileVirtualLights(){
     const n=Math.min(cand.length,poolN+TILE.VIRT_LAMPS);
     for(let k=poolN;k<n;k++){
       if(TILE.lights.length>=TILE.NL) break;   // ФБ60: guard пула — юниформ-массив ровно NL
-      TILE.lights.push(tileVirt(new THREE.Vector3(cand[k][1],6.2,cand[k][2]),TILE_LAMP_COL,glE*1.4,16,1.9,false));
+      const s=tileVirtGet();
+      s.isPointLight=true; s.isSpotLight=false;
+      s.position.set(cand[k][1],6.2,cand[k][2]);
+      s.color=TILE_LAMP_COL;
+      s.intensity=glE*1.4; s.distance=16; s.decay=1.9; s.angle=0; s.penumbra=0;
+      TILE.lights.push(s);
     }
   }
   // фары машин: сверх реальных прожекторов (выбор как в 14_main:311)
   if(glE>0.12 && typeof cars!=='undefined'){
-    const cand=[];
+    _vcand.length=0; const cand=_vcand;   // ФБ-r1-2: модульный контейнер вместо new [] на кадр
     for(const c of cars){
       if(c.dead||raceHideCar(c)) continue;
       if(c.showcar&&!(c.lightsOn!==false)) continue;
@@ -208,9 +231,13 @@ function tileVirtualLights(){
       const c=cand[k][1];
       const ry=c.g.rotation.y, hl=c.L*0.5-0.15;
       const fx=Math.cos(ry), fz=-Math.sin(ry);
-      TILE.lights.push(tileVirt(new THREE.Vector3(c.g.position.x+fx*hl,0.82,c.g.position.z+fz*hl),
-        TILE_HEAD_COL,glE*3.3,34,1.4,true,
-        new THREE.Vector3(c.g.position.x+fx*(hl+26),0.15,c.g.position.z+fz*(hl+26)),0.5,0.55));
+      const s=tileVirtGet();
+      s.isPointLight=false; s.isSpotLight=true;
+      s.position.set(c.g.position.x+fx*hl,0.82,c.g.position.z+fz*hl);
+      s.color=TILE_HEAD_COL;
+      s.intensity=glE*3.3; s.distance=34; s.decay=1.4; s.angle=0.5; s.penumbra=0.55;
+      s.tgtV.set(c.g.position.x+fx*(hl+26),0.15,c.g.position.z+fz*(hl+26));
+      TILE.lights.push(s);
     }
   }
 }
@@ -220,7 +247,7 @@ function tileCull(){
   for(let i=0;i<TILE.tileArr.length;i+=4){ TILE.tileArr[i]=255; TILE.tileArr[i+3]=0; }
   const n=TILE.lights.length;
   for(let li=0; li<n; li++){
-    const r=tileRect(TILE.lights[li]);
+    const r=TILE.lights[li].__rect;   // ФБ-r1-1: rect посчитан tileRect в tileCollect этого же кадра; камера и позиции источников между tileCollect и tileCull не меняются
     if(!r) continue;
     for(let yy=r[1]; yy<=r[3]; yy++) for(let xx=r[0]; xx<=r[2]; xx++){
       const c=TILE.tileCnt[yy*tx+xx];
@@ -406,14 +433,14 @@ function tileBuildComp(){
 function tileFrame(nightK){
   updateWorldPruned(scene,false);   // ФБ68: отсечка скрытых поддеревьев (было scene.updateMatrixWorld — ФБ67);
   // при scene.autoUpdate=false ни один renderer.render не запечёт заново (обход = 23.8% CPU до ФБ67)
-  const sz=new THREE.Vector2(); renderer.getSize(sz);
+  renderer.getSize(_szV2);   // ФБ-r1-2: модульный scratch вместо new Vector2 на кадр
   const pr=renderer.getPixelRatio();
-  const w=Math.max(2,Math.floor(sz.x*pr)), h=Math.max(2,Math.floor(sz.y*pr));
+  const w=Math.max(2,Math.floor(_szV2.x*pr)), h=Math.max(2,Math.floor(_szV2.y*pr));
   // ФБ65: кап внутреннего разрешения tile G-buffer — на 2K/4K с масштабированием полный буфер
   // (3840×2160) стоит ~33 МБ за RT (альбедо+нормали+depth+FX ≈ 130-260 МБ СВЕРХУ форварда);
   // на iGPU с общей RAM это пейджинг — «фризы по многу секунд, CPU/GPU не 100%». Композит —
   // в полном разрешении (финальная картинка не мылится); 1080p: sc=1, ничего не меняется
-  const _cap=[1920,1920,1536,1280,1280][qLevel]||1920, _sc=Math.min(1, _cap/Math.max(w,h));   // ФБ66: кап адаптивный по ступени качества — на просадке FPS G-buffer и композит дешевеют сами; гистерезис applyQuality редок, перевыделение RT разовое
+  const _cap=_CAPS[qLevel]||1920, _sc=Math.min(1, _cap/Math.max(w,h));   // ФБ66: кап адаптивный по ступени качества — на просадке FPS G-buffer и композит дешевеют сами; гистерезис applyQuality редок, перевыделение RT разовое
   const tw=Math.max(2,Math.floor(w*_sc)), th=Math.max(2,Math.floor(h*_sc));
   tileEnsureRT(tw,th);
   TILE.nightK=nightK;                                          // ФБ54s-2: glE форварда — локальная переменная frame(), из js/15 не видна; nightK и есть она (01_core:164)
@@ -421,7 +448,7 @@ function tileFrame(nightK){
   camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
   tileCollect();
   tileCull();
-  const cc=renderer.getClearColor(new THREE.Color());
+  const cc=renderer.getClearColor(_ccCol);   // ФБ-r1-2: модульная цель; перезаписывается на входе tileFrame каждого кадра, читается ниже — stale нет
   // пасс A: альбедо (uTileMode=1: lit-материалы отдают diffuseColor+emissive)
   TILE.uMode.value=1;   // ФБ59: FX на слое 1 — в пасс A/B не входят, tileHide не нужен
   renderer.setRenderTarget(TILE.RTa); renderer.setClearColor(0x000000,1);
@@ -432,7 +459,7 @@ function tileFrame(nightK){
   // ~950 < uFar*0.999=1998 — ночное небо «освещалось» как геометрия
   const skyWas=skyMesh.visible; skyMesh.visible=false;
   const stPts=tileStarsPts(); const stWas=stPts?stPts.visible:false; if(stPts) stPts.visible=false;   // ФБ54s-4: звёзды не пишут глубину в пасс B
-  const smWas=[sunSprite.visible,sunHalo.visible,moonSprite.visible,moonHalo.visible];   // ФБ56b
+  const smWasS=sunSprite.visible, smWasH=sunHalo.visible, smWasMs=moonSprite.visible, smWasMh=moonHalo.visible;   // ФБ-r1-2: 4 примитивных bool вместо массива   // ФБ56b
   sunSprite.visible=false; sunHalo.visible=false; moonSprite.visible=false; moonHalo.visible=false;   // ФБ56b: луна/солнце не пишут глубину в пасс B
   // пасс B: нормали + глубина (тени воpass B не рендерим: override-материал бы их испортил)
   const cs=sun.castShadow; sun.castShadow=false;
@@ -440,7 +467,7 @@ function tileFrame(nightK){
   renderer.setRenderTarget(TILE.RTn); renderer.setClearColor(0x8080ff,1);
   renderer.render(scene,camera);
   scene.overrideMaterial=null; sun.castShadow=cs; skyMesh.visible=skyWas; if(stPts) stPts.visible=stWas;   // ФБ54s-4
-  sunSprite.visible=smWas[0]; sunHalo.visible=smWas[1]; moonSprite.visible=smWas[2]; moonHalo.visible=smWas[3];   // ФБ56b
+  sunSprite.visible=smWasS; sunHalo.visible=smWasH; moonSprite.visible=smWasMs; moonHalo.visible=smWasMh;   // ФБ56b
   // пасс C: композит
   camera.updateMatrixWorld();                                    // ФБ54j: матрица камеры на момент копии
   camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
@@ -474,13 +501,13 @@ function tileFrame(nightK){
   u.uLN.value=n;
   for(let i=0;i<n;i++){
     const L=TILE.lights[i];
-    _tvw.copy(L.position); L.getWorldPosition(_tvw);             // ФБ54j: мировая позиция
+    _tvw.set(L.__wx,L.__wy,L.__wz);             // ФБ54j: мировая позиция
     u.uLVPos.value[i].copy(_tvw).applyMatrix4(mwi);
     u.uLVCol.value[i].copy(L.color);
     u.uLVPar.value[i].set(L.distance>0?L.distance:20, L.intensity, Math.cos(L.angle||0.5), Math.cos((L.angle||0.5)*(1-(L.penumbra||0))));   // ФБ54o: penumbraCos r128 = cos(angle*(1-penumbra))
     if(L.isSpotLight){                                                                                     // ФБ54b: у point .target НЕТ
-      const _tw=new THREE.Vector3(); L.target.getWorldPosition(_tw);
-      _tw.sub(_tvw); _tw.transformDirection(mwi); u.uLVDir.value[i].copy(_tw);   // ФБ54r: трансформировать НАПРАВЛЕНИЕ (_tw), а не позицию лампы (_tvw) — ФБ54m трансформировал _tvw, и в юниформ уходил world-вектор длиной 26 без нормализации: маска конуса спота была мусором (левый фасад чёрный, правый пересвечен)
+      L.target.getWorldPosition(_twV3);   // ФБ-r1-2: модульный scratch вместо new Vector3 на каждый спот
+      _twV3.sub(_tvw); _twV3.transformDirection(mwi); u.uLVDir.value[i].copy(_twV3);   // ФБ54r: трансформировать НАПРАВЛЕНИЕ (_tw), а не позицию лампы (_tvw) — ФБ54m трансформировал _tvw, и в юниформ уходил world-вектор длиной 26 без нормализации: маска конуса спота была мусором (левый фасад чёрный, правый пересвечен)
     }
     u.uLVType.value[i]=L.isSpotLight?1:0;
     u.uLVDecay.value[i]=L.decay||1;   // ФБ54d: экспонента затухания источника (фонари 1.9)
@@ -500,6 +527,7 @@ function tileFrame(nightK){
   renderer.getDrawingBufferSize(_dbSize);
   const pw=Math.max(8,_dbSize.x|0), ph=Math.max(8,_dbSize.y|0);
   if(pw!==B.w||ph!==B.h) bloomTargets(pw,ph);
+  if(B.rtA){ B.rtA.dispose(); B.rtA=null; }   // ФБ-r1-3: тайл не рендерит в rtA и не сэмплирует его — bright берёт compRT, blur-цепь rtB/C/D/E; освобождаем форвардный MSAA x4 полного разрешения в том же кадре
   renderer.setRenderTarget(TILE.compRT); renderer.setClearColor(0x000000,1);   // ФБ66: композит в разрешении G-buffer (B.rtA — мишень bloom-цепочки форварда, тайлу больше не нужен как база)
   renderer.render(TILE.compScene,TILE.compCam);
   renderer.setClearColor(cc,1);
@@ -539,6 +567,22 @@ function tileFrame(nightK){
   gradeSet(B.mComp,nightK);
   renderer.setRenderTarget(null); renderRaw(B.sc,B.cam);
 }
+
+// ФБ-r1-3: полный релиз BLOOM — ветка T-off и восстановление прегрева, если восстановленный TILE.on===false.
+// ОБЯЗАТЕЛЬНО по двум причинам: (1) форвард реаллоцирует RT только при СМЕНЕ размера (js/01: if(w!==B.w||h!==B.h)) —
+// без сброса B.w=0 T-off передал бы renderFrame null rtA, и B.rtA.texture дал бы TypeError со смертью frame();
+// (2) guard диспоза js/01 — if(B.rtA): при rtA=null и живых rtB-E блок диспоза ПРОПУСКАЕТСЯ, и малые RT текли бы
+// на каждый цикл T-off.
+function tileBloomRelease(){
+  const B=BLOOM;
+  if(B.rtA) B.rtA.dispose();
+  if(B.rtB) B.rtB.dispose();
+  if(B.rtC) B.rtC.dispose();
+  if(B.rtD) B.rtD.dispose();
+  if(B.rtE) B.rtE.dispose();
+  B.rtA=B.rtB=B.rtC=B.rtD=B.rtE=null;
+  B.w=0; B.h=0;
+}
 // --- инициализация и тумблер (T) ---
 (function(){
   // ФБ60b: NL клеймится лимитом fragment uniform vectors — 6 ВЕКТОРОВ на источник (uLVPos/uLVDir/
@@ -563,6 +607,7 @@ function tileFrame(nightK){
       scene.traverse(o=>{ if(o.userData.__tl){ o.layers.set(0); o.userData.__tl=0; } });
       if(BLOOM.mComp) BLOOM.mComp.uniforms.sFx.value=0;
       if(BLOOM.mBright) BLOOM.mBright.uniforms.sFx.value=0;
+      tileBloomRelease();   // ФБ-r1-3: полный релиз BLOOM, rtA-E в null, B.w/B.h=0 — форвард реаллоцирует на следующем кадре
     }
     showMsg(TILE.on?'TILED LIGHT: ВКЛ (T — выкл, тени/стёкла/спрайты в G-buffer не входят)':'TILED LIGHT: ВЫКЛ',1.8);
   });
@@ -590,6 +635,7 @@ function tilePrewarmNight(){
     camera.updateProjectionMatrix(); camera.updateMatrixWorld();
     tileFrame(1);   // tile-рендер всего города ночью -> компилируются все night-only tile-программы
     WARM.on=sWARM; TILE.on=sTile; TILE_ACTIVE=sAct; window.__forceNight=sForce;
+    if(!TILE.on) tileBloomRelease();   // ФБ-r1-3: прегрев гонял tileFrame — rtA уже диспознута; без релиза первый форвардный кадр упал бы на B.rtA.texture, так как B.w===w и реаллокации нет
     camera.position.copy(sPos); camera.quaternion.copy(sQuat); camera.fov=sFov;
     camera.updateProjectionMatrix(); camera.updateMatrixWorld();
     renderer.setScissorTest(sST); renderer.setScissor(sc); renderer.setViewport(vp);
