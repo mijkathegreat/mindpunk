@@ -74,6 +74,10 @@ function pedCulled(p){
   if(p._pcS===_pcStamp) return p._pc;
   let c=false;
   if(_pcFrS!==_pcStamp){ _pcFrS=_pcStamp;
+    // FB86-FRUSTUM: matrixWorldInverse отстаёт на кадр (композиция матриц в renderFrame ПОСЛЕ ped-цикла),
+    // а position/quaternion уже свежие — во вращении фрустум смотрел на позу КАДР НАЗАД и куллил педов
+    // в ТЕКУЩЕМ виде («пешеходы исчезают при повороте камеры»). Force-пересчёт здесь = фрустум по текущей позе.
+    camera.updateMatrixWorld(true);
     _pcPm.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     _pcFr.setFromProjectionMatrix(_pcPm); }
   _pcSp.set(p.g.position,2.0);
@@ -83,8 +87,13 @@ function pedCulled(p){
     // ближние педы по окклюзии НЕ куллим: пешеход в метре от камеры за тонкой колонной обязан быть виден
     // FB83-OC: тяжёлый рейкаст segBlocked кэшируем на педе (TTL 100 мс) — профиль показал ~6% CPU
     // на segBlocked+colNear каждый кадр; окклюзия меняется медленно, 100 мс stale невидимы.
-    if(dx*dx+dz*dz>9){ const nw=performance.now();
-      if(p._pcOcT===undefined||nw-p._pcOcT>100){ p._pcOcT=nw; p._pcOc=segBlocked(p.g.position.x,p.g.position.z,camera.position.x,camera.position.z,p.g.position.y+1.4,true); }
+    // FB86: ближний гейт окклюзии 3 м -> 30 м: педов БЛИЗКО камеры («на глазах») окклюзия не куллит —
+    // орбит-поворот камеры меняет camera.position, луч ped->camera заметает углы и видимый пед пропадал;
+    // дальние >30 м куллят как прежде (и segBlocked-вызовов меньше).
+    if(dx*dx+dz*dz>900){ const nw=performance.now();
+      // FB86: кэш ФБ83-OC инвалидируется при сдвиге камеры >3 м (орбит-поворот); при ходьбе <3 м за 100 мс — кэш жив
+      const moved=(p._pcOx===undefined)||(Math.abs(camera.position.x-p._pcOx)>3||Math.abs(camera.position.z-p._pcOz)>3);
+      if(p._pcOcT===undefined||nw-p._pcOcT>100||moved){ p._pcOcT=nw; p._pcOx=camera.position.x; p._pcOz=camera.position.z; p._pcOc=segBlocked(p.g.position.x,p.g.position.z,camera.position.x,camera.position.z,p.g.position.y+1.4,true); }
       if(p._pcOc) c=true; }
   }
   p._pcS=_pcStamp; p._pc=c; return c;
@@ -2040,6 +2049,7 @@ function drawMapDynamic(g,size,src,cxm,czm,mapR,labels){
   money=d.money; hp=d.hp;
   pedKills=d.pedKills||0; copKills=d.copKills||0; wantedTimer=d.wantedTimer||0;
   copCarHits=d.copCarHits||0;   // ФБ51C: розыск за обстрел коп-машины переживает Ctrl+S/Ctrl+L (замысел «как убийство копа» — тот через copKills грузился)
+  window.__reflPending=(typeof d.refl==='number')?d.refl:-1;   // ФБ87: сейв применяется до загрузки 16_refl — уровень подождёт в __reflPending
   (d.owned||[]).forEach((o,i)=>{ if(WEAPONS[i]) WEAPONS[i].owned=!!o; });
   if(typeof d.grenades==='number') WEAPONS[6].ammo=d.grenades;   // счётчик гранат — в сейве (п.7)
   selectWeapon(WEAPONS[d.curWeapon]&&WEAPONS[d.curWeapon].owned?d.curWeapon:0);
