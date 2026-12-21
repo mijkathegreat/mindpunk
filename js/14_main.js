@@ -2144,7 +2144,8 @@ const WARM={on:false};
   const t0=performance.now(), base=startTime;
   const lbl=document.getElementById('bootlbl'), fill=document.getElementById('bootfill');
   const bs=window.__bootSteps||17;   // №17: число ступеней — из лоадера city.html (__bootSteps=BOOT_FILES.length+1); фолбэк 17 = 16 файлов + прогрев
-  const say=function(s,p){ if(lbl) lbl.textContent=bs+'/'+bs+' · ПРОГРЕВ ГРАФИКИ · '+s; if(fill) fill.style.width=p+'%'; };
+  const say=function(s,p){ if(window.__bootFail) return;   // ФБ87w: при ошибке лоадера ярлык не перетираем
+    if(lbl) lbl.textContent=bs+'/'+bs+' · ПРОГРЕВ ГРАФИКИ · '+s; if(fill) fill.style.width=p+'%'; };
   try{
     if(renderer.compile) renderer.compile(scene,camera);
     carEnvFrame(1.0);
