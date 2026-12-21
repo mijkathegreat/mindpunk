@@ -913,7 +913,9 @@ function homeReturnCar(){   // своя тачка пережила смерть
     return new THREE.CanvasTexture(cv2); }
   function sign(txt,col2,vis){ const m=new THREE.Mesh(new THREE.PlaneGeometry(2.6,0.65),
     rawColorMat(new THREE.MeshBasicMaterial({map:signTex(txt,col2),side:THREE.DoubleSide}),'homeSign'+txt));
-    m.position.set(34.4,Y+1.72,GZ); m.rotation.y=Math.PI/2; m.visible=vis; scene.add(m); return m; }
+    m.position.set(34.4,Y+1.72,GZ); m.rotation.y=Math.PI/2; m.visible=vis; scene.add(m);
+    (window.__reflExtra=window.__reflExtra||[]).push(m);   // FB87
+    return m; }
   HOME.signSale=sign('ПРОДАЁТСЯ $4000','#ffd24a',true);
   HOME.signOwn=sign('ДОМ · ЧАСТНАЯ СОБСТВЕННОСТЬ','#3ae0ff',false);
   for(const sz of [382.75,385.25]) fenceB.push(mkBox(0.14,1.6,0.14,34.4,Y+0.8,sz,1,1,false));
@@ -1413,6 +1415,7 @@ const PEAR={on:false,phase:R(0,6),amp:0.05,lastPh:-1,swings:0,hits:0,need:6,cdUn
     const halo=new THREE.Sprite(new THREE.SpriteMaterial({map:glowT,color:col,transparent:true,
       blending:THREE.AdditiveBlending,depthWrite:false,opacity:0.32}));
     halo.scale.set(3.4,5.2,1); halo.position.set(facingEast?x+0.35:x-0.35,y,z); scene.add(halo);
+    (window.__reflExtra=window.__reflExtra||[]).push(m,pool,halo);   // FB87: вывеска+пул+гало аллеи
     return m;
   }
   sign(FX,3.4,219.5,true,0);
@@ -1441,6 +1444,7 @@ const PEAR={on:false,phase:R(0,6),amp:0.05,lastPh:-1,swings:0,hits:0,need:6,cdUn
     const bk=new THREE.BoxGeometry(w+0.08,h+0.08,0.06);
     bk.translate(x-Math.sin(rotY)*0.05,y,z-Math.cos(rotY)*0.05);
     scene.add(new THREE.Mesh(bk,bandM));
+    (window.__reflExtra=window.__reflExtra||[]).push(m);   // FB87
     return m;
   }
   hsign('КИССИНТЕН',182,4.4,216.6,Math.PI,'#3ae0ff',6.2,0.9);
@@ -1668,6 +1672,7 @@ updateHpHUD();
   pTx.anisotropy=ANISO;   // ФБ53b: сырой max (16x) -> общий ANISO=min(8,max) как у вывесок клуба (ФБ53 в 05): выше 8x глаз не различает, а фильтрационная стоимость и VRAM-мипы растут
   const sign=new THREE.Mesh(new THREE.PlaneGeometry(7.2,1.8),new THREE.MeshBasicMaterial({map:pTx,transparent:true,toneMapped:false}));
   sign.position.set(338,Y+WH+1.05,Z1+WT+0.18); scene.add(sign);
+  (window.__reflExtra=window.__reflExtra||[]).push(sign);   // FB87: вывеска тюрьмы
 })();
 function resetPrison(){
   // решётка камеры снова заперта
