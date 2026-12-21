@@ -81,7 +81,11 @@ function pedCulled(p){
   else{
     const dx=camera.position.x-p.g.position.x, dz=camera.position.z-p.g.position.z;
     // ближние педы по окклюзии НЕ куллим: пешеход в метре от камеры за тонкой колонной обязан быть виден
-    if(dx*dx+dz*dz>9 && segBlocked(p.g.position.x,p.g.position.z,camera.position.x,camera.position.z,p.g.position.y+1.4,true)) c=true;
+    // FB83-OC: тяжёлый рейкаст segBlocked кэшируем на педе (TTL 100 мс) — профиль показал ~6% CPU
+    // на segBlocked+colNear каждый кадр; окклюзия меняется медленно, 100 мс stale невидимы.
+    if(dx*dx+dz*dz>9){ const nw=performance.now();
+      if(p._pcOcT===undefined||nw-p._pcOcT>100){ p._pcOcT=nw; p._pcOc=segBlocked(p.g.position.x,p.g.position.z,camera.position.x,camera.position.z,p.g.position.y+1.4,true); }
+      if(p._pcOc) c=true; }
   }
   p._pcS=_pcStamp; p._pc=c; return c;
 }
@@ -2067,6 +2071,7 @@ function drawMapDynamic(g,size,src,cxm,czm,mapR,labels){
     }
   }
   playerState.x=d.x; playerState.y=d.y; playerState.z=d.z; playerState.yaw=d.yaw;
+  if(typeof d.pitch==='number') playerState.pitch=CL(d.pitch,-1.42,1.35);   // №32: pitch едет в сейве — обзор возвращается сохранённым, а не дефолтом 0.16 (кламп как в mousemove)
   playerState.vy=0; playerState.spd=0;
   startTime=d.startT;
   if(d.rain&&!RAIN.on) rainToggle(); else if(!d.rain&&RAIN.on) rainToggle();
@@ -2085,8 +2090,9 @@ function drawMapDynamic(g,size,src,cxm,czm,mapR,labels){
       if(s0==='ch1') spawnCassette();
       else if(s0==='ch3') spawnCourier();
       else if(s0==='assault'){ spawnLobbyGuards();
+        if(st.adamDead&&ADAM){ ADAM.dead=true; scene.remove(ADAM.g); }   // №10: добитый Адам остаётся мёртвым, тело снято со сцены ( adamFinisher 12_story:688-695; зеркало сброса storyDebug 12_story:532-538)
         if(!STORY.det) johnnyHoloShow(327.8,PLAT_H,234.2,-Math.PI/2); }   // снова встречает у входа
-      else if(s0==='fuse'){ if(STORY.fuse>0) fuseMeshSpawn(); }   // зарядное у ядра: без него fuse шёл бы «незримо» (аудит-3)
+      else if(s0==='fuse'){ if(STORY.fuse>0){ fuseMeshSpawn(); johnnyHoloShow(339.4,ARS.MB+0.15,232.6,Math.atan2(playerState.x-339.4,playerState.z-232.6)); } }   // зарядное у ядра: без него fuse шёл бы «незримо» (аудит-3)
       else if(s0==='sunset'||s0==='roof'||s0==='talk'||s0==='talkb'||s0==='moon'){
         buildJohnny();
         if(s0==='talk'||s0==='talkb') STORY.state='roof';   // диалог не восстанавливаем — поговорить можно заново
@@ -2095,7 +2101,7 @@ function drawMapDynamic(g,size,src,cxm,czm,mapR,labels){
       // ch1b/ch2/ch2b — бармен ждёт, сущностей нет
     }
   }
-  recomputeWanted(); updateWantedHUD(); updateMoneyHUD();
+  recomputeWanted(); if(wanted>0) wantedTimer=(d.wantedTimer>0?d.wantedTimer:WANTED_HOLD); updateWantedHUD(); updateMoneyHUD();   // №33: рекомпьют ставит WANTED_HOLD — восстанавливаем сохранённые секунды розыска
   camPos.set(playerState.x,playerState.y+1.6,playerState.z);
   camAimOn=false;
   showMsg('СОХРАНЕНИЕ ЗАГРУЖЕНО',3);
@@ -2127,7 +2133,8 @@ const WARM={on:false};
 (function prewarmAll(){
   const t0=performance.now(), base=startTime;
   const lbl=document.getElementById('bootlbl'), fill=document.getElementById('bootfill');
-  const say=function(s,p){ if(lbl) lbl.textContent='16/16 · ПРОГРЕВ ГРАФИКИ · '+s; if(fill) fill.style.width=p+'%'; };
+  const bs=window.__bootSteps||17;   // №17: число ступеней — из лоадера city.html (__bootSteps=BOOT_FILES.length+1); фолбэк 17 = 16 файлов + прогрев
+  const say=function(s,p){ if(lbl) lbl.textContent=bs+'/'+bs+' · ПРОГРЕВ ГРАФИКИ · '+s; if(fill) fill.style.width=p+'%'; };
   try{
     if(renderer.compile) renderer.compile(scene,camera);
     carEnvFrame(1.0);
