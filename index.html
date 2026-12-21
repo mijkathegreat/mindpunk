@@ -321,6 +321,7 @@
 (function(){
   const BOOT_FILES=['js/00_assets.js','js/01_core.js','js/02_map.js','js/03_cars.js','js/04_city_life.js','js/05_economy.js','js/06_jobs.js','js/07_police.js','js/08_tower.js','js/09_player.js','js/10_demo_save.js','js/11_ui_input.js','js/12_story.js','js/13_weather_fx.js','js/14_main.js','js/15_tilelight.js'];
   const BOOT_STEP={'00_assets':'ТЕКСТУРЫ','01_core':'РЕНДЕР','02_map':'СТРОИМ ГОРОД','03_cars':'ТАЧКИ','04_city_life':'ПЕШЕХОДЫ','05_economy':'ЭКОНОМИКА','06_jobs':'РАБОТЫ','07_police':'ПОЛИЦИЯ','08_tower':'БАШНИ','09_player':'ИГРОК','10_demo_save':'СЕЙВЫ','11_ui_input':'ИНТЕРФЕЙС','12_story':'СЮЖЕТ','13_weather_fx':'ПОГОДА','14_main':'ЗАПУСК','15_tilelight':'TILED-СВЕТ'};
+  window.__bootSteps=BOOT_FILES.length+1;   // №17: единый источник правды числа ступеней — 16 файлов + прогрев WARM (читается в js/14_main warmStep)
   const box=document.getElementById('boot'), fill=document.getElementById('bootfill'), lbl=document.getElementById('bootlbl');
   let i=0, done=false;
   window.__bootDone=function(){ if(done) return; done=true;
@@ -331,7 +332,7 @@
   function next(){
     if(i>=BOOT_FILES.length){ lbl.textContent='СТАРТ…'; fill.style.width='100%'; return; }
     const f=BOOT_FILES[i].slice(3,-3);
-    lbl.textContent=(BOOT_STEP[f]||f)+'… '+(i+1)+'/'+(BOOT_FILES.length+1);   // ФБ48-7-3: 16 ступеней = 15 файлов + прогрев WARM («16/16»)
+    lbl.textContent=(BOOT_STEP[f]||f)+'… '+(i+1)+'/'+(BOOT_FILES.length+1);   // ФБ48-7-3/№17: 17 ступеней = 16 файлов + прогрев WARM («17/17»)
     fill.style.width=Math.round(i/(BOOT_FILES.length+1)*100)+'%';
     // двойной rAF: этап ГАРАНТИРОВАННО отрисован до блокирующего top-level билда файла
     requestAnimationFrame(function(){ requestAnimationFrame(function(){
