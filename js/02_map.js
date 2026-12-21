@@ -3440,8 +3440,14 @@ const tlLit=(c)=>{const m=new THREE.MeshBasicMaterial({color:c,fog:true,toneMapp
 const greenNSMat=tlLit(0x33ff66), yellowNSMat=tlLit(0xffcc22), greenEWMat=tlLit(0x33ff66), yellowEWMat=tlLit(0xffcc22);
 const redNSMat=tlLit(0xff3322), redEWMat=tlLit(0xff3322);
 
-function addMerged(geos,mat,shadow){ if(!geos.length)return null;
-  const m=new THREE.Mesh(mergeGeos(geos),mat); m.castShadow=!!shadow; m.receiveShadow=true; scene.add(m); return m; }
+function addMerged(geos,mat,shadow,noReg){ if(!geos.length)return null;
+  const m=new THREE.Mesh(mergeGeos(geos),mat); m.castShadow=!!shadow; m.receiveShadow=true; scene.add(m);
+  // FB87l2: реестр MAX-сабсета reflection-probe по размеру merged-геометрии (radius>6 м =
+  // здание/мост/пик, не мебель): landmark-бакеты (клуб/больница/дома/аллеи) мержатся ОБЫЧНЫМ
+  // addMerged и раньше в сабсет не попадали — «кастомные дома не отражаются».
+  const bs=m.geometry.boundingSphere||(m.geometry.computeBoundingSphere(),m.geometry.boundingSphere);
+  if(bs&&bs.radius>6&&!noReg)(window.__reflMax=window.__reflMax||[]).push(m);
+  return m; }
 // ФБ53-GPU: чанковый merged — крупные мировые бакеты давали ОДИН меш с
 // bounding-сферой на весь город: frustum-отсечка r128 и теневой проход солнца
 // (ortho ±95 м, 01_core) не отсекали ничего (tris 0.98-1.67M/кадр, ФБ52).
@@ -3449,7 +3455,7 @@ function addMerged(geos,mat,shadow){ if(!geos.length)return null;
 // bbox (не гранями — швов нет), материал общий (программа одна, варианты не
 // множатся). Ячейка одна — поведение = addMerged (drawCalls не растут).
 // Возврат — первый чанк (места конверсии результат не читают).
-function addMergedChunked(geos,mat,shadow,cell){
+function addMergedChunked(geos,mat,shadow,cell,noReg){   // FB87m2: noReg — вне сабсета reflection-probe
   if(!geos.length) return null;
   cell=cell||250;   // FB84-D: 250 м — крупнее ячейка = меньше чанков = меньше draw calls (CPU-bound submit); цена — грубее frustum-отсечка (tris выше), GPU простаивает
   const byCell={}, order=[];
@@ -3461,7 +3467,9 @@ function addMergedChunked(geos,mat,shadow,cell){
     byCell[k].push(g);
   }
   let first=null;
-  for(const k of order){ const m=addMerged(byCell[k],mat,shadow); if(m&&!first) first=m; }
+  for(const k of order){ const m=addMerged(byCell[k],mat,shadow,noReg); if(m&&!first) first=m;
+    // FB87l2: регистрация ушла в addMerged по размеру (чанк-ячейки регистрируются там же)
+  }
   return first;
 }
 
@@ -3925,13 +3933,13 @@ addMergedChunked(paveIndBucket, paveIndMat, false);  //ФБ53-GPU чанкинг
 addMergedChunked(paveOldBucket, paveOldMat, false);  //ФБ53-GPU чанкинг 150м
 addMergedChunked(paveEntBucket, paveEntMat, false);  //ФБ53-GPU чанкинг 150м
 addMergedChunked(paveCoreBucket, paveCoreMat, false);  //ФБ53-GPU чанкинг 150м
-addMergedChunked(grassBucket, grassMat, false);  //ФБ53-GPU чанкинг 150м
-addMergedChunked(sandBucket, sandMat, false);  //ФБ53-GPU чанкинг 150м
-addMergedChunked(fieldBucket, fieldMat, false);  //ФБ53-GPU чанкинг 150м
-addMergedChunked(forestBucket, forestFloorMat, false);  //ФБ53-GPU чанкинг 150м
-addMergedChunked(cactusBucket, cactusMat, true);  //ФБ53-GPU чанкинг 150м
-addMergedChunked(cropBucket, cropMat, true);  //ФБ53-GPU чанкинг 150м
-addMergedChunked(deadWoodBucket, trunkMat, true);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(grassBucket, grassMat, false,250,true);   // FB87m2: растительность/почва вне сабсета probe  //ФБ53-GPU чанкинг 150м
+addMergedChunked(sandBucket, sandMat, false,250,true);   // FB87m2: растительность/почва вне сабсета probe  //ФБ53-GPU чанкинг 150м
+addMergedChunked(fieldBucket, fieldMat, false,250,true);   // FB87m2: растительность/почва вне сабсета probe  //ФБ53-GPU чанкинг 150м
+addMergedChunked(forestBucket, forestFloorMat, false,250,true);   // FB87m2: растительность/почва вне сабсета probe  //ФБ53-GPU чанкинг 150м
+addMergedChunked(cactusBucket, cactusMat, true,250,true);   // FB87m2: растительность/почва вне сабсета probe  //ФБ53-GPU чанкинг 150м
+addMergedChunked(cropBucket, cropMat, true,250,true);   // FB87m2: растительность/почва вне сабсета probe  //ФБ53-GPU чанкинг 150м
+addMergedChunked(deadWoodBucket, trunkMat, true,250,true);   // FB87m2: растительность/почва вне сабсета probe  //ФБ53-GPU чанкинг 150м
 // ============================================================
 // ШАГ 4a: ЛЕС — грунтовки дорог, озеро с камышовым кольцом, тропы-плитки + слияние
 // бакетов крон/подлеска/лесной древесины. Всё статично (один раз при загрузке):
@@ -4052,10 +4060,10 @@ addMergedChunked(officeShellBucket, officeShellMat, true);  //ФБ53-GPU чан�
 addMergedChunked(plasterBucket, plasterMat, true);  //ФБ53-GPU чанкинг 150м
 addMergedChunked(parapetBucket, roofMat, true);  //ФБ53-GPU чанкинг 150м
 addMergedChunked(roofIndBucket, roofIndMat, true);  //ФБ53-GPU чанкинг 150м
-addMergedChunked(trunkBucket, trunkMat, true);  //ФБ53-GPU чанкинг 150м
-addMergedChunked(leafA, leafAMat, true);  //ФБ53-GPU чанкинг 150м
-addMergedChunked(leafB, leafBMat, true);  //ФБ53-GPU чанкинг 150м
-addMergedChunked(leafC, leafCMat, true);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(trunkBucket, trunkMat, true,250,true);   // FB87m2: растительность/почва вне сабсета probe  //ФБ53-GPU чанкинг 150м
+addMergedChunked(leafA, leafAMat, true,250,true);   // FB87m2: растительность/почва вне сабсета probe  //ФБ53-GPU чанкинг 150м
+addMergedChunked(leafB, leafBMat, true,250,true);   // FB87m2: растительность/почва вне сабсета probe  //ФБ53-GPU чанкинг 150м
+addMergedChunked(leafC, leafCMat, true,250,true);   // FB87m2: растительность/почва вне сабсета probe  //ФБ53-GPU чанкинг 150м
 addMergedChunked(poleBucket, poleMat, true);  //ФБ53-GPU чанкинг 150м
 addMergedChunked(lampHeadBucket, headMat, true);   // ФБ53b чанк 150м // остался только от фонтана (чаша); уличные фонари теперь из CC0-модели
 let lampPoleMesh=addMerged(lampPoleBucket, poleMat, true);
@@ -4213,7 +4221,7 @@ addMergedChunked(propDarkBucket,darkTLMat,true);  //ФБ53-GPU чанкинг 15
 addMergedChunked(propGlassBucket,propGlassMat,false);  //ФБ53-GPU чанкинг 150м
 addMergedChunked(propWoodBucket,propWoodMat,true);  //ФБ53-GPU чанкинг 150м
 addMergedChunked(propStoneBucket,stoneMat,true);  //ФБ53-GPU чанкинг 150м
-addMergedChunked(propLeafBucket,leafAMat,true);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(propLeafBucket,leafAMat,true,250,true);   // FB87m3: листва пропов вне сабсета probe  //ФБ53-GPU чанкинг 150м
 addMergedChunked(propLitBucket,propLitMat,false);  //ФБ53-GPU чанкинг 150м
 addMergedChunked(kioskAwnBucket,kioskAwnMat,false);   // ФБ53b чанк 150м   // ФБ37: козырьки киосков
 addMergedChunked(yardRustBucket,yardRustMat,true);   // ФБ53b чанк 150м      // шаг 1c: дворы — ржавый металл/сталь
@@ -4681,7 +4689,7 @@ const edgeHillMat=new THREE.MeshStandardMaterial({color:0x54684a,roughness:1,fla
   }
   // насыпи-абутменты по бокам моста строит 03_cars (там живёт rampGeo);
   // их коллайдеры — ниже, в блоке парапетов
-  addMergedChunked(rebarB,trunkMat,false);   // ФБ53b чанк 150м
+  addMergedChunked(rebarB,trunkMat,false,250,true);   // FB87m3: арматура руин вне сабсета probe   // ФБ53b чанк 150м
   // ходьба/джетпак: палубы — полы, пролом — насыпь щебня 1.4 м
   floorRects.push({x0:BX-6,z0:-10.2,x1:BX+6,z1:22.2,h:DY});
   floorRects.push({x0:BX-6,z0:-46.2,x1:BX+6,z1:-33.8,h:DY});
@@ -5355,7 +5363,7 @@ const MESAS=[
   // Песок на картах остаётся. ----
   drawSand.push([694,-16,160,477]);
   const wm=addMerged(wallB, rockMat2, true); wm.userData.mesa=1; wm.name='mesaWalls';
-  addMergedChunked(topB, sandMat, false);   // ФБ53b чанк 150м
+  addMergedChunked(topB, sandMat, false,250,true);   // FB87m3: песок вершин вне сабсета probe   // ФБ53b чанк 150м
   addMergedChunked(stoneB, rockMat2, true);   // ФБ53b чанк 150м
 })();
 
