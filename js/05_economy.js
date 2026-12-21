@@ -969,13 +969,13 @@ function casinoRender(){
 }
 function openCasino(){
   casino.open=true; casino.deck=cNewDeck(); casino.p=[]; casino.d=[];
-  casino.phase='bet'; casino.msg='Сделай ставку и жми ENTER';
+  casino.phase='bet'; casino.prevBet=0; casino.msg='Сделай ставку и жми ENTER';
   if(casino.bet>money) casino.bet=Math.max(10,money);
   casinoEl.style.display='block'; casinoRender();
   if(document.exitPointerLock) document.exitPointerLock();
   return true;
 }
-function closeCasino(){ casino.open=false; casinoEl.style.display='none'; }
+function closeCasino(){ casino.open=false; casino.prevBet=0; casinoEl.style.display='none'; }
 function casinoDeal(){
   if(money<casino.bet||money<10){ casino.msg='Иди заработай, игрок!'; casinoRender(); return; }
   if(casino.deck.length<20) casino.deck=cNewDeck();
