@@ -3451,7 +3451,7 @@ function addMerged(geos,mat,shadow){ if(!geos.length)return null;
 // Возврат — первый чанк (места конверсии результат не читают).
 function addMergedChunked(geos,mat,shadow,cell){
   if(!geos.length) return null;
-  cell=cell||150;   // ФБ53: 150 м — верх интервала 130-150 м из находки
+  cell=cell||250;   // FB84-D: 250 м — крупнее ячейка = меньше чанков = меньше draw calls (CPU-bound submit); цена — грубее frustum-отсечка (tris выше), GPU простаивает
   const byCell={}, order=[];
   for(const g of geos){
     if(!g.boundingBox) g.computeBoundingBox();
