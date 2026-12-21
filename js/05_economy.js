@@ -349,7 +349,9 @@ function boxUV(g,w,h,d){ const T=2.0, F=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
       // (ACESFilmic глушил постеры на фоне toneMapped:false-неона, видовая несогласованность)
       const m=new THREE.Mesh(new THREE.PlaneGeometry(2.6,3.4),
         new THREE.MeshBasicMaterial({map:tx,side:THREE.FrontSide,toneMapped:false}));
-      m.position.set(x,y,z); m.rotation.y=ry; scene.add(m); return m;
+      m.position.set(x,y,z); m.rotation.y=ry; scene.add(m);
+      (window.__reflExtra=window.__reflExtra||[]).push(m);   // FB87
+      return m;
     };
     const poster=(big,small,accent)=>{
       const c2=document.createElement('canvas'); c2.width=160; c2.height=208;
@@ -374,6 +376,7 @@ function boxUV(g,w,h,d){ const T=2.0, F=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
     dr.push(new THREE.BoxGeometry(4.24,0.12,0.16).translate(233,Y+3.6,Z1+T+0.02));
     const dm=new THREE.Mesh(mergeGeos(dr),new THREE.MeshBasicMaterial({color:0xffd9a0,toneMapped:false}));
     dm.castShadow=false; scene.add(dm);
+    (window.__reflExtra=window.__reflExtra||[]).push(dm);   // FB87: контур входа клуба
   }
   // гало: сцена, бар, танцпол и ПЛАШКА НАД ВХОДОМ — чтобы клуб был видно с улицы
   clubHaloMat=new THREE.SpriteMaterial({map:glowT,color:0xff2fa8,transparent:true,opacity:0,
@@ -413,6 +416,7 @@ function boxUV(g,w,h,d){ const T=2.0, F=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
   cTx.anisotropy=ANISO;   // ФБ53SIGN: конвенция проекта (01_core ANISO=min(8,max)), вывески её обходили
   const sign=new THREE.Mesh(new THREE.PlaneGeometry(9,2.2),new THREE.MeshBasicMaterial({map:cTx,transparent:true,toneMapped:false}));
   sign.position.set(233,Y+6.3,Z1+T+0.08); scene.add(sign);
+  (window.__reflExtra=window.__reflExtra||[]).push(sign);   // FB87: вывеска GOLD DUST
   // ФБ29: «живее» клуб. СВЕТОВ НЕ добавлено: кромка пола и динамики на clubNeonMat
   // (уже пульсирует от баса в 14_main), бутылки/фляконы — слабая эмиссия.
   {
