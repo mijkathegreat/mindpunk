@@ -329,7 +329,10 @@
     if(typeof showMsg==='function') showMsg('СБОРКА: '+(window.__BUILD||'—'),3);   // FB87s: штамп виден при загрузке без консоли
     box.style.opacity='0'; setTimeout(function(){box.style.display='none';},500); };
   setTimeout(window.__bootDone,30000);   // фолбэк: игра обязана скрыть экран сама (прогрев 16/16 — до ~9 с, ФБ48-3)
-  function fail(msg){ done=true; lbl.textContent='ОШИБКА ЗАГРУЗКИ: '+msg; fill.style.background='#c0392b'; }
+  function fail(msg){ done=true; window.__bootFail=true;   // ФБ87w: прогрев (say) не перетирает ярлык ошибки
+    lbl.textContent='ОШИБКА ЗАГРУЗКИ: '+msg; fill.style.background='#c0392b';
+    setTimeout(function(){ box.style.opacity='0'; setTimeout(function(){box.style.display='none';},500); },6000);   // ФБ87w: ошибка видна 6 с — экран не висит навсегда
+  }
   function next(){
     if(i>=BOOT_FILES.length){ lbl.textContent='СТАРТ…'; fill.style.width='100%'; return; }
     const f=BOOT_FILES[i].slice(3,-3);
