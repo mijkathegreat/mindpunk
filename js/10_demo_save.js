@@ -1193,13 +1193,13 @@ function saveGame(){
   let st=null;
   if(STORY.on){
     st={state:STORY.state,t:STORY.t,rate:STORY.rate,pass:!!STORY.pass,det:!!STORY.det,
-        detDropped:!!STORY.detDropped,detPos:STORY.detDropAt||null,fuse:STORY.fuse||0,timeOn:STORY.timeOn!==false,
+        detDropped:!!STORY.detDropped,adamDead:!!(ADAM&&ADAM.dead),detPos:STORY.detDropAt||null,fuse:STORY.fuse||0,timeOn:STORY.timeOn!==false,
         brief:STORY.brief||''};   // detPos — сырые координаты сброса ключа Адамом: на загрузке storyDropDet воссоздаёт меш (иначе ключ терялся бы навсегда — софтлок сюжета, аудит-3)
   } else if(STORY.finished){ st={finished:true}; }
   const d={v:1,money,hp,pedKills,copKills,copCarHits,wantedTimer,   // FB51C: + copCarHits (был потерян: после загрузки розыск 2★ за обстрел коп-машины сбрасывался в 0)
     curWeapon:WEAPONS[curWeapon].owned?curWeapon:0,
     owned:WEAPONS.map(w=>!!w.owned), grenades:WEAPONS[6].ammo||0,
-    x:playerState.x,y:playerState.y,z:playerState.z,yaw:playerState.yaw,
+    x:playerState.x,y:playerState.y,z:playerState.z,yaw:playerState.yaw,pitch:playerState.pitch,
     startT:startTime,rain:RAIN.on?1:0,story:st,
     garage:{pinned:garage.pinned,paint:garage.paint,glow:garage.glow,nitro:!!garage.nitro,coupe:!!garage.coupe},
     home:{owned:HOME.owned,car:(HOME.car&&!HOME.car.dead)?{paint:HOME.car.paintHex||0,glow:(HOME.car.glowIdx===undefined?-1:HOME.car.glowIdx),nitro:!!HOME.car.nitro,bike:!!HOME.car.bike}:null}};
@@ -1244,7 +1244,7 @@ addEventListener('keydown',e=>{ initAudio(); keys[e.code]=true;
     if(dn>=1&&dn<=9){ if(!ELEV.selectKey(dn-1) && !AELEV.selectKey(dn-1)){ if(dn<=5&&!ELEV.playerIn()&&!AELEV.playerIn()) selectWeapon(dn-1); else if((dn===6||dn===7)&&!ELEV.playerIn()&&!AELEV.playerIn()){ if(dn===6){ if(STORY.on){ showMsg('СЮЖЕТ: ЯДЕРКА НЕДОСТУПНА ПОСРЕДИ ДЕЛА',3); } else startNarm(); } else storyDebug(); } } }   // 1-5 и 6/7 — только ВНЕ кабины лифта: в AELEV (3 этажа) клавиши 4/5 проваливались в оружейные слоты (проба: оружие менялось в кабине); аудит: гвард читов 0/8/9 их не покрывал — ядерка срабатывала из кабины AELEV
     else if(dn===0) ELEV.selectKey(ELEV.lv-1);   // 0 — крыша (офисный лифт)
   }
-  if(e.code==='KeyF'){   // пешком — фонарик, в машине — свои фары (фидбек: кнопка как у фонарика)
+  if(e.code==='KeyF'&&!e.repeat){   // пешком — фонарик, в машине — свои фары (фидбек: кнопка как у фонарика)
     if(driving&&driving.type!=='heli'){ playerLightsOn=!playerLightsOn; driving.lightsOn=playerLightsOn; showMsg(playerLightsOn?'ФАРЫ: ВКЛ':'ФАРЫ: ВЫКЛ',1.5); }   // ФБ49-2: состояние фар живёт на МАШИНЕ — покидая её, она его СОХРАНЯЕТ; посадка грузит его обратно (14_main)
     else playerState.flashOn=!playerState.flashOn;
   }
