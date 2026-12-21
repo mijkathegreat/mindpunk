@@ -256,6 +256,10 @@ scene.add(sun, sun.target);
 _setShadowQ=(ms,every)=>{ shEvery=every;
   if(ms!==sun.shadow.mapSize.x){ sun.shadow.mapSize.set(ms,ms);
     if(sun.shadow.map){ sun.shadow.map.dispose(); sun.shadow.map=null; } renderer.shadowMap.needsUpdate=true; } };
+// ФБ79: повторный вызов после назначения хука — на строке 65 _setShadowQ ещё не
+// существовал, и стартовая теневая карта оставалась 2048 вместо Q_SHADOW[qLevel];
+// здесь sun.shadow.map ещё null — ветка dispose не сработает, mapSize встанет верно
+applyQuality();
 const moon = new THREE.DirectionalLight(0x9db8ff, 0);
 scene.add(moon);
 const flash = new THREE.SpotLight(0xfff2d8, 0, 55, 0.42, 0.45, 1.4);
