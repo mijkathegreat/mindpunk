@@ -1200,7 +1200,7 @@ function saveGame(){
     curWeapon:WEAPONS[curWeapon].owned?curWeapon:0,
     owned:WEAPONS.map(w=>!!w.owned), grenades:WEAPONS[6].ammo||0,
     x:playerState.x,y:playerState.y,z:playerState.z,yaw:playerState.yaw,pitch:playerState.pitch,
-    startT:startTime,rain:RAIN.on?1:0,story:st,
+    startT:startTime,rain:RAIN.on?1:0,story:st,refl:(window.REFL?window.REFL.level:0),   // ФБ87b: window-прокси — saveGame не зависит от порядка загрузки
     garage:{pinned:garage.pinned,paint:garage.paint,glow:garage.glow,nitro:!!garage.nitro,coupe:!!garage.coupe},
     home:{owned:HOME.owned,car:(HOME.car&&!HOME.car.dead)?{paint:HOME.car.paintHex||0,glow:(HOME.car.glowIdx===undefined?-1:HOME.car.glowIdx),nitro:!!HOME.car.nitro,bike:!!HOME.car.bike}:null}};
   try{ localStorage.setItem('neongrid_save',JSON.stringify(d));
