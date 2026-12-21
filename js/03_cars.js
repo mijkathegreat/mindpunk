@@ -498,6 +498,7 @@ function carWheelsFrom(M,g){
     // через проём виден ровным тёмным ободком-нишей, а не серпом над шиной
     dg.scale.set(AR*sc[0]*0.98,AR*sc[1]*0.98,1);
     dg.position.set(0,0.02,(p[2]>0?-0.28:0.28)); if(p[2]<0) dg.rotation.y=Math.PI;
+    dg.userData.lodHide=true;   // FB79-24A: флаг НА МЕШЕ (геометрия wheelDiscGeo общая — CAR_SHARED_GEO): carLod гасит только помеченные
     wg.add(wh,dg);
     wg.position.set(p[0],(M.wr!==undefined?M.wr:p[1]*WHEEL_R),(p[2]>0?tz:-tz)); g.add(wg); ws.push(wg); }   // ФБ48-9: центр на радиус-цели (race — wr)
   return ws; }
@@ -1461,7 +1462,13 @@ function parkLand(c){
   let lz=rec.z+(c.g.position.z-rec.z), lx=rec.x+(c.g.position.x-rec.x);
   let jP=0,bestC=1e9;
   for(let j=0;j<=N;j++){ const d=Math.abs(lz-j*P); if(d<bestC){bestC=d;jP=j*P;} }
-  if(Math.abs(lz-jP)<4.6) lz=jP+(lz>=jP?5.6:-5.6);
+  // FB79-3: не снапить в ±5.6 вслепую — пробуем оба знака через carFreeAt (идиома vehStep ~1953):
+  // при занятости обоих знаков оставляем исходную lz (лучше, чем вогнать машину в parked-коллайдер)
+  if(Math.abs(lz-jP)<4.6){
+    const sgn=lz>=jP?1:-1;
+    if(carFreeAt(lx,jP+sgn*5.6,c.yv,c.L,rec.truck,0,c.y||0)) lz=jP+sgn*5.6;
+    else if(carFreeAt(lx,jP-sgn*5.6,c.yv,c.L,rec.truck,0,c.y||0)) lz=jP-sgn*5.6;
+  }
   lx=CL(lx,MINX+3,MAXX-3); lz=CL(lz,MINZ+3,MAXZ-3);
   for(const key of ['body','glass','tail','tires','head','plate','disks'])   // KITBACK8: схема rec китового кузова   // ФБ50-4: при честной посадке переставляются и оптика/рамка   // ФБ51: + disks — иначе оставались на старом месте и при повторном выбивании уезжали на величину перелёта (оторванные «арки»)
     for(const gg of rec[key]){ // геометрии в мире переставляем: старый центр → поворот → новый центр
@@ -1866,7 +1873,9 @@ function carLod(c,d2){
   if(d2>25600&&!c.player&&!c.mission&&!c.racer&&!c.showcar&&!c.van&&!c.cop&&!c.copPursuit&&!c.bike&&c.type!=='heli'&&c!==driving){ c.g.visible=false; return; }
   const lvl=d2>3600?2:(d2>1225?1:0);
   if(c._lod===lvl) return; c._lod=lvl;
-  if(c.wheels) for(const wg of c.wheels){ if(wg.children.length>1) wg.children[1].visible=lvl<1; }
+  // FB79-24B: гасим диск-заглушку только по флагу lodHide (китовые колёса carWheelsFrom);
+  // у процедурных children[1]=ступица-звезда — не прячем (баг №24: на 35+ м исчезала ступица)
+  if(c.wheels) for(const wg of c.wheels){ const ch1=wg.children.length>1?wg.children[1]:null; if(ch1&&ch1.userData.lodHide) ch1.visible=lvl<1; }
   if(c.drv) c.drv.visible=lvl<1;
   if(c.doorL) c.doorL.visible=lvl<2; if(c.doorR) c.doorR.visible=lvl<2;
 }
