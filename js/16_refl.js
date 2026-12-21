@@ -1,0 +1,227 @@
+"use strict";
+// ФБ87 — ЧЕСТНЫЕ ОТРАЖЕНИЯ: reflection-probe куб из proxy-сцены (клоны светящегося сабсета
+// главной сцены: клуб/вывески/аллея/фонари/звёзды/небо; МАКС-добор: статичные чанки города +
+// точки фар/стопов + света hemi/sun/moon). Уровни: 0 НЕТ (побитово текущее поведение) /
+// 1 НИЗК (road+walk) / 2 СРЕД (+лужи, зеркало клуба, светофоры/конусы в сабсете) / 3 МАКС (+машины, стёкла).
+// pave×4 env-своп ОТКАЗАНО: замер probe_refl fwd wet L2 +1.6 мс/кадр (пиксельный env на мощёной
+// площади) — pave остаётся без env как до ФБ87, мокрый sheen им даёт tile specW (wet-флаг alpha).
+// Куб 64/128/256 px граней, рендер 1 ГРАНЬ ЗА КАДР round-robin (полное обновление <=6 кадров),
+// только пока (уровень>0 && (AIRF.wet>0.01 || уровень==3)) — в сухую на НИЗК/СРЕД цена нулевая.
+// Хук: обёртка renderFrame ПОСЛЕ tile-обёртки (15:769) — цепочка 16->15->orig, грань рендерится
+// до пасса A tile и до renderFrame forward. Вручную frame() не дёргается (инвариант 14_main:1812).
+// Меню: строка data-act="refl" (11_ui_input) + клавиша KeyY; сейв: поле refl (10) + pending
+// (14_main:2047, сейв применяется до загрузки 16) — потребление в конце этого файла.
+const REFL={level:0, active:false, cube:null, size:0, scene:null, faces:null, face:0,
+  px:1e9, pz:1e9, py:1e9, built:-1, written:new Map(), cones:null, lens:null, syncs:null, curSize:0};
+const REFL_NAMES=['НЕТ','НИЗК','СРЕД','МАКС'];
+const REFL_SIZE=[0,128,128,256];   // FB87n: НИЗК/СРЕД подняты до 128 — грань 64 px = текстель 1.4°, вывеска в 2-3 текстелях плавала ступеньками во все стороны при смещении probe; 128 вдвое мельче текстель, сабсет маленький — цена только fill
+const REFL_K=[0,0.7,0.85,1.0];   // вес probe в env-члене specW по уровню
+const reflMatClones=new Map();
+const reflPos=new THREE.Vector3();
+
+// Куб хранит LINEAR: тонмап главной сцены не должен протекать в probe — клоны материалов
+// с toneMapped=false; skyMat остаётся ОБЩИМ (его uniform-ы sandAmt/uCloud анимируются в 13/14).
+function reflCloneMat(m){
+  let c=reflMatClones.get(m);
+  if(c) return c;
+  c=m.clone(); c.toneMapped=false;
+  reflMatClones.set(m,c);
+  return c;
+}
+function reflAdd(o,sharedMat){
+  if(!o) return null;
+  const c=o.clone();
+  c.material=sharedMat?sharedMat:reflCloneMat(o.material);
+  // Points с sizeAttenuation:false живут в ЭКРАННЫХ пикселях: на грани probe 64-256 px
+  // 5-пиксельный фонарь стал бы гигантским блобом в отражениях — масштабируем размер
+  // отношением к 1080 (в кубе свет = геометрия, а не экранная приманка).
+  if(!sharedMat&&c.isPoints&&c.material.sizeAttenuation===false)
+    c.material.size=Math.max(0.6,o.material.size*REFL.curSize/1080);
+  REFL.scene.add(c);
+  return c;
+}
+// Proxy-сцена пересобирается при смене уровня (клоны делят геометрию/материалы — память мала)
+function reflBuild(lvl){
+  if(!REFL.scene) REFL.scene=new THREE.Scene();
+  for(let i=REFL.scene.children.length-1;i>=0;i--) REFL.scene.remove(REFL.scene.children[i]);
+  reflMatClones.clear();
+  REFL.curSize=REFL_SIZE[lvl];
+  REFL.cones=null; REFL.lens=null; REFL.syncs=[];
+  scene.traverse(o=>{
+    if(o===skyMesh){ reflAdd(o,skyMat); return; }
+    if(o===window.__stars){ reflAdd(o); return; }
+    if(o===sunSprite||o===moonSprite){ REFL.syncs.push({a:reflAdd(o), b:o}); return; }
+    const m=o.material;
+    if(m===clubNeonMat||m===clubHaloMat||m===clubPoolMat||m===lampGlowMat) reflAdd(o);
+  });
+  for(const o of (window.__reflExtra||[])) reflAdd(o);
+  if(lvl>=2){
+    REFL.lens=[];
+    for(const m of tlLensMeshes) REFL.lens.push(reflAdd(m));
+    REFL.cones=[];
+    for(const m of (LAMPCONE.list||[])) REFL.cones.push(reflAdd(m));
+  }
+  if(lvl>=3){
+    for(const m of (window.__reflMax||[])) reflAdd(m);
+    reflAdd(headGlowP); reflAdd(tailGlowP);   // общая геометрия Points — позиции фар синкаются сами
+    // света для статичных чанков (standard-материалы без света = чёрные): клоны hemi/sun/moon
+    const lh=hemi.clone(); REFL.scene.add(lh); REFL.syncs.push({a:lh, b:hemi});
+    const ls=sun.clone(); ls.castShadow=false; REFL.scene.add(ls); REFL.syncs.push({a:ls, b:sun});
+    const lm=moon.clone(); REFL.scene.add(lm); REFL.syncs.push({a:lm, b:moon});
+  }
+}
+// Динамика синкается раз за обновление куба (раз в <=6 кадров): конусы фонарей, фаза светофоров,
+// спрайты светил, параметры hemi/sun/moon. Пульс clubNeonMat и геометрия glow-точек — общие, сами.
+function reflSync(){
+  if(REFL.cones) for(let i=0;i<REFL.cones.length;i++){
+    const a=REFL.cones[i], b=LAMPCONE.list&&LAMPCONE.list[i];
+    if(!a||!b) continue;
+    a.position.copy(b.position); a.quaternion.copy(b.quaternion); a.scale.copy(b.scale); a.visible=b.visible;
+  }
+  if(REFL.lens) for(let i=0;i<REFL.lens.length;i++){
+    const a=REFL.lens[i], b=tlLensMeshes[i];
+    if(a&&b) a.visible=b.visible;
+  }
+  for(const s of (REFL.syncs||[])){
+    const a=s.a, b=s.b;
+    if(!a||!b) continue;
+    if(a.isSprite){ a.position.copy(b.position); a.scale.copy(b.scale); a.material.opacity=b.material.opacity; }
+    else if(a.isHemisphereLight){ a.color.copy(b.color); a.groundColor.copy(b.groundColor); a.intensity=b.intensity; }
+    else if(a.isDirectionalLight){ a.color.copy(b.color); a.intensity=b.intensity; a.position.copy(b.position); }
+  }
+}
+function reflEnsureCube(size){
+  if(REFL.size===size&&REFL.cube) return;
+  if(REFL.cube) REFL.cube.dispose();
+  REFL.size=size;
+  const hf=renderer.capabilities.isWebGL2;
+  REFL.cube=new THREE.WebGLCubeRenderTarget(size,{format:THREE.RGBAFormat,
+    type:hf?THREE.HalfFloatType:THREE.UnsignedByteType, generateMipmaps:false,
+    minFilter:THREE.LinearFilter, magFilter:THREE.LinearFilter});
+  REFL.faces=[];
+  const dirs=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+  const ups=[[0,-1,0],[0,-1,0],[0,0,1],[0,0,-1],[0,-1,0],[0,-1,0]];   // FB87f: GL-спека куб-карты (r128 CubeCamera: боковые up (0,-1,0), py (0,0,1), ny (0,0,-1)) — иначе грани повёрнуты внутри себя
+  for(let i=0;i<6;i++){
+    const c=new THREE.PerspectiveCamera(90,1,0.5,3000);
+    c.up.set(ups[i][0],ups[i][1],ups[i][2]);
+    c.position.copy(reflPos);
+    c.lookAt(reflPos.x+dirs[i][0], reflPos.y+dirs[i][1], reflPos.z+dirs[i][2]);
+    REFL.faces.push(c);
+  }
+}
+// Присваивание envMap с треканем: null<->cube меняет ключ программ (USE_ENVMAP) — needsUpdate
+// только на таком переходе; cube->cube (ФБ78-4) рекомпиляции не стоит.
+function reflWrite(mat,obj){
+  if(!mat) return;
+  const prev=REFL.written.has(mat)?REFL.written.get(mat):undefined;
+  if(prev===obj) return;
+  const wasNull=(prev===null||prev===undefined);
+  REFL.written.set(mat,obj);
+  mat.envMap=obj;
+  if((obj===null)!==wasNull) mat.needsUpdate=true;
+}
+function reflSwaps(wet){
+  const wetOn=wet>0.01, lvl=REFL.level;
+  const probe=(REFL.active&&REFL.cube)?REFL.cube.texture:null;
+  const roadW=(lvl>=1&&wetOn)?probe:cityEnv;
+  reflWrite(roadMat,roadW);
+  reflWrite(walkMat,roadW);
+  // FB87q: откат ФБ87o — трава/лесная подстилка всегда без env-свопа («трава у жоры
+  // все ещё как каток — убери отражение с травы»); null возвращает канон, probe не зависнет.
+  reflWrite(grassMat,null); reflWrite(forestFloorMat,null);
+  // pave×4 НЕ получают env-своп (замер probe_refl: fwd wet L2 +1.6 мс/кадр — пиксельный env
+  // на мощёной площади не окупает): как до ФБ87 pave без env, мокрый sheen им даёт tile specW.
+  const pudCanon=carEnvNightOn?PUDDLE_NIGHT:cityEnv;
+  reflWrite(PUDDLE.mat,(lvl>=2&&wetOn)?probe:pudCanon);
+  if(clubMirror) reflWrite(clubMirror.material,cityEnv);   // FB87h: probe из-под земли зеркальному шару врал бы — канон
+  const carCanon=carEnvNightOn?carEnvNight:carEnvDay;
+  for(const m of carEnvMats) reflWrite(m,carCanon);   // FB87h: кузову probe-зеркало под землёй врало бы горизонтом — канон как до ФБ87
+  reflWrite(glassMatOff,cityEnv);   // FB87h: стёклам то же (вертикаль) — канон
+}
+function reflFrame(nightK){
+  const lvl=REFL.level, wet=AIRF.wet;
+  const active=lvl>0&&(wet>0.01||lvl===3);
+  REFL.active=active;
+  const u=(typeof TILE!=='undefined'&&TILE.comp)?TILE.comp.uniforms:null;
+  if(u){ u.uReflK.value=active?REFL_K[lvl]:0; u.tRefl.value=(active&&REFL.cube)?REFL.cube.texture:null; }
+  if(!active){ reflSwaps(wet); return; }
+  if(REFL.built!==lvl){ reflBuild(lvl); REFL.built=lvl; }
+  reflEnsureCube(REFL_SIZE[lvl]);
+  // FB87h: непрерывное следование (снап сетки 8 м = ступеньки отражения при беге) и ЗЕРКАЛЬНАЯ
+  // точка глаза ниже y=0 (y=-2): луч из неё по отражённом R проходит через пиксель земли в истинную
+  // точку зеркала — точное плоское зеркало для горизонтальных мокрых поверхностей (параллакс на
+  // высоте глаза обрезал верх дома в отражении: «дом короче»). Вертикальным целям куб из-под земли
+  // врёт горизонтом — они на каноне (reflSwaps ниже).
+  // FB87h3: зеркальная точка КАМЕРЫ (глаза), не игрока — планарная точность верна для любой
+  // позиции глаза; probe по игроку давал параллакс (камера сзади) и колонна неона гасла.
+  // FB87i: low-pass позиции probe — камера при беге/повороте движется скачками (орбита xz +
+  // покачивание y), грани round-robin «догоняют» скачок рассинхроном = подёргивание отражения.
+  // lerped-цель (tau ~0.08 с) делает скачок на обновлении грани малым; по y гасится кач камеры.
+  const tx=camera.position.x, tz=camera.position.z, ty=-camera.position.y;
+  if(REFL.py===1e9){ REFL.px=tx; REFL.pz=tz; REFL.py=ty; }
+  // FB87p: позиция probe = ТОЧНОЕ ЗЕРКАЛО (snap), low-pass убран: планарное зеркало точно
+  // только когда probe в зеркальной точке камеры; лаг lerp (xz 0.25 / y 0.06) = параллакс-
+  // ошибка, читаемая как вертикальное дрожание при повороте/движении (ФБ87p). Скачки прежих
+  // раундов лежали в round-robin рассинхроне граней, закрытом полным кубом в движении (ФБ87k);
+  // сглаживание было поверх ним и само стало ошибкой.
+  REFL.px=tx; REFL.pz=tz; REFL.py=ty;
+  // FB87l: позиции граней КАЖДЫЙ активный кадр: eps-гейт 0.02 м при медленном повороте
+  // замораживал probe и затем скачковал — микро-ступени (боковое смещение probe читается
+  // как дрожание по вертикали). 6 Vector3.copy за кадр — копейки.
+  reflPos.set(REFL.px,REFL.py,REFL.pz);
+  if(REFL.faces) for(const c of REFL.faces) c.position.copy(reflPos);
+  // FB87l: синк анимируемых свойств клонов с оригиналами (окна домов/пульс неона/плафоны:
+  // клон замораживал emissiveIntensity/color на момент строительства сабсета — днём в
+  // отражении окна светились ночным значением).
+  reflSync();
+  // FB87m: синк анимируемых свойств РАЗ В СЕКУНДУ (60 активных кадров): каждый кадр —
+  // сверх-траты (вопрос юзера); день/ночь и пульс меняются за секунды, лаг 1 с невидим.
+  if((REFL.msync=(REFL.msync||0)+1)%60===1){    REFL.syncTick=true;   // FB87r: тик синка = тик полного куба
+    for(const e of reflMatClones){ const o=e[0], c=e[1];
+      c.color.copy(o.color); if(o.emissive)c.emissive.copy(o.emissive);
+      // FB87p: ночная компенсация whiteout: куб хранит LINEAR (r128 не применяет toneMapping
+      // при рендере в RT — эмпирика fb87s withTM==noTM), а «выжженно-белые» окна прямой видимости
+      // создаёт ACES+bloom ПОСЛЕ куба; strik с весом ~0.33 до whiteout не доходит и сохраняет
+      // тон эмиссии («в отражении окна цветнее»). x3 ночью доводит strik до интенсивности
+      // прямого окна (whiteout ACES); днём коэффициент 1 (окна не горят). MeshBasic (неон/вывески)
+      // без emissive не тронут.
+      if(o.emissiveIntensity!==undefined)c.emissiveIntensity=o.emissiveIntensity*(TILE.nightK>0.5?3:1); }
+  }
+    REFL.tick=(REFL.tick||0)+1;
+  // FB87k: В ДВИЖЕНИИ — весь куб каждый кадр (6 граней из одного положения probe: stale-граней
+  // нет вообще, рассинхрон = источник подёргивания уходит); В ПОКОЕ — 2 грани (содержимое скакать
+  // нечему). Дельта цели за кадр > 4 мм = движение камеры/probe.
+  const dm=Math.abs(tx-(REFL.ltx===undefined?tx:REFL.ltx))+Math.abs(ty-(REFL.lty===undefined?ty:REFL.lty))+Math.abs(tz-(REFL.ltz===undefined?tz:REFL.ltz));
+  REFL.ltx=tx; REFL.lty=ty; REFL.ltz=tz;
+  const nf=(dm>0.004||REFL.syncTick)?6:2;   // FB87r: на тике синка весь куб: round-robin nf=2 держал грани в разных синк-эпохах до 3 кадров — поворот сметал ступеньки пульса между гранями = дрожание (K×3 ФБ87p умножил заметку)
+  for(let q=0;q<nf;q++){
+    const f=REFL.face; REFL.face=(REFL.face+1)%6;
+    renderer.setRenderTarget(REFL.cube,f);
+    renderer.render(REFL.scene,REFL.faces[f]);
+    renderer.setRenderTarget(null);
+  }
+  REFL.syncTick=false;
+  reflSwaps(wet);
+}
+function reflSet(n){
+  n=Math.max(0,Math.min(3,n|0));
+  if(n===REFL.level) return;
+  REFL.level=n;
+  REFL.built=-1;   // proxy пересоберётся на следующем кадре
+  if(n>0&&typeof showMsg==='function') showMsg('ОТРАЖЕНИЯ: '+REFL_NAMES[n],1.8);
+}
+window.reflSet=reflSet;
+window.__BUILD='ФБ87u';   // stamp: юзер сверяет сборку в консоли (тестил препатч)
+console.log('NEON GRID build: '+window.__BUILD);
+(function(){ const bs=document.getElementById('bootsub');
+  if(bs) bs.textContent='СБОРКА '+window.__BUILD+' · процедурный город · three.js r128'; })();   // FB87s
+// window-прокси: 10_demo_save/11_ui_input грузятся ДО 16 — их ссылки на REFL должны переживать
+// гонку загрузки (johnny жмёт клавиши до конца boot: cdp_shot.wait_ready проверяет только 01/04)
+window.REFL=REFL;
+window.REFL_NAMES=REFL_NAMES;
+window.addEventListener('keydown',e=>{ if(e.code!=='KeyY'||e.repeat) return; reflSet((REFL.level+1)%4); });
+// сейв применяется в 14_main ДО загрузки этого файла — уровень приезжает через __reflPending
+if(typeof window.__reflPending==='number'&&window.__reflPending>=0) reflSet(window.__reflPending);
+// Хук ПОСЛЕ tile-обёртки renderFrame (15:769-772): цепочка 16->15->orig
+const _rf16=renderFrame;
+renderFrame=function(nightK){ reflFrame(nightK); return _rf16(nightK); };
