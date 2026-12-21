@@ -319,13 +319,14 @@
 </div>
 <script>
 (function(){
-  const BOOT_FILES=['js/00_assets.js','js/01_core.js','js/02_map.js','js/03_cars.js','js/04_city_life.js','js/05_economy.js','js/06_jobs.js','js/07_police.js','js/08_tower.js','js/09_player.js','js/10_demo_save.js','js/11_ui_input.js','js/12_story.js','js/13_weather_fx.js','js/14_main.js','js/15_tilelight.js'];
-  const BOOT_STEP={'00_assets':'ТЕКСТУРЫ','01_core':'РЕНДЕР','02_map':'СТРОИМ ГОРОД','03_cars':'ТАЧКИ','04_city_life':'ПЕШЕХОДЫ','05_economy':'ЭКОНОМИКА','06_jobs':'РАБОТЫ','07_police':'ПОЛИЦИЯ','08_tower':'БАШНИ','09_player':'ИГРОК','10_demo_save':'СЕЙВЫ','11_ui_input':'ИНТЕРФЕЙС','12_story':'СЮЖЕТ','13_weather_fx':'ПОГОДА','14_main':'ЗАПУСК','15_tilelight':'TILED-СВЕТ'};
+  const BOOT_FILES=['js/00_assets.js','js/01_core.js','js/02_map.js','js/03_cars.js','js/04_city_life.js','js/05_economy.js','js/06_jobs.js','js/07_police.js','js/08_tower.js','js/09_player.js','js/10_demo_save.js','js/11_ui_input.js','js/12_story.js','js/13_weather_fx.js','js/14_main.js','js/15_tilelight.js','js/16_refl.js'];   // ФБ87
+  const BOOT_STEP={'00_assets':'ТЕКСТУРЫ','01_core':'РЕНДЕР','02_map':'СТРОИМ ГОРОД','03_cars':'ТАЧКИ','04_city_life':'ПЕШЕХОДЫ','05_economy':'ЭКОНОМИКА','06_jobs':'РАБОТЫ','07_police':'ПОЛИЦИЯ','08_tower':'БАШНИ','09_player':'ИГРОК','10_demo_save':'СЕЙВЫ','11_ui_input':'ИНТЕРФЕЙС','12_story':'СЮЖЕТ','13_weather_fx':'ПОГОДА','14_main':'ЗАПУСК','15_tilelight':'TILED-СВЕТ','16_refl':'ОТРАЖЕНИЯ'};
   window.__bootSteps=BOOT_FILES.length+1;   // №17: единый источник правды числа ступеней — 16 файлов + прогрев WARM (читается в js/14_main warmStep)
   const box=document.getElementById('boot'), fill=document.getElementById('bootfill'), lbl=document.getElementById('bootlbl');
   let i=0, done=false;
   window.__bootDone=function(){ if(done) return; done=true;
     fill.style.width='100%'; lbl.textContent='ГОТОВО';
+    if(typeof showMsg==='function') showMsg('СБОРКА: '+(window.__BUILD||'—'),3);   // FB87s: штамп виден при загрузке без консоли
     box.style.opacity='0'; setTimeout(function(){box.style.display='none';},500); };
   setTimeout(window.__bootDone,30000);   // фолбэк: игра обязана скрыть экран сама (прогрев 16/16 — до ~9 с, ФБ48-3)
   function fail(msg){ done=true; lbl.textContent='ОШИБКА ЗАГРУЗКИ: '+msg; fill.style.background='#c0392b'; }
