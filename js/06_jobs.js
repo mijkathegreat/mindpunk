@@ -196,6 +196,7 @@ function missionKey(e){
     if(mission.car&&!mission.car.dead&&driving!==mission.car){
       carTargetsDrop(mission.car.g);
       if(mission.car._dmg){ mission.car._dmg.mesh.geometry.dispose(); delete mission.car._dmg; }   // клон от вмятин — единственная уникальная геометрия машины; общие (carGeoS/маяк/краска) не диспозим
+      if(mission.car.glowMesh){ mission.car.g.remove(mission.car.glowMesh); mission.car.glowMesh.geometry.dispose(); mission.car.glowMesh.material.dispose(); mission.car.glowMesh=null; }   // FB79-D: неон старого «Феникса» не диспозился (glowMesh создаёт stoGlowApply, 05 — геометрия/материал уникальны для машины); underglowTex ОБЩИЙ — не диспозим; зеркало stoGlowOff (05)
       scene.remove(mission.car.g);
       const ci=cars.indexOf(mission.car); if(ci>=0) carsRemoveStable(ci);   // без сдвига carIdx остальных
     }
