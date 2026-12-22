@@ -3440,8 +3440,9 @@ const tlLit=(c)=>{const m=new THREE.MeshBasicMaterial({color:c,fog:true,toneMapp
 const greenNSMat=tlLit(0x33ff66), yellowNSMat=tlLit(0xffcc22), greenEWMat=tlLit(0x33ff66), yellowEWMat=tlLit(0xffcc22);
 const redNSMat=tlLit(0xff3322), redEWMat=tlLit(0xff3322);
 
-function addMerged(geos,mat,shadow,noReg){ if(!geos.length)return null;
+function addMerged(geos,mat,shadow,noReg,noStatic){ if(!geos.length)return null;   // ПЕРФ-P1: noStatic — результат забирают под анимацию/движение, не помечаем статиком
   const m=new THREE.Mesh(mergeGeos(geos),mat); m.castShadow=!!shadow; m.receiveShadow=true; scene.add(m);
+  if(!noStatic) m.userData.__stW=true;   // ПЕРФ-P1: меш мировой геометрии статичен (лист, без детей) — матрицы не пересчитываем
   // FB87l2: реестр MAX-сабсета reflection-probe по размеру merged-геометрии (radius>6 м =
   // здание/мост/пик, не мебель): landmark-бакеты (клуб/больница/дома/аллеи) мержатся ОБЫЧНЫМ
   // addMerged и раньше в сабсет не попадали — «кастомные дома не отражаются».
@@ -3455,7 +3456,7 @@ function addMerged(geos,mat,shadow,noReg){ if(!geos.length)return null;
 // bbox (не гранями — швов нет), материал общий (программа одна, варианты не
 // множатся). Ячейка одна — поведение = addMerged (drawCalls не растут).
 // Возврат — первый чанк (места конверсии результат не читают).
-function addMergedChunked(geos,mat,shadow,cell,noReg){   // FB87m2: noReg — вне сабсета reflection-probe
+function addMergedChunked(geos,mat,shadow,cell,noReg,noStatic){   // FB87m2: noReg — вне сабсета reflection-probe; ПЕРФ-P1: noStatic — не помечать чанки статиком
   if(!geos.length) return null;
   cell=cell||250;   // FB84-D: 250 м — крупнее ячейка = меньше чанков = меньше draw calls (CPU-bound submit); цена — грубее frustum-отсечка (tris выше), GPU простаивает
   const byCell={}, order=[];
@@ -3467,7 +3468,7 @@ function addMergedChunked(geos,mat,shadow,cell,noReg){   // FB87m2: noReg — в
     byCell[k].push(g);
   }
   let first=null;
-  for(const k of order){ const m=addMerged(byCell[k],mat,shadow,noReg); if(m&&!first) first=m;
+  for(const k of order){ const m=addMerged(byCell[k],mat,shadow,noReg,noStatic); if(m&&!first) first=m;
     // FB87l2: регистрация ушла в addMerged по размеру (чанк-ячейки регистрируются там же)
   }
   return first;
@@ -3635,7 +3636,7 @@ let roadMat=null;   // ссылка нужна rainToggle: мокрый асфа
     g.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));   // Задание А: белый (без тонирования)
     slabGeos.push(g);
   }
-  BULV.slab=addMerged(slabGeos, roadMat, false);
+  BULV.slab=addMerged(slabGeos, roadMat, false,false,true);
   // 2) Бордюры (p=+-5.0, визуальные) + неоновые линии сверху. На пересечениях с переулками —
   //    разрывы (переулки остаются сквозными), на концах секций — отступ 2.5 м (на перекрёстках
   //    с обычными дорогами в полосе нет ни бордюров, ни столбов).
@@ -3923,7 +3924,7 @@ let roadMat=null;   // ссылка нужна rainToggle: мокрый асфа
     grd.addColorStop(0,'rgba(255,220,160,0.5)'); grd.addColorStop(0.5,'rgba(255,210,150,0.14)'); grd.addColorStop(1,'rgba(255,200,140,0)');
     px2.fillStyle=grd; px2.fillRect(0,0,128,128);
     rivPoolMat=new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(pc2),transparent:true,opacity:0,blending:THREE.AdditiveBlending,depthWrite:false});
-    const pm=addMerged(poolQ,rivPoolMat,false);
+    const pm=addMerged(poolQ,rivPoolMat,false,false,true);
     if(pm){ pm.userData.noHit=true; pm.receiveShadow=false; }
   }
 })();
@@ -3972,12 +3973,12 @@ addMergedChunked(deadWoodBucket, trunkMat, true,250,true);   // FB87m2: раст
     cxD4.stroke(); }
   const dirtTex4=new THREE.CanvasTexture(cvD4); dirtTex4.encoding=THREE.sRGBEncoding; dirtTex4.anisotropy=ANISO;
   dirtTex4.wrapS=dirtTex4.wrapT=THREE.RepeatWrapping;
-  const fm4=addMerged(forestDirtBucket,new THREE.MeshStandardMaterial({map:dirtTex4,roughness:1}),false);
+  const fm4=addMerged(forestDirtBucket,new THREE.MeshStandardMaterial({map:dirtTex4,roughness:1}),false,false,true);
   if(fm4) fm4.userData.m4a='fdirt';
   // --- озеро: иловая юбка (диск, низ утоплен в платформу) + вода (отдельный меш, как пруд) + камыш.
   const LX=FOREST_LAKE.x, LZ=FOREST_LAKE.z, LR=FOREST_LAKE.r;
   const sk4=new THREE.CylinderGeometry(LR+1.5,LR+1.5,0.06,30).toNonIndexed(); sk4.translate(LX,PLAT_H,LZ);
-  const skm4=addMerged([sk4],new THREE.MeshStandardMaterial({color:0x5a4a30,roughness:1}),false);
+  const skm4=addMerged([sk4],new THREE.MeshStandardMaterial({color:0x5a4a30,roughness:1}),false,false,true);
   if(skm4) skm4.userData.m4a='fskirt';
   const wg4=new THREE.CylinderGeometry(LR,LR,0.12,30).toNonIndexed(); wg4.translate(LX,PLAT_H+0.05,LZ);   // верх 0.27 — как у пруда дачи
   const wm4=new THREE.Mesh(wg4,new THREE.MeshStandardMaterial({color:0x2f6d9e,roughness:0.06,metalness:0.5,transparent:true,opacity:0.82}));
@@ -4000,7 +4001,7 @@ addMergedChunked(deadWoodBucket, trunkMat, true,250,true);   // FB87m2: раст
       rd2.translate(x+R(-0.16,0.16),PLAT_H+0.02+h4*0.4,z+R(-0.16,0.16)); lakeReedBucket.push(rd2); nr4++; }
   }
   __f4a.reeds=nr4;
-  const rm4=addMerged(lakeReedBucket,reedMat4,false); if(rm4) rm4.userData.m4a='frees';
+  const rm4=addMerged(lakeReedBucket,reedMat4,false,false,true); if(rm4) rm4.userData.m4a='frees';
   // --- тропы: плитки 0.95x1.15 м с шагом ~1.05 м вдоль полилиний. Высота по опоре:
   // на платформе торчит на 5.5 см над полом (низ утоплен на 0.5 см); на дороге — на ~2.5 см
   // выше грунта (низ утоплен в грунт). Патч 4a-б: с земли прежние 4 см + тёмный 0x9a8262
@@ -4027,25 +4028,25 @@ addMergedChunked(deadWoodBucket, trunkMat, true,250,true);   // FB87m2: раст
     }
   }
   __f4a.tiles=nt4;
-  const tm4=addMerged(forestTrailBucket,new THREE.MeshStandardMaterial({color:0x15170c,roughness:1,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),false);   // ФБ22: плитки над грунтовками/платой вдаль
+  const tm4=addMerged(forestTrailBucket,new THREE.MeshStandardMaterial({color:0x15170c,roughness:1,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),false,false,true);   // ФБ22: плитки над грунтовками/платой вдаль
   if(tm4) tm4.userData.m4a='ftrail';
   // --- кроны/подлесок/лесная древесина: 4 merged-меша (два оттенка хвойных, кусты,
   // пни/валежины — trunkMat, как сухостой). Теневые: да (образец trunkBucket/leafA).
   let pm4;
-  if((pm4=addMerged(pineDarkBucket,new THREE.MeshStandardMaterial({color:0x9cb884,roughness:1,flatShading:true,map:needleTex}),true))) pm4.userData.m4a='fpineD';   // волна 6 ФИКС: хвоя на своих иглах (листва растягивалась в полосы), тёмный тинт
-  if((pm4=addMerged(pineMidBucket,new THREE.MeshStandardMaterial({color:0xb8d49a,roughness:1,flatShading:true,map:needleTex}),true))) pm4.userData.m4a='fpineM';   // волна 6 ФИКС: хвоя на своих иглах, средний тинт
-  if((pm4=addMerged(bushBucket,new THREE.MeshStandardMaterial({color:0x2f5e26,roughness:1,flatShading:true}),true))) pm4.userData.m4a='fbush';
-  if((pm4=addMerged(forestWoodBucket,trunkMat,true))) pm4.userData.m4a='fwood';
+  if((pm4=addMerged(pineDarkBucket,new THREE.MeshStandardMaterial({color:0x9cb884,roughness:1,flatShading:true,map:needleTex}),true,false,true))) pm4.userData.m4a='fpineD';   // волна 6 ФИКС: хвоя на своих иглах (листва растягивалась в полосы), тёмный тинт
+  if((pm4=addMerged(pineMidBucket,new THREE.MeshStandardMaterial({color:0xb8d49a,roughness:1,flatShading:true,map:needleTex}),true,false,true))) pm4.userData.m4a='fpineM';   // волна 6 ФИКС: хвоя на своих иглах, средний тинт
+  if((pm4=addMerged(bushBucket,new THREE.MeshStandardMaterial({color:0x2f5e26,roughness:1,flatShading:true}),true,false,true))) pm4.userData.m4a='fbush';
+  if((pm4=addMerged(forestWoodBucket,trunkMat,true,false,true))) pm4.userData.m4a='fwood';
 })();
 addMergedChunked(barnBucket, barnMat, true);   // ФБ53b чанк 150м
 for(let b=0;b<facadeBuckets.length;b++) addMergedChunked(facadeBuckets[b], facadeMats[b], true);  //ФБ53-GPU чанкинг 150м
-arasaka.mesh=addMerged(arasakaBucket, arasakaMat, true);
-arasaka.redMesh=addMerged(arasakaRedBucket, arasakaRedMat, false);
+arasaka.mesh=addMerged(arasakaBucket, arasakaMat, true,false,true);
+arasaka.redMesh=addMerged(arasakaRedBucket, arasakaRedMat, false,false,true);
 // интерьеры башни (холл/шахта/пентхаус) — 2 merged-меша; DoubleSide: панели видны
 // с обеих сторон (из холла и изнутри кабины), тени нет — всё внутри здания
 const arasakaInMat=new THREE.MeshStandardMaterial({color:0x161a20,roughness:0.8,metalness:0.25,side:THREE.DoubleSide});
-arasaka.inMesh=addMerged(arasakaInBucket, arasakaInMat, false);
-arasaka.inRedMesh=addMerged(arasakaInRedBucket, arasakaRedMat, false);
+arasaka.inMesh=addMerged(arasakaInBucket, arasakaInMat, false,false,true);
+arasaka.inRedMesh=addMerged(arasakaInRedBucket, arasakaRedMat, false,false,true);
 addMergedChunked(cottageRoofA, new THREE.MeshStandardMaterial({color:0x93452f, roughness:0.95, flatShading:true}), true); // черепица  //ФБ53-GPU чанкинг 150м
 addMergedChunked(cottageRoofB, new THREE.MeshStandardMaterial({color:0x4d5866, roughness:0.9, flatShading:true}), true);  // сланец  //ФБ53-GPU чанкинг 150м
 (function(){ // баннеры: западная грань главной плиты — точно на офис Mindbox (линия кварталов);
@@ -4066,10 +4067,10 @@ addMergedChunked(leafB, leafBMat, true,250,true);   // FB87m2: растител�
 addMergedChunked(leafC, leafCMat, true,250,true);   // FB87m2: растительность/почва вне сабсета probe  //ФБ53-GPU чанкинг 150м
 addMergedChunked(poleBucket, poleMat, true);  //ФБ53-GPU чанкинг 150м
 addMergedChunked(lampHeadBucket, headMat, true);   // ФБ53b чанк 150м // остался только от фонтана (чаша); уличные фонари теперь из CC0-модели
-let lampPoleMesh=addMerged(lampPoleBucket, poleMat, true);
-let lampTrimMesh=addMerged(lampTrimBucket, lampTrimMat, false);
-let lampGlassMesh=addMerged(lampGlassBucket, lampGlassMat, false);
-let tlDarkMesh=addMerged(tlDarkBucket, darkTLMat, true);
+let lampPoleMesh=addMerged(lampPoleBucket, poleMat, true,false,true);
+let lampTrimMesh=addMerged(lampTrimBucket, lampTrimMat, false,false,true);
+let lampGlassMesh=addMerged(lampGlassBucket, lampGlassMat, false,false,true);
+let tlDarkMesh=addMerged(tlDarkBucket, darkTLMat, true,false,true);
 addMergedChunked(redLightBucket, antennaBlinkMat, false);   // ФБ53b чанк 150м
 // ---------- материалы убранства (п.2/п.3) ----------
 function texPot(c){ const t=new THREE.CanvasTexture(c); t.encoding=THREE.sRGBEncoding; t.anisotropy=ANISO; return t; }
@@ -4416,7 +4417,7 @@ addMergedChunked(yardClothBucket,yardClothMat,false);   // ФБ53b чанк 150�
   const fq=[];
   for(let k=0;k<3;k++){ const q4=new THREE.PlaneGeometry(1.3,1.6).toNonIndexed(); q4.rotateY(k*Math.PI/3); q4.translate(FX,PLAT_H+0.8,FZ); fq.push(q4); }
   const dq4=new THREE.PlaneGeometry(2.6,2.6).toNonIndexed(); dq4.rotateX(-Math.PI/2); dq4.translate(FX,PLAT_H+0.02,FZ); fq.push(dq4);
-  const fm4b=addMerged(fq,fireMat4b,false);
+  const fm4b=addMerged(fq,fireMat4b,false,false,true);
   if(fm4b){ fm4b.userData.m4b='f4bFire'; fm4b.userData.noHit=true; }
   for(const [cx2,cz2,n] of [[490.5,651.5,2],[498,650,1],[499,649.2,1],[487,655,1],[501,652,1],[489.6,650.2,1]]){
     for(let k=0;k<n;k++){ f4bWood.push(BX(0.72,0.72,0.72,cx2,PLAT_H+0.36+0.72*k,cz2)); __f4b.crate++; }
@@ -4481,17 +4482,17 @@ addMergedChunked(yardClothBucket,yardClothMat,false);   // ФБ53b чанк 150�
 
   // --- слияние в меши (теги m4b для пробы) + подписи на большую карту ---
   let m4b;
-  if((m4b=addMerged(f4bWood,f4bWoodMat,true))) m4b.userData.m4b='f4bWood';
-  if((m4b=addMerged(f4bDark,f4bDarkMat,true))) m4b.userData.m4b='f4bDark';
-  if((m4b=addMerged(f4bEarth,f4bEarthMat,true))) m4b.userData.m4b='f4bEarth';
-  if((m4b=addMerged(f4bMud,f4bMudMat,false))) m4b.userData.m4b='f4bMud';
-  if((m4b=addMerged(f4bCanvas,f4bCanvasMat,true))) m4b.userData.m4b='f4bCanvas';
-  if((m4b=addMerged(f4bRoof,f4bRoofMat,true))) m4b.userData.m4b='f4bRoof';
-  if((m4b=addMerged(f4bStone,stoneMat,true))) m4b.userData.m4b='f4bStone';
-  if((m4b=addMerged(f4bSteel,yardSteelMat,true))) m4b.userData.m4b='f4bSteel';
-  if((m4b=addMerged(f4bRust,yardRustMat,true))) m4b.userData.m4b='f4bRust';
-  if((m4b=addMerged(f4bGlass,propGlassMat,false))) m4b.userData.m4b='f4bGlass';
-  if((m4b=addMerged(f4bBeacon,antennaBlinkMat,false))) m4b.userData.m4b='f4bBeacon';
+  if((m4b=addMerged(f4bWood,f4bWoodMat,true,false,true))) m4b.userData.m4b='f4bWood';
+  if((m4b=addMerged(f4bDark,f4bDarkMat,true,false,true))) m4b.userData.m4b='f4bDark';
+  if((m4b=addMerged(f4bEarth,f4bEarthMat,true,false,true))) m4b.userData.m4b='f4bEarth';
+  if((m4b=addMerged(f4bMud,f4bMudMat,false,false,true))) m4b.userData.m4b='f4bMud';
+  if((m4b=addMerged(f4bCanvas,f4bCanvasMat,true,false,true))) m4b.userData.m4b='f4bCanvas';
+  if((m4b=addMerged(f4bRoof,f4bRoofMat,true,false,true))) m4b.userData.m4b='f4bRoof';
+  if((m4b=addMerged(f4bStone,stoneMat,true,false,true))) m4b.userData.m4b='f4bStone';
+  if((m4b=addMerged(f4bSteel,yardSteelMat,true,false,true))) m4b.userData.m4b='f4bSteel';
+  if((m4b=addMerged(f4bRust,yardRustMat,true,false,true))) m4b.userData.m4b='f4bRust';
+  if((m4b=addMerged(f4bGlass,propGlassMat,false,false,true))) m4b.userData.m4b='f4bGlass';
+  if((m4b=addMerged(f4bBeacon,antennaBlinkMat,false,false,true))) m4b.userData.m4b='f4bBeacon';
   for(const mk of FOREST_LM_MK) LM_MARKS.push({x:mk.x,z:mk.z,label:mk.label,col:mk.col});
 })();
 // сбиваемая мебель: по одному InstancedMesh на тип; propMatrix пишет матрицу инстанса
@@ -4532,16 +4533,22 @@ addMergedChunked(recGlow, new THREE.MeshStandardMaterial({color:0x39ff70,roughne
 addMergedChunked(kitchenWhite, new THREE.MeshStandardMaterial({color:0xd8dde2,roughness:0.4,metalness:0.3}), false);   // ФБ53b чанк 150м
 addMergedChunked(kitchenDark, new THREE.MeshStandardMaterial({color:0x1a1e24,roughness:0.5,metalness:0.5}), false);   // ФБ53b чанк 150м
 addMergedChunked(screenFurn, screenMat, false);   // ФБ53b чанк 150м
-addMergedChunked(officeSlabBucket, walkMat, true);   // ФБ53b чанк 150м
+// ФБ88: перекрытия/кровля офиса — own-клон walkMat: walkMat в мокрую улицу свопится на
+// probe (reflSwaps 16), а терраса на высоте 32.7 м отражала мир из probe-куба у зеркальной
+// точки камеры у земли («крыша mindbox отражает мир, но очень странно»). Клон НЕ в TILE_WET
+// (в tile нет wet-сцена) и НЕ в reflSwaps (forward оставляет cityEnv — sky-блик как до ФБ87).
+const officeTerraceMat=walkMat.clone();
+officeTerraceMat.userData.tilePatched=false;
+addMergedChunked(officeSlabBucket, officeTerraceMat, true);   // ФБ53b чанк 150м
 addMergedChunked(officeInnerBucket, officeInnerMat, true);   // ФБ53b чанк 150м   // лайнер крашёных стен (тень как у shell)
 addMergedChunked(officeCarpetBucket, officeCarpetMat, false);   // ФБ53b чанк 150м // ковролин: тонкая накладка, тень не даёт
 addMergedChunked(officeCeilBucket, officeCeilMat, false);   // ФБ53b чанк 150м    // подвесной потолок: то же
 scene.add(flatMesh(markWhite, markWMat, 0.02));
 scene.add(flatMesh(markYellow, markYMat, 0.02));
 scene.add(flatMesh(crosswalk, markWMat, 0.02));
-const greenNSMesh=addMerged(tlGreenNS,greenNSMat,false), yellowNSMesh=addMerged(tlYellowNS,yellowNSMat,false);
-const greenEWMesh=addMerged(tlGreenEW,greenEWMat,false), yellowEWMesh=addMerged(tlYellowEW,yellowEWMat,false);
-const redNSMesh=addMerged(tlRedNS,redNSMat,false), redEWMesh=addMerged(tlRedEW,redEWMat,false);
+const greenNSMesh=addMerged(tlGreenNS,greenNSMat,false,false,true), yellowNSMesh=addMerged(tlYellowNS,yellowNSMat,false,false,true);
+const greenEWMesh=addMerged(tlGreenEW,greenEWMat,false,false,true), yellowEWMesh=addMerged(tlYellowEW,yellowEWMat,false,false,true);
+const redNSMesh=addMerged(tlRedNS,redNSMat,false,false,true), redEWMesh=addMerged(tlRedEW,redEWMat,false,false,true);
 for(const m of [greenNSMesh,yellowNSMesh,greenEWMesh,yellowEWMesh,redNSMesh,redEWMesh]) if(m){m.visible=false;m.castShadow=false;}
 // общие бакеты/материалы/массивы мешей линз светофоров (порядок одинаковый: NS green/yellow,
 // EW green/yellow, NS red, EW red). При knockTL.unit вынимается из бакетов, все 7 мешей
@@ -4843,7 +4850,7 @@ const edgeHillMat=new THREE.MeshStandardMaterial({color:0x54684a,roughness:1,fla
     dStrip(true, i*P, MINZ-18, 156-7); dStrip(true, i*P, 156+7, NB0*P+7); }
   for(let j=0;j<=NB0;j++){ if(j===3) continue;
     dStrip(false, j*P, NB0*P+ROAD/2-7, 11*P-7); dStrip(false, j*P, 11*P+7, MAXX+18); }
-  const fm=addMerged(dNB,dirtMat,false); if(fm) fm.userData.m3a='dirt';
+  const fm=addMerged(dNB,dirtMat,false,false,true); if(fm) fm.userData.m3a='dirt';
 })();
 
 function canyonSlab(bx0,bz0){
@@ -5362,7 +5369,7 @@ const MESAS=[
   // под ней субдивизия террейна (piece x 541..854), дюны идут по всему полю до x=854.
   // Песок на картах остаётся. ----
   drawSand.push([694,-16,160,477]);
-  const wm=addMerged(wallB, rockMat2, true); wm.userData.mesa=1; wm.name='mesaWalls';
+  const wm=addMerged(wallB, rockMat2, true,false,true); wm.userData.mesa=1; wm.name='mesaWalls';
   addMergedChunked(topB, sandMat, false,250,true);   // FB87m3: песок вершин вне сабсета probe   // ФБ53b чанк 150м
   addMergedChunked(stoneB, rockMat2, true);   // ФБ53b чанк 150м
 })();
@@ -5447,7 +5454,7 @@ function fuelInteract(){
   pad.rotation.x=-Math.PI/2; pad.position.set(542,Y+0.005,172.5); pad.receiveShadow=true;
   pad.userData.m3b='fuel'; scene.add(pad);
   // навес: плита + фаска + четыре опоры (коллайдеры _c3b)
-  const mCan=addMerged([BX(20,0.32,10,542,4.46,171)],canMat,true);
+  const mCan=addMerged([BX(20,0.32,10,542,4.46,171)],canMat,true,false,true);
   if(mCan)mCan.userData.m3b='fuel';
   addMerged([BX(20.8,0.14,10.8,542,4.23,171)],fasciaMat,false);
   const colB=[];
@@ -5475,7 +5482,7 @@ function fuelInteract(){
   mB.push(BX(0.3,3.44,13.4,534.15,Y+1.72,190));       // западная стена
   mB.push(BX(0.3,3.44,13.4,549.85,Y+1.72,190));       // восточная стена
   rfB.push(BX(17.2,0.28,15.2,542,3.74,190));          // крыша y 3.60..3.88 (свес 0.6)
-  const mWal=addMerged(mB,wallMat,true);
+  const mWal=addMerged(mB,wallMat,true,false,true);
   if(mWal)mWal.userData.m3b='fuel';
   addMerged(rfB,roofMat,true);
   // коллайдеры стен: в дверном проёме коллайдера нет, у перемычки hy (проходим снизу)
@@ -5643,10 +5650,10 @@ function fuelInteract(){
   }
   addMerged(brickB,brickM,true);
   addMerged(skirtB,skirtM,false);
-  const mRoof=addMerged(roofB,roofM,true);
+  const mRoof=addMerged(roofB,roofM,true,false,true);
   if(mRoof)mRoof.userData.m3b='trailer';
   addMerged(winB,winM,false);
-  for(let m2=0;m2<3;m2++){ const mb=addMerged(bodyB[m2],bodyMs[m2],true); if(mb)mb.userData.m3b='trailer'; }
+  for(let m2=0;m2<3;m2++){ const mb=addMerged(bodyB[m2],bodyMs[m2],true,false,true); if(mb)mb.userData.m3b='trailer'; }
   LM_MARKS.push({x:650,z:388,label:'ТРЕЙЛЕРЫ',col:'#7ac2d8'});
 })();
 // ---- ПОРТАЛ ШАХТЫ «ПЫЛЬ» — клетка (10,7): x 527..565, z 371..409. Двухъярусный
@@ -5724,7 +5731,7 @@ function fuelInteract(){
   // крепь у портала: два столба + перекладина
   woodB.push(BX(0.28,2.35,0.28,541.61,4.175,385.9), BX(0.28,2.35,0.28,545.39,4.175,385.9));
   woodB.push(BX(4.1,0.30,0.34,543.5,5.20,385.9));
-  const mRock=addMerged(rockB,rockMat,true);
+  const mRock=addMerged(rockB,rockMat,true,false,true);
   if(mRock)mRock.userData.m3b='mine';
   addMerged(darkB,darkMat,false); addMerged(woodB,woodM,false);
   // чёрный проём — занавес (MeshBasic: не светится, не ловит свет)
@@ -5757,7 +5764,7 @@ function fuelInteract(){
     const arm=CYL(0.1*s,0.12*s,0.9*s,6); arm.translate(x+side*0.72*s,PLAT_H+1.95*s,z); cB.push(arm);
     colliderRects.push({x0:x-0.4*s,z0:z-0.4*s,x1:x+0.4*s,z1:z+0.4*s,h:PLAT_H+2.0*s,_c3ac:1});
   }
-  const m=addMerged(cB,cactusMat,true);
+  const m=addMerged(cB,cactusMat,true,false,true);
   if(m)m.userData.m3b='cactus3b';
 })();
 // ---- Перекати-поле: пять катящихся пучков (ветер + отскок от коллайдеров и
