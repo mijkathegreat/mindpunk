@@ -17,7 +17,9 @@ const HAIRS=[0x1c1512,0x3d2b1e,0x5a3b22,0x8a8a8a,0x222];
 // улыбка / рот открыт / борода), выбор случайный на педа. Материал ОБЩИЙ на все
 // варианты, alphaTest (без прозрачности — сортировка не нужна), тень не бросаем.
 // Плоскость вне PEDR (не каноничная геометрия) — рендерится обычным мешем педа.
-const faceGeo=new THREE.PlaneGeometry(0.15,0.13);
+const faceGeo=new THREE.PlaneGeometry(0.19,0.165);   // ФБ89 п.5: было 0.15x0.13 —
+// лицо вдвое уже головы r=0.14 («лица не пропорционально маленькие»); нарисованные
+// фичи canvas 128 масштабируются с плоскостью, пропорции сохранены
 const FACE_MATS=(function(){
   const out=[];
   for(let v=0;v<4;v++){
@@ -99,10 +101,15 @@ const fabMatPool=new Map();
 function fabMat(kind,color,rough){
   const K=FAB_KIND[kind], key=kind+'|'+color+'|'+(rough||0);
   let m=fabMatPool.get(key);
-  if(!m){ const t=fabTex(kind);
-    m=new THREE.MeshStandardMaterial({color,roughness:rough||K.rough,
-      map:t.d,normalMap:t.n,roughnessMap:t.g,
-      normalScale:new THREE.Vector2(K.ns,K.ns)});
+  if(!m){
+    // ФБ89 п.5: кожа БЕЗ albedo/normal/roughness-карт — мраморный sknDiff repeat 2
+    // на маленькой голове читался ПЯТНАМИ («кожа пятнистая»); плоская PBR-кожа
+    // roughness 0.62, цвет = множитель .color как у всего пула fabMat
+    if(kind==='skin'){ m=new THREE.MeshStandardMaterial({color,roughness:rough||0.62}); }
+    else { const t=fabTex(kind);
+      m=new THREE.MeshStandardMaterial({color,roughness:rough||K.rough,
+        map:t.d,normalMap:t.n,roughnessMap:t.g,
+        normalScale:new THREE.Vector2(K.ns,K.ns)}); }
     m.userData.pedrKind='fab:'+kind;   // AUDIT-A: вид ткани для бакетов PEDR
     fabMatPool.set(key,m); }
   return m; }
@@ -593,6 +600,10 @@ const AMB={bar:null};   // ФБ29: мигалка скорой — два меш
     CYL(0.09,0.11,2.9,6).clone().translate(X0-3.0,Y+1.45,174.4),
     CYL(0.09,0.11,2.9,6).clone().translate(X0-3.0,Y+1.45,179.6)]);
   const mCan=new THREE.Mesh(canopy,trimMat); mCan.castShadow=true; scene.add(mCan);
+  // ФБ89 п.2: больница лежит ПРЯМО в scene (мимо addMerged) — в window.__reflMax не
+  // попадала и probe уровня МАКС её не видел («больница так и не отражается»).
+  // Регистрация в proxy-подмножество: reflBuild (lvl>=3) добавит клоны.
+  (window.__reflMax=window.__reflMax||[]).push(mWalls,mTrim,mRoof,mCross,mCross2,sign,mCan);
   // интерьер: стойка регистратуры и три койки вдоль северной стены. Койки раньше
   // были белыми на белом полу — зал читался ПУСТЫМ (ревью графики): теперь рама
   // стальная, матрас белый, одеяла цветные; пол — палево-зелёный линолеум
