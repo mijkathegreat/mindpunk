@@ -512,6 +512,8 @@ for(let i=0;i<1;i++){ const l=new THREE.PointLight(0xffe0b0,0,20,1.4); l.positio
   const sign=new THREE.Mesh(new THREE.PlaneGeometry(5.6,1.4), new THREE.MeshBasicMaterial({map:t,toneMapped:false}));
   sign.position.set(234,3.4,219.06); sign.rotation.y=Math.PI;
   scene.add(sign);
+  (window.__reflExtra=window.__reflExtra||[]).push(sign);   // FB93: вывеска вне сабсета
+  // probe не отражалась — прямые scene.add мимо реестра (класс ФБ87l); идиома push 04/05
 })();
 
 
