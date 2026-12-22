@@ -910,6 +910,22 @@ function updateCopCars(dt,now){
   copSelT-=dt;
   if(copSelT<=0){
     copSelT=0.5;
+    // Аудит-15/восполнение: патруль — 4 машины на всю игру (спавн 03:782), уничтоженные не восполняются:
+    // после 4-го остова город оставался без коп-машин до конца сессии. Живых добираем до 4 (makeCopCar —
+    // тот же полосовой спавн, что у трафика: по всему городу, обычно далеко от игрока); остовы остаются
+    // на месте (как остовы трафика); машины блокпоста не считаем (!c.block) — их цикл в updateRoadblock
+    let aliveN=0; for(const c of copCars){ if(!c.dead&&!c.block) aliveN++; }
+    // Аудит-15/остов-вне-реестра: сгоревший коп УХОДИТ из реестра copCars — сам остов остаётся в сцене
+    // и в cars (обугленный кузов, «остовы остаются на месте» не тронуто), реестр держит только
+    // действующий патруль. Без съёма восполнение НАРАЩИВАЛО реестр +1 на каждую смерть (остов +
+    // новенький), и johnny-гейт «коп-машины: 4 штуки в трафике» (copCars.length===4, johnny_test.py:534)
+    // падал до конца сессии после ЛЮБОЙ смерти коп-машины: башня Арасаки жжёт машины в радиусе 48 м
+    // (10_demo_save arasakaDetonate, ARB.carQ), погоня грызёт hp (03:1000 «коп врезался сам»).
+    // Мигалки/гало гасим ЯВНО и copPursuit сбрасываем: после съёма пер-кадровый dead-цикл (ниже)
+    // остов уже не видит, а тик может сработать раньше него в том же вызове updateCopCars.
+    for(let i=copCars.length-1;i>=0;i--){ const w=copCars[i];
+      if(w.dead){ w.copPursuit=false; w.barR.visible=w.barB.visible=w.haloR.visible=w.haloB.visible=false; copCars.splice(i,1); } }
+    for(let k=aliveN;k<4;k++) makeCopCar();   // aliveN не пересчитываем: мёртвых он и не считал, после съёма остова счёт тот же
     const want=wanted>=3?3:(wanted>=2?2:(wanted>=1?1:0));
     const arr=[];
     for(const c of copCars){ if(c.dead||c===driving||c.block) continue;   // блокпост стоит, в погоню не забирают
@@ -1071,7 +1087,7 @@ function nearestCar(px,pz,maxD,py){
 let jetpack=false, invertY=false;
 
 // head/tail glow points (updated each frame)
-const headGlowPos=new Float32Array((NCARS+40)*2*3), tailGlowPos=new Float32Array((NCARS+40)*2*3); // запас: копы, шоу-кар, байки, стартер, миссионная, инкассатор, своя тачка, гонщики (аудит: +6 после байков не хватало — огни старших машин выпадали)
+const headGlowPos=new Float32Array((NCARS+64)*2*3), tailGlowPos=new Float32Array((NCARS+64)*2*3); // Аудит-15/запас-огней: +40 -> +64 — восполнение добавляет в cars.length +1 на сбитую коп-машину (остов + новенький), при малом запасе огни старших машин выпадают (урок этого комментария). Запас: копы, шоу-кар, байки, стартер, миссионная, инкассатор, своя тачка, гонщики (аудит: +6 после байков не хватало — огни старших машин выпадали)
 const headGlowG=new THREE.BufferGeometry(); headGlowG.setAttribute('position',new THREE.BufferAttribute(headGlowPos,3));
 const tailGlowG=new THREE.BufferGeometry(); tailGlowG.setAttribute('position',new THREE.BufferAttribute(tailGlowPos,3));
 const headGlowP=new THREE.Points(headGlowG,headGlowMat); const tailGlowP=new THREE.Points(tailGlowG,tailGlowMat);
@@ -1506,6 +1522,11 @@ function rebuildLampMeshes(){
     const old=which===0?lampPoleMesh:(which===1?lampTrimMesh:lampGlassMesh);
     if(old){ scene.remove(old); old.geometry.dispose(); }
     const m=addMerged(buck,mat,sh,false,true);   // ПЕРФ-P1: noStatic — результат присваивается (перестройка фонарей)
+    // Аудит-7/фонари: addMerged (02_map:3450) регистрирует НОВЫЙ меш в window.__reflMax при тех же
+    // условиях (radius>6, noReg=false), а ссылка на СТАРЫЙ остаётся в реестре навсегда — с каждым
+    // сбитым/восстановленным фонарем утечка (меши не освобождаются, array растёт на 3 за пересборку).
+    // Старую ссылку снимаем по indexOf; новый уже зарегистрирован самим addMerged (условия те же)
+    if(old&&window.__reflMax){ const ri=window.__reflMax.indexOf(old); if(ri>=0) window.__reflMax.splice(ri,1); }
     if(which===0) lampPoleMesh=m; else if(which===1) lampTrimMesh=m; else lampGlassMesh=m;
   }
 }
@@ -1580,11 +1601,16 @@ function regenLamp(lp){
 }
 const fallingTLs=[];
 function rebuildTLMeshes(){
-  if(tlDarkMesh){ scene.remove(tlDarkMesh); tlDarkMesh.geometry.dispose(); }
+  // Аудит-7/светофоры: та же утечка window.__reflMax, что у фонарей (02_map:3450 регистрирует новые
+  // бакеты при radius>6): старые ссылки снимаем по indexOf, новый регистрирует addMerged сам
+  const oldDark=tlDarkMesh;
+  if(oldDark){ scene.remove(oldDark); oldDark.geometry.dispose(); }
   tlDarkMesh=addMerged(tlDarkBucket,darkTLMat,true,false,true);   // ПЕРФ-P1: noStatic — результат присваивается
+  if(oldDark&&window.__reflMax){ const ri=window.__reflMax.indexOf(oldDark); if(ri>=0) window.__reflMax.splice(ri,1); }
   for(let k=0;k<6;k++){
     const old=tlLensMeshes[k]; if(old){ scene.remove(old); old.geometry.dispose(); }
     const m=addMerged(tlLensBuckets[k],tlLensMats[k],false,false,true);   // ПЕРФ-P1: noStatic — результат присваивается
+    if(old&&window.__reflMax){ const ri=window.__reflMax.indexOf(old); if(ri>=0) window.__reflMax.splice(ri,1); }
     if(m){ m.visible=tlLensVis[k]; m.castShadow=false; }
     tlLensMeshes[k]=m;
   }
@@ -1897,6 +1923,13 @@ function resyncCarToLane(c){   // из динамического состоян
   c.spd=CL(Math.abs(c.vf),5,11);
   c.vx=0;c.vz=0;c.vf=0;c.vl=0;c.steer=0;c.spinK=0;
   c.g.rotation.x=0; c.g.rotation.z=0;
+  // Аудит-22/yv: heading после ресинка — у сбитой/закрученной машины остаётся СТАРЫЙ yv, и хитбокс
+  // повёрнут: carBox (SAT с трафиком/игроком, 03:1780) и ходовой блок пеших (14_main chd6, :1181)
+  // читают yv, а визуал уже снапнут на полосу (14:1156) — кузов едет прямо, а короб повёрнут.
+  // Ставим yv по направлению полосы (конвенция rotation.y=yv-PI/2, 03:2006; вперёд=(sin yv,cos yv):
+  // horiz и dirIdx>0 => PI/2 (+x), вертикаль и dirIdx>0 => 0 (+z)); визуал снапим тоже — ресинк самодостаточен
+  c.yv=c.horiz?(c.dirIdx>0?Math.PI/2:-Math.PI/2):(c.dirIdx>0?0:Math.PI);
+  c.g.rotation.y=c.horiz?(c.dirIdx>0?0:Math.PI):(c.dirIdx>0?-Math.PI/2:Math.PI/2);
 }
 function vehStep(c,dt,thr,steer,hb){
   // NaN-страж: числовая аномалия выше по цепочке (столкновение/погоня/подвоз) не
@@ -1963,8 +1996,8 @@ function vehStep(c,dt,thr,steer,hb){
       const sx0=c.g.position.x, sz0=c.g.position.z;
       const snx=sx0+c.vx*sdt, snz=sz0+c.vz*sdt;
       if(carFreeAt(snx,snz,c.yv,c.L,c.truck,c.bike?0.3:0,c.y||0)){ c.g.position.set(snx,0,snz); c.bumpT=0; }
-      else if(carFreeAt(snx,sz0,c.yv,c.L,c.truck,c.bike?0.3:0,c.y||0)){ c.g.position.x=snx; c.vz*=0.2; c.vx*=0.9; impact=Math.abs(c.vz||0)+0.01; c.bumpT=0; }
-      else if(carFreeAt(sx0,snz,c.yv,c.L,c.truck,c.bike?0.3:0,c.y||0)){ c.g.position.z=snz; c.vx*=0.2; c.vz*=0.9; impact=Math.abs(c.vx||0)+0.01; c.bumpT=0; }
+      else if(carFreeAt(snx,sz0,c.yv,c.L,c.truck,c.bike?0.3:0,c.y||0)){ const ivz=Math.abs(c.vz||0); c.g.position.x=snx; c.vz*=0.2; c.vx*=0.9; impact=ivz+0.01; c.bumpT=0; }   // Аудит-9/удар-x: impact — скорость ДО гашения (*=0.2 ниже): чтение после гашения занижало тяжесть удара о стену в 5 раз
+      else if(carFreeAt(sx0,snz,c.yv,c.L,c.truck,c.bike?0.3:0,c.y||0)){ const ivx=Math.abs(c.vx||0); c.g.position.z=snz; c.vx*=0.2; c.vz*=0.9; impact=ivx+0.01; c.bumpT=0; }   // Аудит-9/удар-z: impact — скорость ДО гашения (*=0.2 ниже)
       else {
         impact=oldV;
         // Жёсткий удар (не удалось проскользить ни по одной оси): раньше отбивали оба
@@ -1988,7 +2021,11 @@ function vehStep(c,dt,thr,steer,hb){
           c.g.position.x+=nx*0.06; c.g.position.z+=nz*0.06;      // чуть выдавливает — не трёмся гранью
         } else { c.vx*=-0.5; c.vz*=-0.5; }                        // нормали нет (угол между двумя) — старый отскок
         c.bumpT=(c.bumpT||0)+dt;   // долбёжка считается: 0.8 с подряд — окно сквозного прохода
-        if(c.bumpT>0.8){ c.escapeT=0.3; c.bumpT=0; }
+        // Аудит-9/bumpT: окно сквозного прохода — ТОЛЬКО машине, РЕАЛЬНО застрявшей в коллайдере (её
+        // текущая позиция занята — она «села на другую машину»): у машины, прижавшейся носом к стене,
+        // позиция свободна, и проход превращал стену в проходимость (фидбек: «с зажатой W у стены
+        // машина сгорает от запуска в геометрию по ту сторону и проходит насквозь»)
+        if(c.bumpT>0.8){ c.bumpT=0; if(!carFreeAt(c.g.position.x,c.g.position.z,c.yv,c.L,c.truck,c.bike?0.3:0,c.y||0)) c.escapeT=0.3; }
         break;                     // жёсткий удар — подшаги дальше не нужны (скорость уже отражена)
       }
     }
@@ -1999,7 +2036,7 @@ function vehStep(c,dt,thr,steer,hb){
   // (0.8 с жёстких ударов подряд) не копился, машина стояла мёртво на полном газу.
   // Даём окно сквозного прохода (escapeT толкает ПО КУРСУ — в банде это туннелирование;
   // страховка интерьера ниже выносит туннельную машину на вершину месы).
-  if(thr>0&&vf<1.2){ c._stuckT=(c._stuckT||0)+dt; if(c._stuckT>1.5){ c.escapeT=0.3; c._stuckT=0; } }
+  if(thr>0&&vf<1.2){ c._stuckT=(c._stuckT||0)+dt; if(c._stuckT>1.5){ c._stuckT=0; if(!carFreeAt(c.g.position.x,c.g.position.z,c.yv,c.L,c.truck,c.bike?0.3:0,c.y||0)) c.escapeT=0.3; } }   // Аудит-9/stuckT: окно прохода — только застрявшим (текущая позиция занята); прижатие к стене с газу больше не фазит сквозь стену
   else c._stuckT=0;
   // визуал кузова: heading + крен в повороте (X) и приседание от газа/тормоза (Z);
   // порядок 'YXZ' — крен/приседание локальные, heading внешний
@@ -2174,11 +2211,19 @@ function updateAccidents(dt,now){
   accT=R(70,140);
   const ps=playerState;
   let rear=null, front=null;
-  const ok=(c)=>c&&!c.cop&&!c.dead&&!c.player&&!c.mission&&!c.racer&&!c.showcar&&!c.turn&&!c.copPursuit&&!c.van&&(c.knockT||0)<=0;   // !c.van: спектакль не трогает инкассатора (drunkSpawn его тоже исключает)
+  // Аудит-1b/отсев: NaN-отсев пары аварии — пара к аудиту-1 в 14_main (исключение вертолёта из препятствия
+  // трафику): машина с NaN в позиции/курсе/t НЕ должна становиться парой аварии — сравнение с NaN всегда
+  // false, и сломанная машина проскакивает гейт дистанции, затем авария пишет ей NaN-скорость
+  // (fx=Math.sin(NaN yv)). isFinite(undefined)=false: t/line/lane/dirIdx обязательны (front.t=rear.t+5,
+  // постановка по line), yv — только если есть (чистый кинематический трафик без yv), rotation.y — у всех
+  const ok=(c)=>c&&!c.cop&&!c.dead&&!c.player&&!c.mission&&!c.racer&&!c.showcar&&!c.turn&&!c.copPursuit&&!c.van&&(c.knockT||0)<=0
+    &&isFinite(c.g.position.x)&&isFinite(c.g.position.z)&&isFinite(c.t)
+    &&isFinite(c.line)&&isFinite(c.lane)&&isFinite(c.dirIdx)
+    &&(c.yv===undefined||isFinite(c.yv))&&isFinite(c.g.rotation.y);   // !c.van: спектакль не трогает инкассатора (drunkSpawn его тоже исключает)
   for(const c of cars){
     if(!ok(c)) continue;
     const dx=c.g.position.x-ps.x, dz=c.g.position.z-ps.z;
-    if(dx*dx+dz*dz>22500) continue;   // 150 м — авария на виду
+    if(!(dx*dx+dz*dz<=22500)) continue;   // Аудит-1b/гейт: 150 м — авария на виду; !(...<=...) отсекает и NaN (координаты ps/машины): сравнение с NaN false — сломанная машина проскакивала бы гейт
     rear=c; break;
   }
   if(!rear){ accT=R(8,20); return; }   // рядом едущих нет — скоро попробуем снова
