@@ -1155,6 +1155,7 @@ function paintCar(car,hex){   // клон материала кузова + пе
     if(o.isMesh&&(carBodyMats.indexOf(o.material)>=0||o.material===car.paintMat||o.material===copBodyMat||o.material===coupeMat||o.material.userData.bodyFlag)){
       if(!car.paintMat){
         car.paintMat=o.material.clone();
+        car.paintMat.userData.tilePatched=false;   // клон копирует флаг tilePatched, но не сам патч onBeforeCompile — сброс: 15_tilelight перепатчит кузов на следующем кадре (иначе tile-пасс теряет кузов перекрашенной тачки)
         car.paintMat.userData.envI=o.material.userData.envI;
         car.paintMat.envMapIntensity=o.material.envMapIntensity;
         envMats.push(car.paintMat); carEnvMats.push(car.paintMat);   // ночная карта огней — тоже
@@ -1275,6 +1276,7 @@ function stoCoupe(){   // обмен с доплатой: текущая тач�
   if(money<6500){ sto.msg='Не хватает $'+(6500-money)+' на купе!'; stoRender(); return; }
   money-=6500; updateMoneyHUD();
   const old=driving;
+  if(old.bike) bikeDismount(old);   // байк: модель игрока — ребёнок кузова; без dismount она уедет в утиль вместе с old.g и герой исчезнет при выходе из купе (идиома 09_player.js:485)
   const nc=makeCoupeCar();
   nc.g.position.copy(old.g.position); nc.g.rotation.y=old.g.rotation.y;
   nc.horiz=old.horiz; nc.t=old.t; nc.line=old.line; nc.lane=old.lane; nc.dirIdx=old.dirIdx; nc.yv=old.yv;
