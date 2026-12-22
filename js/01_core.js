@@ -180,6 +180,7 @@ function bloomPass(mat,src,rt){
 // нужны; при показе объект композится в ТОМ ЖЕ кадре (логика frame() до рендера) — отстающего
 // matrixWorld нет. force-пропагация как в r128 Object3D.updateMatrixWorld.
 function updateWorldPruned(root,force){
+  if(!force&&root.userData.__stW) return;   // ПЕРФ-P1: поддерево помечено как статичное — матрицы не пересчитываем и детей не обходим; force от родителя обязан пробить пометку
   if(root.matrixAutoUpdate) root.updateMatrix();
   if(force||root.matrixWorldNeedsUpdate){
     if(root.parent===null) root.matrixWorld.copy(root.matrix);
@@ -770,9 +771,10 @@ function addQuad(arr,x0,x1,z0,z1,y){ // y flat
   const v=[x0,y,z0, x0,y,z1, x1,y,z1, x0,y,z0, x1,y,z1, x1,y,z0];
   for(const s of v) arr.push(s);
 }
-function flatMesh(arr,mat,y){ // arr of [x0,x1,z0,z1]
+function flatMesh(arr,mat,y,noStatic){ // arr of [x0,x1,z0,z1]; noStatic — не помечать статиком (ПЕРФ-P1)
   const pos=[]; for(const q of arr) addQuad(pos,q[0],q[1],q[2],q[3],y);
   const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(pos),3));
   g.computeVertexNormals();
-  const m=new THREE.Mesh(g,mat); m.receiveShadow=true; return m;
+  const m=new THREE.Mesh(g,mat); m.receiveShadow=true; if(!noStatic) m.userData.__stW=true;   // ПЕРФ-P1: разметка дороги статична (лист, без детей) — матрицы не пересчитываем
+  return m;
 }
