@@ -1445,7 +1445,9 @@ function buildArasaka(bx0,bz0,bx1,bz1){
   gIn.push(mkBox(ARS.SH0+0.05-ARS.CR0,0.12,ARS.CRZ1-ARS.CRZ0-0.65,(ARS.CR0+ARS.SH0+0.05)/2,ARS.RFLOOR-0.06,(ARS.CRZ0+ARS.CRZ1)/2,1,1,false));
   gIn.push(mkBox(ARS.CR1-0.25-(ARS.SH0-0.2),0.12,ARS.CRZ1-(ARS.SHZ1+0.3),(ARS.SH0-0.2+ARS.CR1-0.25)/2,ARS.RFLOOR-0.06,(ARS.SHZ1+0.3+ARS.CRZ1)/2,1,1,false));
   gIn.push(mkBox(ARS.CR1-ARS.CR0,0.14,ARS.CRZ1-ARS.CRZ0,(ARS.CR0+ARS.CR1)/2,RFT,(ARS.CRZ0+ARS.CRZ1)/2,1,1,false));
-  floorRects.push({x0:ARS.CR0,z0:ARS.CRZ0,x1:ARS.CR1,z1:ARS.CRZ1,h:RFT+0.07});   // ФБ72-4: крыша короны Арасаки —
+  arasaka.crownFloor={x0:ARS.CR0,z0:ARS.CRZ0,x1:ARS.CR1,z1:ARS.CRZ1,h:RFT+0.07};   // ФБ72-4: крыша короны Арасаки —
+  floorRects.push(arasaka.crownFloor);   // АУДИТ-25a: ссылка сохранена — arasakaDetonate (10_demo_save) снимает и эту плиту,
+  // иначе после сноса башни над руинами остаётся НЕВИДИМЫЙ пол на высоте ~133 м (приземление/крыша от дождя/groundY)
   // приземление на джетпаке/ход сверху; верх плиты RFT+0.07≈133.27 — ВЫШЕ полосы indoorsK (RFLOOR+3.64=133.2),
   // дождь на крыше не гасится
   const RCY=ARS.RFLOOR+1.8;
@@ -3259,7 +3261,8 @@ const facadeMats = facadeKinds.map(k=>{
 // находится внутри здания (эмиссия гаснет в главном цикле).
 const officeShellTx=makeFacade('concrete');
 const officeShellMat=new THREE.MeshStandardMaterial({map:officeShellTx.map, emissiveMap:officeShellTx.emap,
-  emissive:0xffc27a, emissiveIntensity:0,   // FB92: тёплый тон — окно не выжженное белое (gate-обход ACES отдаёт сырой LINEAR) roughness:0.92, metalness:0.05,
+  emissive:0xffc27a, emissiveIntensity:0,   // FB92: тёплый тон — окно не выжженное белое (gate-обход ACES отдаёт сырой LINEAR)
+  roughness:0.92, metalness:0.05,   // АУДИТ: строка была съедена хвостом комментария ФБ92 — восстановлена (как у facadeMats, не-стекло ветка)
   normalMap:officeShellTx.map.nrmTex, roughnessMap:officeShellTx.rough,
   normalScale:new THREE.Vector2(0.85,0.85)});   // волна 2: как facadeMats
 officeShellMat.userData.li=R(0.85,1.1);
@@ -3929,7 +3932,7 @@ let roadMat=null;   // ссылка нужна rainToggle: мокрый асфа
   }
 })();
 
-addMergedChunked(walkBuckets, walkMat, false);  //ФБ53-GPU чанкинг 150м
+addMergedChunked(walkBuckets, walkMat, false, 250, true);  //ФБ53-GPU чанкинг; АУДИТ-29: noReg — плиты тротуара вне proxy-сцены probe (на МАКС probe стоит из-под земли и отражал низ своих же плит в envMap тротуара; cell=250 — прежний дефолт)
 addMergedChunked(paveIndBucket, paveIndMat, false);  //ФБ53-GPU чанкинг 150м
 addMergedChunked(paveOldBucket, paveOldMat, false);  //ФБ53-GPU чанкинг 150м
 addMergedChunked(paveEntBucket, paveEntMat, false);  //ФБ53-GPU чанкинг 150м
