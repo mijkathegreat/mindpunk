@@ -195,6 +195,12 @@ function updateWorldPruned(root,force){
 function renderFrame(nightK){
   updateWorldPruned(scene,false);   // ФБ68: отсечка скрытых поддеревьев (было scene.updateMatrixWorld — ФБ67);
   // момент тот же, что был внутри renderer.render: логика кадра уже отработала, рендер ещё нет
+  // AUDIT-4: updateWorldPruned пересобирает camera.matrixWorld (камера — ребёнок scene), но НЕ обновляет
+  // camera.matrixWorldInverse — а renderer берёт viewMatrix/фрустум/modelViewMatrix из инверса и сам камеру не
+  // обновляет (camera.parent===scene, не null — r128 пропускает обновление). Если камеру сдвинули после
+  // синка цикла педов (фоторежим ставит орбиту в 14_main ПОСЛЕ pedCulled), кадр рендерился старым viewMatrix —
+  // «фоторежим смотрит мимо игрока». Camera.updateMatrixWorld (r128) заодно инвертирует matrixWorldInverse.
+  camera.updateMatrixWorld();
   const B=BLOOM; B.k=nightK;
   renderer.info.reset();
   const act=(B.on&&B.ok&&qLevel<3)||B.debugPass;
