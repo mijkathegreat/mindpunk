@@ -31,6 +31,12 @@ function reflCloneMat(m){
 function reflAdd(o,sharedMat){
   if(!o) return null;
   const c=o.clone();
+  // FB94-30: tile сажает FX-объекты (transparent/additive/Points/Sprite) и конусы/beam
+  // на слои 1/2 (15_tilelight:167,172 o.layers.set(kind)), а Object3D.copy в r128
+  // копирует layers.mask — клон наследует маску, и камера-грань probe (дефолтный
+  // слой 0) её не видит: при tile, включённом ДО отражений, огни и часть вывесок
+  // пропадают из них. REFL.scene рисуется только камерами граней (слой 0) — сброс.
+  c.layers.set(0);
   c.material=sharedMat?sharedMat:reflCloneMat(o.material);
   // Points с sizeAttenuation:false живут в ЭКРАННЫХ пикселях: на грани probe 64-256 px
   // 5-пиксельный фонарь стал бы гигантским блобом в отражениях — масштабируем размер
@@ -199,7 +205,13 @@ function reflFrame(nightK){
       // тон эмиссии («в отражении окна цветнее»). x3 ночью доводит strik до интенсивности
       // прямого окна (whiteout ACES); днём коэффициент 1 (окна не горят). MeshBasic (неон/вывески)
       // без emissive не тронут.
-      if(o.emissiveIntensity!==undefined)c.emissiveIntensity=o.emissiveIntensity*(TILE.nightK>0.5?3:1); }
+      if(o.emissiveIntensity!==undefined)c.emissiveIntensity=o.emissiveIntensity*(TILE.nightK>0.5?3:1);
+      // FB94-12: opacity и material.visible огней анимируются у оригинала КАЖДЫЙ кадр
+      // (lampGlowMat 14_main:260-261, clubHaloMat/clubPoolMat 14:523-525), а клон
+      // получал только цвет — огни в отражениях застывали на значении момента
+      // включения (дневной opacity=0/visible=false лип вечным). Копия на тике
+      // синка (лаг 1 с — конвенция ФБ87m); писателей у клонов больше нет.
+      c.opacity=o.opacity; c.visible=o.visible; }
   }
     REFL.tick=(REFL.tick||0)+1;
   // FB87k: В ДВИЖЕНИИ — весь куб каждый кадр (6 граней из одного положения probe: stale-граней
