@@ -409,7 +409,10 @@ function boomDamage(pos,byPlayer){
     lk.hp=0; scene.remove(lk.mesh); prison.gateOpening=true; showMsg('ЗАМОК СБИТ — ВОРОТА ОТКРЫВАЮТСЯ');
   }
   for(const p of peds){
-    if(p.down>0||!p.vis) continue;
+    // AUDIT-13: p.vis значит «сейчас рисуется» (фрустум-куллинг снимает группу с графа) — с ним взрыв
+    // не убивал педов вне кадра камеры, стоящих в радиусе. Настоящий фильтр — проверка дистанции ниже
+    // (6 м): итерация пула и так полная, segBlocked/killPed — только внутри радиуса.
+    if(p.down>0) continue;
     const dx=p.g.position.x-pos.x, dy=(p.g.position.y+1)-pos.y, dz=p.g.position.z-pos.z;
     if(dx*dx+dy*dy+dz*dz<36){
       // СКВОЗЬ сплошную стену взрыв не убивает (проба R5: explodeAt сквозь перегородку
@@ -485,6 +488,10 @@ function carBurnWreck(c,dmg){
   if(driving===c){ if(c.bike) bikeDismount(c); driving=null; carSpeed=0; player.g.visible=true; raceCarBoom(c); damagePlayer(dmg,'boom'); }   // байк: седока — со остова ДО перекраски charredMat, иначе player.g навсегда ребёнок остова («воскрес, а персонажа не видно»)
   // у остова не светятся фары и не торчат световые конусы; мигалка тоже гаснет (AUDIT: beacon-проверка теперь общая)
   c.g.traverse(o=>{ if(o.isMesh&&(o.material===beamMat||o.material===headMat2||o.material===tailMat2||o.userData.beacon)){ o.visible=false; o.userData.burned=true; } });   // burned: 14_main не будет включать сгоревшие лучи обратно
+  // AUDIT-25b: общий салон carInterior (03_cars) — ребёнок кузова при виде от 1-го лица; перекраска
+  // charredMat обуглила бы салон ВСЕХ машин (один Group на всех, возвращается следующей машине).
+  // Отсоединяем до перекраски: после взрыва driving=null, и 14_main снимает его с родителя сам.
+  if(carInterior.parent===c.g) c.g.remove(carInterior);
   c.g.traverse(o=>{ if(o.isMesh&&o.visible) o.material=charredMat; });
 }
 function carBurnOut(c){   // hp 0 → взрыв: остов, как от ракеты (общий путь vehicleBoomCheck)
