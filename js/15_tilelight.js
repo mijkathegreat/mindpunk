@@ -16,28 +16,65 @@
 // (стёкла, спрайты, дождь, брызги, конусы, лица педов) скрыты из G-buffer; фон = альбедо-RT
 // (небо skyMesh рендерится в пасс A и выходит как есть); спекуляр не считаем; z-кластеризации
 // глубины нет (только экранные тайлы).
-const TILE={on:false, uMode:{value:0}, uN:{value:0}, TS:32, MAXL:24, NL:156,   // ФБ54s: 2D список слотов; ФБ60b: пул 128->156 (6 векторов uniform на источник; клейм по лимиту — в init); ФБ78-8c: MAXL 8->24 — тайл улицы пробивается лучом на многих глубинах (8+ фонарей дают gd~0), 8 слотов резали 33/68 ламп целиком; 24 = средняя заявка тайла (75к записей/3280 тайлов), цена шейдера по факту заполнения (break), память 315 КБ
+const TILE={on:false, uMode:{value:0}, uN:{value:0}, uMrt:{value:0}, TS:32, MAXL:24, NL:156,   // ФБ54s: 2D список слотов; ФБ60b: пул 128->156 (6 векторов uniform на источник; клейм по лимиту — в init); ФБ78-8c: MAXL 8->24 — тайл улицы пробивается лучом на многих глубинах (8+ фонарей дают gd~0), 8 слотов резали 33/68 ламп целиком; 24 = средняя заявка тайла (75к записей/3280 тайлов), цена шейдера по факту заполнения (break), память 315 КБ
             VIRT_LAMPS:190, VIRT_CARS:40,   // ФБ60/ФБ78-9-REVERT: ВСЕ фонари в радиусе 220 м / ВСЕ машины в радиусе 120 м — ЗАМЫСЕЛ tile-движка (фидбек юзера: «tile задумывался ради 190 фонарей и фар у каждой машины»); паритет 20/12 (ФБ78-9) откачен; guard пула NL
             RTa:null, RTn:null, fxRT:null, nrmMat:null, compScene:null, compCam:null, comp:null,
             tiles:null, tileArr:null, tileCnt:null, hide:[], lights:[], tx:0, ty:0, w:0, h:0};
 
 // ФБ85: смачиваемые диэлектрики — wet-флаг в alpha пасс A (полоса 0.25), sheen композита × AIRF.wet
-const TILE_WET=new Set([roadMat,walkMat,roofMat,paveIndMat,paveOldMat,paveEntMat,paveCoreMat]);   // FB87q: откат ФБ87o — трава/лесная подстилка вне мокрого глянца («трава как каток»)
+const TILE_WET=new Set([roadMat,walkMat,roofMat,paveIndMat,paveOldMat,paveEntMat,paveCoreMat,dachaWater]);   // FB92: водоём мокрый всегда (его roughness осциллит 13 сам); после честного uWB зеркало пруда в tile не пропадает   // FB87q: откат ФБ87o — трава/лесная подстилка вне мокрого глянца («трава как каток»)
 function tileWetFlag(m){ return TILE_WET.has(m); }
+// ПЕРФ-P4: объединённый проход сцены (альбедо + нормали за один render) — только WebGL2.
+// MRT вручную: к FBO рендер-таргета нормалей вторым color-attachment цепляется текстура
+// альбедо (r128 без WebGLMultipleRenderTargets). Материалы переводятся на GLSL3 с прокладкой
+// выходов: на этом GL-стеке «gl_FragData» не объявлен, а встроенные материалы r128 в GLSL3
+// не компилируются без собственного объявления выходной переменной. Шейдер с ОДНИМ выходом
+// в FBO с двумя draw buffers рисует чёрным — два выхода обязаны иметь ВСЕ материалы слоя 0
+// (включая небо/звёзды/светила). В обычном рендере те же программы: второй выход не подключён
+// и молча отбрасывается (эксперимент temp/p4_mrt_test3.py: E3 — оба attachment, E5 — паритет).
+const TILE_G3=!!renderer.capabilities.isWebGL2;
+const TILE_SHIM='layout(location=0) out vec4 pc_fragColor;\nlayout(location=1) out vec4 gNrm;\n#define gl_FragColor pc_fragColor\n';
+function tileGlsl3(m){ if(TILE_G3) m.glslVersion=THREE.GLSL3; }   // ПЕРФ-P4
+function tileAuxPatch(){   // ПЕРФ-P4: небо/звёзды/светила — GLSL3 + прокладка + второй выход (заглушка «нормаль вверх»): без него в MRT они рисуют чёрным
+  const aux=(m)=>{ if(!m||m.userData.tileAux) return; m.userData.tileAux=true;
+    const prev=m.onBeforeCompile; m.onBeforeCompile=(sh)=>{ if(prev) prev(sh);
+      let fs=TILE_SHIM+sh.fragmentShader;
+      if(fs.indexOf('#include <dithering_fragment>')>=0) fs=fs.replace('#include <dithering_fragment>','#include <dithering_fragment>\ngNrm=vec4(0.5,0.5,1.0,1.0);');
+      else fs=fs.replace('gl_FragColor = vec4(col,1.0);','gl_FragColor = vec4(col,1.0); gNrm=vec4(0.5,0.5,1.0,1.0);');
+      sh.fragmentShader=fs; };
+    tileGlsl3(m); m.needsUpdate=true; };
+  aux(skyMat); aux(window.__stars);
+  for(const s of [sunSprite,sunHalo,moonSprite,moonHalo]) aux(s&&s.material);
+}
+function tileAttachMRT(){   // ПЕРФ-P4: attachment0 = текстура альбедо, attachment1 = текстура нормалей (target — RTn, его глубина общая с FX-пассом)
+  if(!TILE_G3) return; const gl=renderer.getContext();
+  renderer.setRenderTarget(TILE.RTa);   // ПЕРФ-P4-fix: r128 выделяет хранилище текстуры таргета только первым setRenderTarget (initTexture при version===0 молчит) — иначе привязка шла по несуществующему GL-объекту и attachment0 оставался пустым
+  const cur=renderer.getRenderTarget(); renderer.setRenderTarget(TILE.RTn);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,renderer.properties.get(TILE.RTa.texture).__webglTexture,0);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,renderer.properties.get(TILE.RTn.texture).__webglTexture,0);
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]);
+  TILE.fboOK=(gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE);
+  renderer.setRenderTarget(cur);
+}
 // --- запечить lit-материалы: у гейта 1 фрагмент отдаёт альбедо и выходит ---
 function tilePatchMat(m,wet){
   if(m.userData.tilePatched) return;
   m.userData.tilePatched=true;
-  const wetB=wet?'1.0':'0.0';   // FB85: wet-флаг в alpha (полоса 0.25)
+  tileGlsl3(m);   // ПЕРФ-P4
+  // FB92: wet-флаг ПЕР-МАТЕРИАЛЬНЫЙ uniform uWB: кэш программ r128 не видит замыкание
+  // onBeforeCompile — wetB в коде делил программу с wet=1 материалами (roadMat/walkMat),
+  // и wet-бит запечён всем standard вне TILE_WET (терраса офиса = каток на кровле, fb92_rta)
   m.onBeforeCompile=(sh)=>{
     sh.uniforms.uTileMode=TILE.uMode;
     sh.uniforms.uN=TILE.uN;   // FB87s: uN=1 в пасс B — ранний выход пер-пиксельной нормалью
     sh.uniforms.uRB={value:m.roughness};   // FB87t: базовая roughness для флага gloss
+    sh.uniforms.uWB={value:wet?1:0};   // FB92: wet-флаг в alpha (полоса 0.25) — uniform, не замыкание
+    sh.uniforms.uMrt=TILE.uMrt;   // ПЕРФ-P4: 1 = объединённый проход (нормаль — вторым выходом)
     sh.uniforms.uNoTM={value:(m.toneMapped===false?1:0)};   // ФБ90: флаг «без тонмаппинга» для alpha RTn
     // ФБ88: строкой выше код-жертва комментария ФБ87s — uRB не попадал в sh.uniforms и
     // GL держал 0: gloss металлов = metalness вместо metalness*(1-roughness) (кузова
     // зеркальнее замысла). Перенос восстановлен.
-    sh.fragmentShader='uniform float uTileMode; uniform float uN; uniform float uRB; uniform float uNoTM;\n'+sh.fragmentShader.replace(
+    sh.fragmentShader='uniform float uTileMode; uniform float uN; uniform float uRB; uniform float uNoTM; uniform float uWB; uniform float uMrt;\n'+(TILE_G3?TILE_SHIM:'')+sh.fragmentShader.replace(
       '#include <emissivemap_fragment>',
       '#include <emissivemap_fragment>\n'+
       // ФБ61: alpha = gate эмиссии (hard step вместо partial clamp — partial смешался бы с gloss)
@@ -45,7 +82,8 @@ function tilePatchMat(m,wet){
       // материал знает свои metalness/roughness здесь — дешевле, чем упаковывать в RT
       '  if(uTileMode>0.5){ float maxE=max(max(totalEmissiveRadiance.r,totalEmissiveRadiance.g),totalEmissiveRadiance.b);'+
       ' float gLoss=clamp(metalness*(1.0-uRB),0.0,1.0)*0.12;'+   // FB87t: uRB = базовая roughness материала (не пер-пиксельная после roughnessmap_fragment: texels grassRgh давали траве env-спекуляр = «каток» в tile при матовом forward)
-      ' gl_FragColor=vec4(diffuseColor.rgb+totalEmissiveRadiance, '+wetB+'*0.25+step(0.333,maxE)*0.5+gLoss); return; }');    // FB87s: пасс B (uN=1) выходит НОРМАЛЬЮ после normal_fragment_map: пер-пиксельная,
+      ' vec4 tAlb=vec4(diffuseColor.rgb+totalEmissiveRadiance, uWB*0.25+step(0.333,maxE)*0.5+gLoss);'+   // ПЕРФ-P4: в объединённом проходе нормаль — вторым выходом (normal уже с normalMap), alpha = флаг ФБ90
+      ' if(uMrt>0.5) gNrm=vec4(normal*0.5+0.5,uNoTM); gl_FragColor=tAlb; return; }');    // FB87s: пасс B (uN=1) выходит НОРМАЛЬЮ после normal_fragment_map: пер-пиксельная,
     // с normalMap материала (асфальт в tile перестаёт быть плоской геометрией); до лайтинга — дёшево.
     sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_maps>',
       '#include <normal_fragment_maps>\nif(uN>0.5){ gl_FragColor=vec4(normal*0.5+0.5,uNoTM); return; }');   // ФБ90: alpha = флаг toneMapped:false
@@ -59,20 +97,22 @@ function tilePatchMat(m,wet){
 function tilePatchBasic(m){
   if(m.userData.tilePatched) return;
   m.userData.tilePatched=true;
+  tileGlsl3(m);   // ПЕРФ-P4
   m.onBeforeCompile=(sh)=>{
     sh.uniforms.uTileMode=TILE.uMode;
     sh.uniforms.uN=TILE.uN;   // FB87s
     sh.uniforms.uNoTM={value:(m.toneMapped===false?1:0)};   // ФБ90: флаг «без тонмаппинга» для alpha RTn
+    sh.uniforms.uMrt=TILE.uMrt;   // ПЕРФ-P4
     // FB87s: basic без normal-chunks: плоская view-нормаль через varying (как давал override)
     sh.vertexShader='varying vec3 vNrm;\n'+sh.vertexShader.replace(
       '#include <begin_vertex>',
       '#include <begin_vertex>\nvNrm=normalize(mat3(viewMatrix)*normal);');
-    sh.fragmentShader='uniform float uN; uniform float uNoTM; varying vec3 vNrm;\n'+sh.fragmentShader.replace(
+    sh.fragmentShader='uniform float uN; uniform float uNoTM; uniform float uMrt; varying vec3 vNrm;\n'+(TILE_G3?TILE_SHIM:'')+sh.fragmentShader.replace(
       'void main() {',
       'void main() {\nif(uN>0.5){ gl_FragColor=vec4(vNrm*0.5+0.5,uNoTM); return; }');   // ФБ90: alpha = флаг toneMapped:false
     sh.fragmentShader=sh.fragmentShader.replace(
       '#include <tonemapping_fragment>',
-      'if(uTileMode>0.5){ return; }\n#include <tonemapping_fragment>');
+      'if(uTileMode>0.5){ vec4 tAlb=gl_FragColor; if(uMrt>0.5) gNrm=vec4(vNrm*0.5+0.5,uNoTM); gl_FragColor=tAlb; return; }\n#include <tonemapping_fragment>');   // ПЕРФ-P4: два выхода в объединённом проходе
     sh.fragmentShader='uniform float uTileMode;\n'+sh.fragmentShader;
   };
   m.needsUpdate=true;
@@ -147,6 +187,15 @@ function tileCollect(){
   TILE.lights=vis;
 }
 function tileHide(v){ for(const h of TILE.hide) h[0].visible=v?false:h[1]; }
+(function tilePrePatch(){   // ПЕРФ-P4: пропатчить lit/basic-материалы заранее (без раскладки по слоям) — иначе программы GLSL3 компилировались бы при первом включении tile
+  if(!TILE_G3) return;
+  const seen=new WeakSet();
+  scene.traverse(function(o){ if(!(o.isMesh||o.isPoints||o.isLine||o.isSprite)) return; const m=o.material; if(!m||seen.has(m)) return; seen.add(m);
+    if(o.isPoints||o.isLine||o.isSprite) return;
+    if(m.isMeshStandardMaterial||m.isMeshPhysicalMaterial) tilePatchMat(m,tileWetFlag(m));
+    else if(m.isMeshBasicMaterial&&!m.transparent&&m.blending===THREE.NormalBlending) tilePatchBasic(m); });
+  tileAuxPatch();
+})();
 let _starsPts=null;   // ФБ54s-4: объект Points звёзд (window.__stars — МАТЕРИАЛ, не объект)
 function tileStarsPts(){ if(!_starsPts&&window.__stars){ scene.traverse(o=>{ if(o.isPoints&&o.material===window.__stars) _starsPts=o; }); } return _starsPts; }
 // --- RT и текстура тайлов под размер буфера рендера ---
@@ -168,6 +217,7 @@ function tileEnsureRT(w,h){
   TILE.fxRT=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,format:THREE.RGBAFormat});
   TILE.fxRT.texture.encoding=THREE.sRGBEncoding;
   TILE.fxRT.depthTexture=TILE.RTn.depthTexture;
+  tileAttachMRT();   // ПЕРФ-P4
   // ФБ66: compRT — композит в РАЗРЕШЕНИИ G-buffer: всё, что композит сэмплит (альбедо/нормали/
   // глубина), уже (w,h)=G-buffer; полный разрешающий фрагмент-пасс на 4K был главным добавочным
   // филлом тайла («fps вдвое ниже»). bright/grade апскейлят compRT линейно; глубина не нужна.
@@ -581,7 +631,7 @@ function tileBuildComp(){
       gl_FragColor=vec4(col,1.0);
       vec4 preTM=gl_FragColor;   // ФБ90: снимок ДО ACES — пиксели toneMapped:false его и берут
       #include <tonemapping_fragment>
-      gl_FragColor.rgb=mix(gl_FragColor.rgb,preTM.rgb,noTM);   // ФБ90: неон не тонмаппится (паритет с forward)
+      gl_FragColor.rgb=mix(gl_FragColor.rgb,preTM.rgb,max(noTM,gateS));   // ФБ90: неон не тонмаппится (паритет с forward)
       #include <encodings_fragment>
       // ФБ54r: туман ПОСЛЕ tonemapping+encoding — порядок чанков r128 meshphysical_frag
       // (... encodings_fragment, fog_fragment ...); раньше туман мешался в LINEAR до
@@ -681,6 +731,13 @@ function tileFrame(nightK){
   // БЕЗ dup-пасса: прежний dup-рендер пасса A удалён (dup стоил ~4 мс/кадр, temp/fb89_dupcost).
   renderer.setRenderTarget(window.__warmRT||(window.__warmRT=new THREE.WebGLRenderTarget(4,4)));
   renderer.render(window.__warmScene||(window.__warmScene=new THREE.Scene()),camera);
+  if(TILE_G3&&TILE.fboOK){   // ПЕРФ-P4: ОДИН проход сцены — альбедо в attachment0, нормали в attachment1, глубина общая.
+    // небо/звёзды/светила остаются видимыми: их depthWrite=false (глубину не пишут), альбедо неба идёт в композит
+    tileAuxPatch(); TILE.uMrt.value=1;
+    renderer.setRenderTarget(TILE.RTn); renderer.setClearColor(0x000000,1);
+    renderer.render(scene,camera);
+    TILE.uMrt.value=0; TILE.uMode.value=0;
+  } else {
   renderer.setRenderTarget(TILE.RTa); renderer.setClearColor(0x000000,1);
   renderer.render(scene,camera);
   TILE.uMode.value=0;
@@ -701,6 +758,7 @@ function tileFrame(nightK){
   renderer.render(scene,camera);
   TILE.uN.value=0; sun.castShadow=cs; skyMesh.visible=skyWas; if(stPts) stPts.visible=stWas;   // ФБ54s-4
   sunSprite.visible=smWasS; sunHalo.visible=smWasH; moonSprite.visible=smWasMs; moonHalo.visible=smWasMh;   // ФБ56b
+  }   // ПЕРФ-P4: конец ветки двух проходов (WebGL1)
   // пасс C: композит
   camera.updateMatrixWorld();                                    // ФБ54j: матрица камеры на момент копии
   camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
