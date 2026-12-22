@@ -136,7 +136,10 @@ function reflSwaps(wet){
   if(clubMirror) reflWrite(clubMirror.material,cityEnv);   // FB87h: probe из-под земли зеркальному шару врал бы — канон
   const carCanon=carEnvNightOn?carEnvNight:carEnvDay;
   for(const m of carEnvMats) reflWrite(m,carCanon);   // FB87h: кузову probe-зеркало под землёй врало бы горизонтом — канон как до ФБ87
-  reflWrite(glassMatOff,cityEnv);   // FB87h: стёклам то же (вертикаль) — канон
+  // ФБ89 п.3: на МАКС стёклам офиса — НАСТОЯЩИЙ probe («сделай на них самих тоже
+  // отражения если это теперь недорого»): swap cube->cube без рекомпиляции (ФБ78-4);
+  // ниже МАКС — канон cityEnv как до ФБ89.
+  reflWrite(glassMatOff,(lvl>=3&&probe)?probe:cityEnv);
 }
 function reflFrame(nightK){
   const lvl=REFL.level, wet=AIRF.wet;
@@ -193,7 +196,8 @@ function reflFrame(nightK){
   // нечему). Дельта цели за кадр > 4 мм = движение камеры/probe.
   const dm=Math.abs(tx-(REFL.ltx===undefined?tx:REFL.ltx))+Math.abs(ty-(REFL.lty===undefined?ty:REFL.lty))+Math.abs(tz-(REFL.ltz===undefined?tz:REFL.ltz));
   REFL.ltx=tx; REFL.lty=ty; REFL.ltz=tz;
-  const nf=(dm>0.004||REFL.syncTick)?6:2;   // FB87r: на тике синка весь куб: round-robin nf=2 держал грани в разных синк-эпохах до 3 кадров — поворот сметал ступеньки пульса между гранями = дрожание (K×3 ФБ87p умножил заметку)
+  // P3-PERF: каденция граней настраиваема: в движении 6 (как было — round-robin давал дрожание, ФБ87k/p), в покое 1 вместо 2 (содержимому куба скакать нечему): -0.4 мс/кадр
+  const nf=REFL.syncTick?6:(dm>0.004?(REFL.nfMove||6):(REFL.nfRest||1));   // FB87r: на тике синка весь куб: round-robin nf=2 держал грани в разных синк-эпохах до 3 кадров — поворот сметал ступеньки пульса между гранями = дрожание (K×3 ФБ87p умножил заметку)
   for(let q=0;q<nf;q++){
     const f=REFL.face; REFL.face=(REFL.face+1)%6;
     renderer.setRenderTarget(REFL.cube,f);
