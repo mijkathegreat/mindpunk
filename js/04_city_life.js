@@ -4044,6 +4044,7 @@ const FACE_SLOT=9;   // ФБ70: индекс faceGeo в GEOS — бакеты л
     if(!im){
       const cap=(sh?CAP_B:CAP_A)*dbl;
       const bm=SRCMAT.get(kind).clone(); bm.color.setHex(0xffffff);   // тинт — instanceColor
+      bm.userData.tilePatched=false;   // клон копирует флаг tilePatched, но не сам патч onBeforeCompile — сброс: 15_tilelight перепатчит бакет на следующем кадре (иначе тело части прохожих теряется в tile-пассе)
       im=new THREE.InstancedMesh(GEOS[slot],bm,cap);
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(cap*3),3);   // ПРЕД-аллокация
