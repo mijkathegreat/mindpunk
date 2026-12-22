@@ -368,7 +368,10 @@ function airFrame(dt,now,t,day,glE){
   if(roadMat){ roadMat.roughness=0.95-0.67*w; roadMat.color.setHex(w>0.02?0x9aa0a8:0xffffff); }
   walkMat.roughness=0.9-0.5*w;
   PUDDLE.mat.opacity=w*0.85; PUDDLE.mesh.visible=w>0.01;
-  if(PUDDLE.night!==carEnvNightOn){ PUDDLE.night=carEnvNightOn; PUDDLE.mat.envMap=carEnvNightOn?PUDDLE_NIGHT:cityEnv; PUDDLE.mat.needsUpdate=true; }
+  // АУДИТ-31: прямая запись envMap УБРАНА — суточный swap луж ведёт reflSwaps (16_refl.js): канон
+  // PUDDLE_NIGHT/cityEnv живёт там же, где probe-отражение, и пишется через трекань REFL.written (reflWrite).
+  // Прежняя прямая запись в обход треканя оставляла reflSwaps с «prev===obj» — при смене дня/ночи лужи
+  // теряли живое отражение probe и оставались на канон-карте.
   // буря
   SAND.pts.visible=AIRF.sand>0.03;
   if(SAND.pts.visible){ SAND.pts.material.opacity=AIRF.sand*0.5; updateSand(dt,now); }
