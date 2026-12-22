@@ -71,6 +71,11 @@ let _pcStamp=0, _pcFrS=-1;
 const _pcFr=new THREE.Frustum(), _pcPm=new THREE.Matrix4(), _pcSp=new THREE.Sphere();
 function pedCulled(p){
   if(window.__pedCullOff) return false;
+  // AUDIT-28: фоторежим ставит орбиту в 14_main ПОСЛЕ цикла педов — куллинг по фрустуму/окклюзии игровой
+  // камеры прятал педов, попавших в кадр фотокамеры (setPedVisible(p,false) снимает группу с графа).
+  // В фоторежиме не куллим по камере: дистанционные гейты (pedVisible/sd2) остаются, а кадр рендерится
+  // матрицами фотокамеры (AUDIT-4 в renderFrame).
+  if(PHOTO.on) return false;
   if(p._pcS===_pcStamp) return p._pc;
   let c=false;
   if(_pcFrS!==_pcStamp){ _pcFrS=_pcStamp;
@@ -141,7 +146,8 @@ const KNOCK_PROP={knock:knockProp,brake:0.93,push:0.12,relMin:1.0,relD:0.35,spin
 // двустрочное обнуление headGlowPos/tailGlowPos дублировалось в трёх местах.
 function hideCarGlows(ci){ for(let k=0;k<2;k++){ headGlowPos[(ci*2+k)*3+1]=-100; tailGlowPos[(ci*2+k)*3+1]=-100; } }
 
-let hudClkMq=-1, hudClkHh=-1;   // ФБ52: гейт пересбора строки часов (fmtClock квантует минуты)
+let hudClkMq=-1, hudClkHh=-1;   // ФБ52: гейт пересбора строки часов (fmtClock квантует минуты)
+let _heliPrev=false;   // Аудит-23: состояние полицейского вертолёта предыдущего кадра (heliSpotHide — один раз на переход)
 let qLowN=0, qHiN=0;   // ФБ53g: подряд окна fps для гистерезиса лестницы качества
 window.__qLog=[];   // ФБ53g: лог шагов качества (фриз-корреляция)
 const _laneB=new Map();   // ФБ52b: вёдра полос для «паровозика» (пересобирается в кадре)
@@ -513,8 +519,11 @@ function frame(){
   const cdx=ps.x-233, cdz=ps.z-181, cbd=Math.sqrt(cdx*cdx+cdz*cdz);
   const clubK=CL(1.15-cbd/26,0,1);
   const clubBeat=0.5+0.5*Math.sin(now*0.0062)*Math.sin(now*0.0017+1.3);
-  clubLights[0].intensity=(0.30+clubK*4.0)*(0.5+clubBeat*0.7);
-  { const _clv=cbd<42; if(clubLights[0].visible!==_clv)clubLights[0].visible=_clv; }   // ФБ53b (отложенное «света с intensity=0»): у лампы дальность 40 м, за ней свет не видит никто, а платит весь экран; формула intensity всегда >0 — общий гейт по интенсивности тут не годится
+  // Аудит-2 (доктрина ФБ53d): visible-гейт clubLights менял число светов при первом отходе
+  // от клуба дальше 42 м = волна рекомпиляции шейдеров (заморозка на секунды). Свет ВСЕГДА
+  // visible; дальность гейтится интенсивностью — за 42 м (дальность лампы 40 м) ровно 0:
+  // цена постоянная (посимвольный проход пикселя), вместо фризов число светов постоянно.
+  clubLights[0].intensity=cbd<42?(0.30+clubK*4.0)*(0.5+clubBeat*0.7):0;
   const clubEm=(0.01+gl*0.035)+clubK*clubK*(0.16+clubBeat*0.22);
   for(const m of clubGlowMats) m.emissiveIntensity=clubEm;
   const nk=Math.min(1,(0.14+gl*0.26)*(0.5+clubBeat*0.9)+clubK*0.55);
@@ -611,8 +620,11 @@ function frame(){
       // шоу-кар после поездки просто возвращается в «припаркованное» состояние;
       // севшую в полёт паркованную ставим на землю (parkLand) в том месте, где вышли
       if(car.parkedDyne){ car.player=false; parkLand(car); }
-      else if(!car.mission&&!car.showcar&&!car.bike){ car.dirIdx=(horiz?fx:fz)>0?1:-1; car.spd=R(6.5,11); }
-      if(!car.showcar&&!car.parkedDyne&&!car.bike) car.player=false;   // байк, как шоу-кар, остаётся «припаркованным своим» (п.11) // шоу-кар остаётся «припаркованной» (player=true), иначе трафик её уведёт
+      // Аудит-8: оставленная машина НЕ возвращается в трафик (раньше «уезжала сама», в т.ч.
+      // из домашнего гаража) — остаётся «припаркованной»: player=true (кинематический трафик
+      // её не подхватывает, аварии/полиция/LOD её исключают). Миссионная — как раньше:
+      // player=false, но mission исключает её из трафика; байк/шоу-кар остаются «своими» (п.11)
+      if(car.mission) car.player=false;
       if(car.copPursuit){ car.copPursuit=false; if(!car.coastT) resyncCarToLane(car); }   // угнали копскую — она не гонится сама за собой; в выбеге ресинк отложен до его конца (иначе снап на полосу рвал бы инерцию)
       driving=null; carSpeed=0;
     }
@@ -1130,7 +1142,10 @@ function frame(){
         if(gap>0&&gap<c.L+9){ target=Math.min(target,o.spd*0.94); if(gap<c.L+2.4) target=0; }
       }
       // машина игрока — тоже препятствие (её lane/line устарели, берём живые координаты)
-      if(driving&&!driving.dead&&driving!==c){
+      // Аудит-1: вертолёт исключён из препятствия трафику — у officeHeli нет yv/spd,
+      // sin/cos(undefined)=NaN просачивается в target/spd/t трафика вертикальных полос:
+      // машина на пути вертолёта получала координаты NaN (случайная авария на NaN роняет кадр)
+      if(driving&&driving.type!=='heli'&&!driving.dead&&driving!==c){
         const dh=Math.abs(Math.sin(driving.yv))>Math.abs(Math.cos(driving.yv));
         if(dh===c.horiz){
           const pl=c.horiz?driving.g.position.z:driving.g.position.x;
@@ -1205,8 +1220,14 @@ function frame(){
         const nx=hit.nx, nz=hit.nz, ov=hit.ov;
         driving.g.position.x+=nx*ov*0.5; driving.g.position.z+=nz*ov*0.5;
         c.g.position.x-=nx*ov*0.5; c.g.position.z-=nz*ov*0.5;
-        const ovx=c.horiz?(c.dirIdx>0?c.spd:-c.spd):0, ovz=c.horiz?0:(c.dirIdx>0?c.spd:-c.spd);
-        const rel=(driving.vx-ovx)*nx+(driving.vz-ovz)*nz; // <0 — сближаются
+        // Аудит-16: у погонного копа horiz/dirIdx фиктивны (line=-999, курс любой — vehStep
+        // гоняет куда угодно): относительную скорость берём из ЖИВЫХ c.vx/c.vz (пишет
+        // vehStep/startPursuit); у кинематического трафика vx/vz нет или они нули — там
+        // полосовая формула работает как прежде
+        const _ovl=(c.vx||c.vz)?1:0;
+        const ovx=_ovl?c.vx:(c.horiz?(c.dirIdx>0?c.spd:-c.spd):0);
+        const ovz=_ovl?c.vz:(c.horiz?0:(c.dirIdx>0?c.spd:-c.spd));
+        const rel=(driving.vx-ovx)*nx+(driving.vz-ovz)*nz; // <0 — сближаются
         if(rel<-1.2&&(c.knockT||0)<=0){
           const mo=c.truck?1.4:(c.mission?1.6:1);          // массы близки — чтобы «отлетали» обе
           const J=-1.15*rel;                               // суперупругий аркадный импульс (энергию добавляем — это NFS)
@@ -1261,7 +1282,12 @@ function frame(){
   // — контакт не превращается в поток урона.
   if(!driving&&playerFallT<0&&!PHOTO.on&&!ENDCAM.on&&!STORY.dlgOn){
     for(const c of cars){
-      if(c.dead||c.player) continue;
+      if(c.dead||c.player) continue;
+      // Аудит-19: высота — игрок на джетпаке (выше крыши) машиной не сбивается: хитбокс
+      // был только по xz, машина под летающим игроком «сбивала» его. Верх: крыша грузовика
+      // 2.2 м + запас; низ: машина на эстакаде не достаёт до игрока под ней
+      const _dy19=ps.y-(c.g.position.y||0);
+      if(_dy19>2.5||_dy19<-0.4) continue;
       const s=Math.abs(c.spd||0); if(s<3) continue;
       if((c._pHitT||0)>now) continue;
       const dx=ps.x-c.g.position.x, dz=ps.z-c.g.position.z;
@@ -1648,7 +1674,12 @@ function frame(){
     if(officeHeli.shOn===undefined||_fl!==officeHeli.shOn){ officeHeli.shOn=_fl;
       officeHeli.g.traverse(o=>{ if(o.isMesh) o.castShadow=_fl; }); } }
   if(policeHeli) heliUpdate(dt,now);   // track / search / away — вертолёт теряет скрытого игрока и периодически улетает (07_police)
-  if(!policeHeli) heliSpotHide();   // вертолёт ушёл — луч и свет погасить
+  // Аудит-23: heliSpotHide вызывается ПОСЛЕ цикла фар трафика (он выше по кадру) —
+  // каждый кадровый вызов обнулял intensity второго прожектора (headLights[1]), который
+  // цикл фар только что поставил: ночью второй прожектор фар был погашен всегда.
+  // Вызов ОДИН раз на переход «был -> ушёл»: параметры вернулись, дальше цикл фар живёт.
+  if(!policeHeli&&_heliPrev) heliSpotHide();
+  _heliPrev=!!policeHeli;
   const hitPrev=hitFlash;
   hitFlash=CL(hitFlash-dt*3,0,1);
   shake=Math.max(0,shake-dt*2.2);
@@ -2085,7 +2116,12 @@ function drawMapDynamic(g,size,src,cxm,czm,mapR,labels){
       let hc;   // свой байк возвращается байком (аудит: restore всегда делал седан)
       if(d.home.car.bike){ hc=makeBike(HOME.gx,HOME.gz,Math.PI/2,3); }
       else{
-        makeMovingCar(); hc=cars[cars.length-1];   // makeMovingCar пушит в cars без return
+        // AUDIT-MP-21: идентичность своей тачки — раньше ЛЮБОЙ авто в домашнем гараже
+        // после Ctrl+L становилось СЛУЧАЙНЫМ трафиком (makeMovingCar: 22% truck/14% taxi):
+        // купе СТО за $6500 превращалось в случайную машину. Сейв теперь вёз sport/truck:
+        // купе воссоздаётся купе, крупная тачка — truck/van-семейством (остальное — как прежде).
+        if(d.home.car.sport) hc=makeCoupeCar();   // купе пушится в cars сам и регистрирует тег (carIdxRegister)
+        else{ makeMovingCar(d.home.car.truck?true:undefined); hc=cars[cars.length-1]; }   // makeMovingCar пушит в cars без return
         hc.player=true; hc.spd=0; hc.spd0=8;
         hc.g.position.set(HOME.gx,0,HOME.gz); hc.g.rotation.set(0,Math.PI/2,0); hc.yv=Math.PI/2;
         hc.horiz=false; hc.line=HOME.gx; hc.t=HOME.gz; hc.dirIdx=1; hc.lane=0;
@@ -2097,6 +2133,13 @@ function drawMapDynamic(g,size,src,cxm,czm,mapR,labels){
       hc.nitro=!!d.home.car.nitro;
       HOME.car=hc;
     }
+  }
+  // AUDIT-MP-21: вскрытые тайники — сейв вёз stash-массив 0/1; раньше открытость жила
+  // только в сессии, и после Ctrl+L тайники СНОВА давали деньги (мир при загрузке свежий:
+  // stashBuild пересоздаёт все ящики с opened=false). Визуал и счётчик восстанавливаются.
+  if(Array.isArray(d.stash)) for(let si=0;si<stashes.length&&si<d.stash.length;si++){
+    const stsh=stashes[si]; if(!d.stash[si]||stsh.opened) continue;
+    stsh.opened=true; STASH.got++; stsh.crate.visible=false; stsh.spr.visible=false;
   }
   playerState.x=d.x; playerState.y=d.y; playerState.z=d.z; playerState.yaw=d.yaw;
   if(typeof d.pitch==='number') playerState.pitch=CL(d.pitch,-1.42,1.35);   // №32: pitch едет в сейве — обзор возвращается сохранённым, а не дефолтом 0.16 (кламп как в mousemove)
