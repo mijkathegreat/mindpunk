@@ -425,6 +425,7 @@ function raceNear(x,z){ return Math.abs(x-RACE.start.x)<9&&Math.abs(z-RACE.start
 // the player's own car is never hidden (can race in any car)
 function raceHideCar(c){
   if(c===driving) return false;
+  if(c.cop) return false;   // аудит-17a: копов гонкой не прячем — невидимый коп, который стреляет из окна и таранит, несправедлив; гонка убирает обычный трафик, но не погоню и не кордоны
   if(c.parkedDyne) return false; // летящую паркованную не прячем — иначе она не приземлится (parkLand в её ветке)
   if(c===race.starter) return true;
   if(!raceActive()) return false;
@@ -628,6 +629,10 @@ function raceUpdate(dt,now){
   }
   race.t+=dt;
   if(race.t>150){ cancelRace('time expired — bet lost'); return; }
+  // аудит-17b: игрока больше нет в гоночной машине — слетел с байка (bikeEject гасит driving в null), умер,
+  // вышел: чекпоинты считаются по кузову race.pc, а игрок пешком — гонка не может продолжаться
+  // (до фикса висела до таймаута 150 с). Выход по E уже отсекается в 14_main; этот гейт ловит остальные способы.
+  if(driving!==race.pc){ cancelRace(race.pc&&race.pc.bike?'fell off the bike mid-race — bet lost':'left the car mid-race — bet lost'); return; }
   // ----- rival AI: brake before corner, straight 29 m/s, rubber band for tightness -----
   for(const r of race.rivals){
     if(r.cp>=4){ vehStep(r,dt,r.vf>5?-1:0,0,false); spinWheels(r,dt); continue; }
