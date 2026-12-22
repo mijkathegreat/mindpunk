@@ -3247,7 +3247,7 @@ function buildShelter(x,z,side){
 const facadeMats = facadeKinds.map(k=>{
   const tx=makeFacade(k);
   const glass = k.startsWith('glass');
-  const m=new THREE.MeshStandardMaterial({map:tx.map, emissiveMap:tx.emap, emissive:0xffffff, emissiveIntensity:0,
+  const m=new THREE.MeshStandardMaterial({map:tx.map, emissiveMap:tx.emap, emissive:0xffc27a, emissiveIntensity:0,   // FB92: тёплый тон — окно не выжженное белое (gate-обход ACES отдаёт сырой LINEAR)
     roughness:glass?0.25:0.92, metalness:glass?0.55:0.05,
     normalMap:tx.map.nrmTex, roughnessMap:tx.rough,
     normalScale:new THREE.Vector2(0.85,0.85)});   // V1: ниши окон/рельеф + глянцевые окёса;
@@ -3259,7 +3259,7 @@ const facadeMats = facadeKinds.map(k=>{
 // находится внутри здания (эмиссия гаснет в главном цикле).
 const officeShellTx=makeFacade('concrete');
 const officeShellMat=new THREE.MeshStandardMaterial({map:officeShellTx.map, emissiveMap:officeShellTx.emap,
-  emissive:0xffffff, emissiveIntensity:0, roughness:0.92, metalness:0.05,
+  emissive:0xffc27a, emissiveIntensity:0,   // FB92: тёплый тон — окно не выжженное белое (gate-обход ACES отдаёт сырой LINEAR) roughness:0.92, metalness:0.05,
   normalMap:officeShellTx.map.nrmTex, roughnessMap:officeShellTx.rough,
   normalScale:new THREE.Vector2(0.85,0.85)});   // волна 2: как facadeMats
 officeShellMat.userData.li=R(0.85,1.1);
