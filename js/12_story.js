@@ -619,7 +619,12 @@ function storyInteract(){   // E-цепочка: завязка и брифин�
   // бармен: завязка + очные брифинги глав (storyInteract стоит в цепочке раньше missionInteract)
   const atBar=!driving&&Math.abs(p.x-missionSpot.x)<2.6&&Math.abs(p.z-missionSpot.z)<2.8&&p.y<PLAT_H+2;
   if(atBar){
-    if(STORY.state==='off'&&!STORY.finished){ barmanTalk(BSCRIPT,null); return true; }
+    // аудит-10: ядерка (клавиша 6) гейтится только STORY.on — ДО начала сюжета (state 'off') её можно
+    // активировать свободно; если башня снесена, сюжет становится непроходимым: штурм/Микоши требуют
+    // целой башни, а финальная arasakaDetonate на трупе — no-op (10_demo_save). Бармен не начинает дело над руинами.
+    if(STORY.state==='off'&&!STORY.finished){
+      if(arasaka.dead||NARM.on){ showMsg('БАРМЕН: «ДЕЛО НЕ НАЧНЁТСЯ — АРАСАКА УЖЕ РУИНЫ»',3.5); return true; }
+      barmanTalk(BSCRIPT,null); return true; }
     if(STORY.state==='ch1b'){ barmanTalk(BSCRIPT2,'ch2'); return true; }
     if(STORY.state==='ch2b'){ barmanTalk(BSCRIPT3,'ch3'); return true; }
     if(STORY.state==='epilogue'){ barmanTalk(BSCRIPT4,'done'); return true; }   // финал: очно, не «смской»
