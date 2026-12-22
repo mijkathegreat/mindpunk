@@ -1123,7 +1123,11 @@ function frame(){
         if(o===c||o.dead||o===driving) continue;
         if(o.horiz!==c.horiz||o.dirIdx!==c.dirIdx) continue;   // живые поля — как прежний фильтр (line равна по ключу)
         const gap=(o.t-c.t)*c.dirIdx;
-        if(gap>0&&gap<c.L+6.5){ target=Math.min(target,o.spd*0.94); if(gap<c.L+1.2) target=0; }
+        // ФБ88 п.2 («кучкуются на окраинах»): зонд показал пары-очереди подходы к
+        // светофорам, кучек >2 нет — но очередь паровозика вставала ВПРИТЫК (мин. зазор
+        // L+1.2 ~5.5 м) и на пустых окраинных прямых читалась «кучкой». Разведены зазоры
+        // очереди: догон L+9, стоп L+2.4 (~6.7 м) — стоит трафик так же, выглядит очередью.
+        if(gap>0&&gap<c.L+9){ target=Math.min(target,o.spd*0.94); if(gap<c.L+2.4) target=0; }
       }
       // машина игрока — тоже препятствие (её lane/line устарели, берём живые координаты)
       if(driving&&!driving.dead&&driving!==c){
@@ -1295,7 +1299,10 @@ function frame(){
 
   // ----- pedestrians -----
   activePeds.length=0;
-  for(const p of peds){
+  // ПЕРФ-P2: выборочная обработка дальних невидимых педов в хвосте цикла; индексный цикл
+  // нужен, чтобы дать педу его индекс для фазы слайса. Счётчик кадров — _pcStamp: инкрементируется
+  // без условий ровно один раз за frame() (начало frame()), ДО этой петли.
+  for(let pi=0;pi<peds.length;pi++){ const p=peds[pi];
     if(p.dead){ setPedVisible(p,false); continue; }   // снесённый Адам: не ходит, не воскресает, убран из графа сцены
     if(p.down>0){
       p.down-=dt;
@@ -1520,8 +1527,19 @@ function frame(){
       if(p.g.visible) activePeds.push(p);
       continue;
     }
-    if(p.scare>0) p.scare-=dt;   // гудок: пед замирает на месте (без новых веток ИИ)
-    else p.s+=p.spd*dt;
+    // ПЕРФ-P2: слайс хвоста «обычный ходячий» — дальний НЕВИДИМЫЙ пед полностью обрабатывается
+    // один раз из 8 кадров. Порог — квадрат радиуса видимости pedVisible (строка 47 этого файла:
+    // sd2>=10000 — дальше видимость гарантированно выключена; порог не меньше 10000 = 100 м).
+    // p.px не определён (пед ещё ни разу не прошёл хвост) — НЕ слайсим, идём как раньше.
+    // Пед в слайсе не меняет позицию/видимость/тень; видимый пед не слайсится вовсе.
+    let fFar=false;
+    if(p.px!==undefined){
+      const fsx=p.px-ps.x, fsz=p.pz-ps.z, fd2=fsx*fsx+fsz*fsz;
+      if(fd2>=10000&&!p.g.visible){ fFar=true; if(((_pcStamp+pi)&7)!==0){ if(p.g.visible) activePeds.push(p); continue; } }
+    }
+    const dtEff=fFar?dt*8:dt;   // кадр слайса: продвижение маршрута и таймер гудка идут с dt*8 (наработка за 8 кадров та же)
+    if(p.scare>0) p.scare-=dtEff;   // гудок: пед замирает на месте (без новых веток ИИ)
+    else p.s+=p.spd*dtEff;
     pedPathTo(p,p.s);
     const pdx2=p.px-ps.x, pdz2=p.pz-ps.z, pd2=pdx2*pdx2+pdz2*pdz2;
     setPedVisible(p, pedVisP(p, p.px,p.pz,p.y||PLAT_H,pd2));
@@ -1807,7 +1825,7 @@ function frame(){
   // Света снова ВСЕГДА visible; intensity=0 не входит в ключ программы, но входит в
   // посимвольный цикл пикселя — цена постоянная и малая, вместо фризов. гейт lampAllLights
   // (режим L) выше по кадру НЕ тронут: он редкий и конфигурация кэшируется на первом проходе.
-  flushParkedMeshes();   // ФБ52b: пересборка парковки одного кадра — один раз перед рендером (см. 03)
+  flushParkedMeshes();
   renderFrame(glE);   // единый вывод кадра: ночью/в сумерках — со свечением (BLOOM), днём — напрямую
   if(!WARM.on){ const wk=performance.now()-now; fWkE=fWkE?fWkE*0.9+wk*0.1:wk; requestAnimationFrame(frame); }   // ФБ67: EMA работы кадра (CPU-bound гейт) + ФБ48-3: в прогреве кадрами рулит warmStep (двойной цикл запрещён)
 }
@@ -2261,6 +2279,8 @@ if (location.search.indexOf('pose')>=0){  player.g.visible=false;
       cam.position.copy(window.__poseCam.pos);
       cam.lookAt(window.__poseCam.tgt);
       cam.fov=window.__poseCam.fov||40; cam.updateProjectionMatrix();
+      cam.updateMatrixWorld();   // ?pose=1: матрица камеры пересобирается СРАЗУ — иначе tile и forward
+      // рендерили с matrixWorld, собранным разными звеньями кадра (разная рамка при одной pose, probe pair3)
       renderer.toneMappingExposure=1.15;
     }
     return _r(sc,cam);
