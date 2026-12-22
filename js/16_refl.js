@@ -11,7 +11,7 @@
 // до пасса A tile и до renderFrame forward. Вручную frame() не дёргается (инвариант 14_main:1812).
 // Меню: строка data-act="refl" (11_ui_input) + клавиша KeyY; сейв: поле refl (10) + pending
 // (14_main:2047, сейв применяется до загрузки 16) — потребление в конце этого файла.
-const REFL={level:0, active:false, cube:null, size:0, scene:null, faces:null, face:0,
+const REFL={level:0, active:false, cube:null, size:0, scene:null, faces:null, face:0, cullR:160, culls:[],
   px:1e9, pz:1e9, py:1e9, built:-1, written:new Map(), cones:null, lens:null, syncs:null, curSize:0};
 const REFL_NAMES=['НЕТ','НИЗК','СРЕД','МАКС'];
 const REFL_SIZE=[0,128,128,256];   // FB87n: НИЗК/СРЕД подняты до 128 — грань 64 px = текстель 1.4°, вывеска в 2-3 текстелях плавала ступеньками во все стороны при смещении probe; 128 вдвое мельче текстель, сабсет маленький — цена только fill
@@ -46,7 +46,7 @@ function reflBuild(lvl){
   for(let i=REFL.scene.children.length-1;i>=0;i--) REFL.scene.remove(REFL.scene.children[i]);
   reflMatClones.clear();
   REFL.curSize=REFL_SIZE[lvl];
-  REFL.cones=null; REFL.lens=null; REFL.syncs=[];
+  REFL.cones=null; REFL.lens=null; REFL.syncs=[]; REFL.culls=[];
   scene.traverse(o=>{
     if(o===skyMesh){ reflAdd(o,skyMat); return; }
     if(o===window.__stars){ reflAdd(o); return; }
@@ -62,7 +62,12 @@ function reflBuild(lvl){
     for(const m of (LAMPCONE.list||[])) REFL.cones.push(reflAdd(m));
   }
   if(lvl>=3){
-    for(const m of (window.__reflMax||[])) reflAdd(m);
+    for(const m of (window.__reflMax||[])){ const cc=reflAdd(m);
+      // FB93: запись отсечки — сфера чанка (геометрия мировая, mesh на нуле)
+      if(cc&&cc.geometry){ if(!cc.geometry.boundingSphere) cc.geometry.computeBoundingSphere();
+        const bs=cc.geometry.boundingSphere;
+        REFL.culls.push({o:cc, x:bs.center.x+cc.position.x, y:bs.center.y+cc.position.y,
+          z:bs.center.z+cc.position.z, r:bs.radius}); } }
     reflAdd(headGlowP); reflAdd(tailGlowP);   // общая геометрия Points — позиции фар синкаются сами
     // света для статичных чанков (standard-материалы без света = чёрные): клоны hemi/sun/moon
     const lh=hemi.clone(); REFL.scene.add(lh); REFL.syncs.push({a:lh, b:hemi});
@@ -173,6 +178,12 @@ function reflFrame(nightK){
   // как дрожание по вертикали). 6 Vector3.copy за кадр — копейки.
   reflPos.set(REFL.px,REFL.py,REFL.pz);
   if(REFL.faces) for(const c of REFL.faces) c.position.copy(reflPos);
+  // FB93: отсечка дальних чанков от probe (cullR, 0=выкл): запись только при смене видимости
+  if(REFL.culls.length&&REFL.cullR>0) for(const e of REFL.culls){
+    const dx=e.x-reflPos.x, dy=e.y-reflPos.y, dz=e.z-reflPos.z;
+    const vis=(Math.sqrt(dx*dx+dy*dy+dz*dz)-e.r)<REFL.cullR;
+    if(e.o.visible!==vis) e.o.visible=vis;
+  }
   // FB87l: синк анимируемых свойств клонов с оригиналами (окна домов/пульс неона/плафоны:
   // клон замораживал emissiveIntensity/color на момент строительства сабсета — днём в
   // отражении окна светились ночным значением).
