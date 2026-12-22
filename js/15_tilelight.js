@@ -19,7 +19,7 @@
 const TILE={on:false, uMode:{value:0}, uN:{value:0}, uMrt:{value:0}, TS:32, MAXL:24, NL:156,   // ФБ54s: 2D список слотов; ФБ60b: пул 128->156 (6 векторов uniform на источник; клейм по лимиту — в init); ФБ78-8c: MAXL 8->24 — тайл улицы пробивается лучом на многих глубинах (8+ фонарей дают gd~0), 8 слотов резали 33/68 ламп целиком; 24 = средняя заявка тайла (75к записей/3280 тайлов), цена шейдера по факту заполнения (break), память 315 КБ
             VIRT_LAMPS:190, VIRT_CARS:40,   // ФБ60/ФБ78-9-REVERT: ВСЕ фонари в радиусе 220 м / ВСЕ машины в радиусе 120 м — ЗАМЫСЕЛ tile-движка (фидбек юзера: «tile задумывался ради 190 фонарей и фар у каждой машины»); паритет 20/12 (ФБ78-9) откачен; guard пула NL
             RTa:null, RTn:null, fxRT:null, nrmMat:null, compScene:null, compCam:null, comp:null,
-            tiles:null, tileArr:null, tileCnt:null, hide:[], lights:[], tx:0, ty:0, w:0, h:0};
+            tiles:null, tileArr:null, tileCnt:null, hide:[], lights:[], blendPatched:[], tx:0, ty:0, w:0, h:0};   // ФБ93-33: [материал, исходный blending] прозрачных lit-материалов — blend-off в пасс A/B
 
 // ФБ85: смачиваемые диэлектрики — wet-флаг в alpha пасс A (полоса 0.25), sheen композита × AIRF.wet
 const TILE_WET=new Set([roadMat,walkMat,roofMat,paveIndMat,paveOldMat,paveEntMat,paveCoreMat,dachaWater]);   // FB92: водоём мокрый всегда (его roughness осциллит 13 сам); после честного uWB зеркало пруда в tile не пропадает   // FB87q: откат ФБ87o — трава/лесная подстилка вне мокрого глянца («трава как каток»)
@@ -60,11 +60,17 @@ function tileAttachMRT(){   // ПЕРФ-P4: attachment0 = текстура ал�
 function tilePatchMat(m,wet){
   if(m.userData.tilePatched) return;
   m.userData.tilePatched=true;
+  // ФБ93-33: записать прозрачный lit-материал в blend-off лист для пассов A/B — alpha
+  // фрагмента здесь служебный флаг (wet/gate/gloss), а не покрытие (вода/граффити)
+  if(m.transparent&&!m.userData.tileBlendRec){ m.userData.tileBlendRec=true; TILE.blendPatched.push([m,m.blending]); }
   tileGlsl3(m);   // ПЕРФ-P4
   // FB92: wet-флаг ПЕР-МАТЕРИАЛЬНЫЙ uniform uWB: кэш программ r128 не видит замыкание
   // onBeforeCompile — wetB в коде делил программу с wet=1 материалами (roadMat/walkMat),
   // и wet-бит запечён всем standard вне TILE_WET (терраса офиса = каток на кровле, fb92_rta)
-  m.onBeforeCompile=(sh)=>{
+  // ФБ93-36: цеплять предыдущий onBeforeCompile, а не перезаписывать (образец — tileAuxPatch):
+  // чужой шейдерный хук уцелеет; сейчас у std-материалов своих хуков нет, но патч не должен их стирать
+  const prev=m.onBeforeCompile;
+  m.onBeforeCompile=(sh)=>{ if(prev) prev(sh);
     sh.uniforms.uTileMode=TILE.uMode;
     sh.uniforms.uN=TILE.uN;   // FB87s: uN=1 в пасс B — ранний выход пер-пиксельной нормалью
     sh.uniforms.uRB={value:m.roughness};   // FB87t: базовая roughness для флага gloss
@@ -90,6 +96,14 @@ function tilePatchMat(m,wet){
   };
   m.needsUpdate=true;
 }
+// ФБ93-33: в пасс A/B прозрачные lit-материалы рисуются БЕЗ блендинга — alpha фрагмента
+// служебный флаг (wet*0.25+gate*0.5+gloss), а не покрытие: с блендингом вода реки (не в
+// TILE_WET, alpha ~0.05) теряла в 3-4 раза цвет против forward, граффити (yardGraffMat,
+// alphaTest, alpha ~0) исчезало вовсе (аудит-33). Восстановление после пассов: FX-пасс
+// (слой 1) и форвард рисуют со своим блендингом. r128: NoBlending => gl.disable(BLEND);
+// transparent НЕ трогаем — сортировка списков и ключи программ не меняются (урок ФБ53d).
+function tileBlendOff(){ const L=TILE.blendPatched; for(let i=0;i<L.length;i++) L[i][0].blending=THREE.NoBlending; }
+function tileBlendOn(){ const L=TILE.blendPatched; for(let i=0;i<L.length;i++) L[i][0].blending=L[i][1]; }
 // --- сбор на кадр: пул point/spot, lit-материалы (включая новые), hide-лист ---
 // ФБ54f: unlit (Basic) в пасс A отдаёт LINEAR-цвет и выходит ДО tonemapping/encoding — иначе RT
 // получал уже закодированное значение и композит кодировал его ВТОРАЖ (небо белесое);
@@ -98,7 +112,11 @@ function tilePatchBasic(m){
   if(m.userData.tilePatched) return;
   m.userData.tilePatched=true;
   tileGlsl3(m);   // ПЕРФ-P4
-  m.onBeforeCompile=(sh)=>{
+  // ФБ93-36: цеплять предыдущий onBeforeCompile, а не перезаписывать: rawColorMat (02_map)
+  // ставит свой (срезает sRGB-кодирование «сырого» неона/вывесок + customProgramCacheKey);
+  // патч tile тёр его — неон бледнел (аудит-36). Образец — tileAuxPatch.
+  const prev=m.onBeforeCompile;
+  m.onBeforeCompile=(sh)=>{ if(prev) prev(sh);
     sh.uniforms.uTileMode=TILE.uMode;
     sh.uniforms.uN=TILE.uN;   // FB87s
     sh.uniforms.uNoTM={value:(m.toneMapped===false?1:0)};   // ФБ90: флаг «без тонмаппинга» для alpha RTn
@@ -235,6 +253,7 @@ function tileEnsureRT(w,h){
 }
 // --- CPU-куллинг: сферы point/spot -> экранные тайлы (строки текстуры сверху вниз) ---
 const _tv=new THREE.Vector3(); const _tvw=new THREE.Vector3();   // ФБ54j: _tvw = мировая позиция источника
+const _tvA=new THREE.Vector3(); const _tvB=new THREE.Vector3();   // ФБ93-35: scratch сферы-ограничения конуса (ось к цели + центр в view)
 // ФБ54s: проекция сферы источника в экранные тайлы; null = целиком за near-плоскостью или
 // целиком вне кадра. Общая математика для куллинг-гейта пула (tileCollect) и записи тайлов (tileCull).
 function tileRect(L){
@@ -244,13 +263,36 @@ function tileRect(L){
   L.getWorldPosition(_tvw);
   L.__wx=_tvw.x; L.__wy=_tvw.y; L.__wz=_tvw.z;   // ФБ-r1-1: кэш мировых координат, plain numbers без аллокаций; dead copy(L.position) убран: r128 getWorldPosition перезаписывает цель через setFromMatrixPosition
   _tv.copy(_tvw).applyMatrix4(camera.matrixWorldInverse);
-  const rad=(L.distance>0?L.distance:20)*(L.isSpotLight?Math.sin((L.angle||0.5)*0.5)+0.3:1.0);
+  // ФБ93-35: сфера-ограничение КОНУСА спота — старая формула sin(θ/2)+0.3 (~0.55·distance
+  // по центру лампы) НЕДООХВАТЫВАЛА конус: композит светит весь конус в пределах distance
+  // (att по евклидовой дистанции + маска конуса), и луч машин обрезался дальше ~19 м.
+  // Светимая область = конус с осевым вылетом distance·cosθ и радиусом основания
+  // distance·sinθ; охватывающая сфера: центр на пол-оси по D, R=distance·√(cos²θ/4+sin²θ).
+  // Без валидной цели — сфера радиуса distance по лампе (tight apex-ограничение: att>0
+  // только в пределах distance). px/py/pz — центр сферы в view, cwx/cwy/cwz — в мире.
+  let px=_tv.x, py=_tv.y, pz=_tv.z, cwx=_tvw.x, cwy=_tvw.y, cwz=_tvw.z;
+  let rad=(L.distance>0?L.distance:20);
+  if(L.isSpotLight&&L.distance>0&&L.target){
+    const ang=Math.min(Math.max(L.angle||0.5,0.02),1.5);
+    const cosT=Math.cos(ang), sinT=Math.sin(ang);
+    L.target.getWorldPosition(_tvA);
+    _tvA.sub(_tvw);
+    if(_tvA.lengthSq()>1e-10){
+      const half=L.distance*cosT*0.5;
+      _tvA.normalize();
+      cwx+=_tvA.x*half; cwy+=_tvA.y*half; cwz+=_tvA.z*half;
+      _tvB.set(cwx,cwy,cwz).applyMatrix4(camera.matrixWorldInverse);
+      px=_tvB.x; py=_tvB.y; pz=_tvB.z;
+      rad=L.distance*Math.sqrt(cosT*cosT*0.25+sinT*sinT);
+    }
+  }
   L.__vz=_tv.z;   // ФБ78-8b: глубина источника — метрика приоритета слотов (tileCull)
-  if(_tv.z>rad-camera.near){ L.__rect=null; return null; }
-  const camD=_tvw.distanceTo(camera.position);
-  if(camD<rad || _tv.z>-rad){ if(!L.__rect) L.__rect=[0,0,0,0]; L.__rect[0]=0; L.__rect[1]=0; L.__rect[2]=tx-1; L.__rect[3]=ty-1; L.__full=1; return L.__rect; }   // ФБ78-8: камера внутри сферы — источник локален ВЕЗДЕ, приоритет 0
-  const iz=1/(-_tv.z);
-  const cx=(_tv.x*iz)*fx+w/2, cy=h/2-(_tv.y*iz)*fy;
+  if(pz>rad-camera.near){ L.__rect=null; return null; }
+  const cdx=camera.position.x-cwx, cdy=camera.position.y-cwy, cdz=camera.position.z-cwz;
+  const camD=Math.sqrt(cdx*cdx+cdy*cdy+cdz*cdz);
+  if(camD<rad || pz>-rad){ if(!L.__rect) L.__rect=[0,0,0,0]; L.__rect[0]=0; L.__rect[1]=0; L.__rect[2]=tx-1; L.__rect[3]=ty-1; L.__full=1; return L.__rect; }   // ФБ78-8: камера внутри сферы — источник локален ВЕЗДЕ, приоритет 0
+  const iz=1/(-pz);
+  const cx=(px*iz)*fx+w/2, cy=h/2-(py*iz)*fy;
   const rp=rad*iz*Math.min(fx,fy);
   const x0=Math.max(0,Math.floor((cx-rp)/TS)), x1=Math.min(tx-1,Math.floor((cx+rp)/TS));
   const y0=Math.max(0,Math.floor((cy-rp)/TS)), y1=Math.min(ty-1,Math.floor((cy+rp)/TS));
@@ -319,7 +361,24 @@ function tileVirtualLights(){
     _vcand.length=0; const cand=_vcand;   // ФБ-r1-2: модульный контейнер вместо new [] на кадр
     for(const c of cars){
       if(c.dead||raceHideCar(c)) continue;
-      if(c.showcar&&!(c.lightsOn!==false)) continue;
+      // ФБ93-35: F гасит фары угнанной машины — едущая гейтится по playerLightsOn (14_main
+      // headCand гейтит лишь showcar: угнанная трафик-машина в гейт виртуалок не попадала);
+      // плюс машины с явно выключенными фарами (lightsOn===false — showcar/брошенная после F)
+      if(c.lightsOn===false) continue;
+      if(c===driving&&!playerLightsOn) continue;
+      // ФБ93-35: НЕ давать виртуальный спот машине, у которой уже есть реальный headLight
+      // (два ближайших ночью + форс-машина при F): реальный спот попадает в пул тайлов
+      // (tileCollect), виртуальный сверху = ДВОЙНАЯ яркость (аудит-35). Проверка по
+      // позиции (userData.car у headLights устаревает между тиками и при force/aim).
+      let realHl=false;
+      for(let hi=0;hi<headLights.length;hi++){
+        const hl=headLights[hi];
+        if(hl.intensity>0.01){
+          const hdx=hl.position.x-c.g.position.x, hdz=hl.position.z-c.g.position.z;
+          if(hdx*hdx+hdz*hdz<9){ realHl=true; break; }
+        }
+      }
+      if(realHl) continue;
       const dx=c.g.position.x-playerState.x, dz=c.g.position.z-playerState.z;
       if(dx*dx+dz*dz<14400) cand.push([dx*dx+dz*dz,c]);   // ФБ60/ФБ78-9-REVERT: 120 м — «все фары» в радиусе (замысел tile)
     }
@@ -590,7 +649,12 @@ function tileBuildComp(){
         // 32.7 м) параллакс врал («крыша отражает мир, но очень странно»): probe плавно
         // уводится в cityEnv по МИРОВОЙ высоте пикселя — дорога/тротуар retain probe,
         // крыши получают sky-блик, как и forward (у roofMat envMap нет вовсе).
-        float wY=cameraPosition.y+(mat3(uCamWorld)*dv).y;
+        // ФБ93-38: cameraPosition ВСЕГДА НОЛЬ — композит рендерится камерой TILE.compCam
+        // (OrthographicCamera в начале координат, её никто не двигает), а r128 ставит
+        // cameraPosition из мировой позиции КАМЕРЫ РЕНДЕРА. Мировая высота пикселя =
+        // перенос камеры (uCamWorld[3].y) + повёрнутый луч: фейд probe-отражений по
+        // высоте работал от y=0 — крыши/наклон камеры отражали неверно (аудит-38).
+        float wY=uCamWorld[3].y+(mat3(uCamWorld)*dv).y;
         if(uReflK>0.0) envW=mix(envW, textureCube(tRefl, RwW).rgb, uReflK*(1.0-smoothstep(6.0,18.0,wY)));
         envW*=step(0.5,abs(N.y));   // FB87e: wet-env sheen только вверх лицом — вертикальные стены не зеркало города (фидбек «отражают даже стены»)   // FB87: probe реальной сцены вместо чистого неба ФБ87d: probe-куб БЕЗ flip — X-flip был конвенцией ручного куба cityEnv, WebGLCubeRenderTarget семплится напрямую (A/B fb87d_*: с flip отражения зеркалились)
         specW=envW*frW*uWet*uEnvWI;
@@ -687,6 +751,18 @@ function tileBuildFXAA(){
   g.setAttribute('uv',new THREE.BufferAttribute(new Float32Array([0,0, 2,0, 0,2]),2));
   const mesh=new THREE.Mesh(g,mat); mesh.frustumCulled=false;
   TILE.fxScene.add(mesh); TILE.fxCam; TILE.fxMat=mat; TILE.fxQuad=mesh;
+  // ФБ93-34: аддитивный блиц fxRT на экран для прямого режима (qLevel>=3/WebGL1/gOff —
+  // пост-цепи нет, mComp не выполняется; та же семантика c+=tFx, что у mComp в основном пути)
+  const bmat=new THREE.ShaderMaterial({uniforms:{tFx:{value:null}},
+    vertexShader:'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }',
+    fragmentShader:'uniform sampler2D tFx; varying vec2 vUv; void main(){ gl_FragColor=vec4(texture2D(tFx,vUv).rgb,1.0); }',
+    depthTest:false, depthWrite:false, transparent:true, blending:THREE.AdditiveBlending});
+  const bg2=new THREE.BufferGeometry();
+  bg2.setAttribute('position',new THREE.BufferAttribute(new Float32Array([-1,-1,0, 3,-1,0, -1,3,0]),3));
+  bg2.setAttribute('uv',new THREE.BufferAttribute(new Float32Array([0,0, 2,0, 0,2]),2));
+  const bm2=new THREE.Mesh(bg2,bmat); bm2.frustumCulled=false;
+  TILE.blitScene=new THREE.Scene(); TILE.blitCam=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+  TILE.blitScene.add(bm2); TILE.blitMat=bmat;
 }
 function tileEnsureFXAA(w,h){
   if(TILE.fxaaRT && TILE.fw===w && TILE.fh===h) return;
@@ -731,6 +807,8 @@ function tileFrame(nightK){
   // БЕЗ dup-пасса: прежний dup-рендер пасса A удалён (dup стоил ~4 мс/кадр, temp/fb89_dupcost).
   renderer.setRenderTarget(window.__warmRT||(window.__warmRT=new THREE.WebGLRenderTarget(4,4)));
   renderer.render(window.__warmScene||(window.__warmScene=new THREE.Scene()),camera);
+  // ФБ93-33: blend-off прозрачных lit-материалов на оба G-buffer пасса (MRT и двухпроходную ветку)
+  tileBlendOff();
   if(TILE_G3&&TILE.fboOK){   // ПЕРФ-P4: ОДИН проход сцены — альбедо в attachment0, нормали в attachment1, глубина общая.
     // небо/звёзды/светила остаются видимыми: их depthWrite=false (глубину не пишут), альбедо неба идёт в композит
     tileAuxPatch(); TILE.uMrt.value=1;
@@ -759,6 +837,7 @@ function tileFrame(nightK){
   TILE.uN.value=0; sun.castShadow=cs; skyMesh.visible=skyWas; if(stPts) stPts.visible=stWas;   // ФБ54s-4
   sunSprite.visible=smWasS; sunHalo.visible=smWasH; moonSprite.visible=smWasMs; moonHalo.visible=smWasMh;   // ФБ56b
   }   // ПЕРФ-P4: конец ветки двух проходов (WebGL1)
+  tileBlendOn();   // ФБ93-33: блендинг восстановлен — FX-пасс и форвард рисуют как прежде
   // пасс C: композит
   camera.updateMatrixWorld();                                    // ФБ54j: матрица камеры на момент копии
   camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
@@ -813,7 +892,21 @@ function tileFrame(nightK){
   if(k<=0.02&&!B.debugPass&&!grade){                       // низкое качество / WebGL1 / grade выкл — как прежде, прямо на экран
     u.uRes.value.set(w,h); u.uTilePx.value=TILE.TS*w/tw;   // ФБ66: экранное разрешение (композит не в compRT)
     renderer.setRenderTarget(null); renderer.setClearColor(cc,1);
-    renderer.render(TILE.compScene,TILE.compCam); return;
+    renderer.render(TILE.compScene,TILE.compCam);
+    // ФБ93-34: FX-пасс и в прямом режиме — слой 1 (прозрачные/аддитивные/Points/Sprite:
+    // дождь, брызги, маяки, СТОЛБ ЦЕЛИ) на qLevel>=3/WebGL1/gOff не рисовался вовсе
+    // (аудит-34). Семантика как в основном пути: FX в fxRT (глубина SHARED с пасс B —
+    // окклюзия), затем аддитивный блиц fxRT на экран (та же сумма c+=tFx, что у mComp).
+    renderer.setRenderTarget(TILE.fxRT);
+    renderer.setClearColor(0x000000,1); renderer.clearColor(); renderer.setClearColor(cc,1);
+    const wasAC2=renderer.autoClear; renderer.autoClear=false;
+    const camMask2=camera.layers.mask; camera.layers.set(1);
+    renderer.render(scene,camera);
+    camera.layers.mask=camMask2; renderer.autoClear=wasAC2;
+    TILE.blitMat.uniforms.tFx.value=TILE.fxRT.texture;
+    renderer.setRenderTarget(null);
+    renderer.autoClear=false; renderer.render(TILE.blitScene,TILE.blitCam); renderer.autoClear=wasAC2;
+    return;
   }
   B.act=true; bloomInit();
   renderer.getDrawingBufferSize(_dbSize);
