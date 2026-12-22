@@ -321,8 +321,8 @@ function bakeArasakaRuins(){
     g.applyMatrix4(_abM.compose(_abP.set(c.x,c.y,c.z),c.q,_abS.set(1,1,1))); geos.push(g); }
   for(const c of ARB.redChunks){ const g=new THREE.BoxGeometry(c.w,c.h,c.d).toNonIndexed();
     g.applyMatrix4(_abM.compose(_abP.set(c.x,c.y,c.z),c.q,_abS.set(1,1,1))); redGeos.push(g); }
-  const ruinM=addMerged(geos,arasakaMat,true);
-  const ruinR=addMerged(redGeos,arasakaRedMat,false);   // красные обломки продолжают светиться ночью
+  const ruinM=addMerged(geos,arasakaMat,true,false,true);   // ПЕРФ-P1: noStatic — результат присваивается
+  const ruinR=addMerged(redGeos,arasakaRedMat,false,false,true);   // ПЕРФ-P1: noStatic — результат присваивается   // красные обломки продолжают светиться ночью
   // руины ОБЯЗАНЫ быть в списках целей: иначе пули/лучи летели сквозь кучу обломков
   // «как её нет» (проба R6). Классификация — та же, что при загрузочном scene.traverse:
   // >1500v -> bigMeshes (фоллбэк-рейкаст, boundingBox считаем — загрузочный цикл уже прошёл),
