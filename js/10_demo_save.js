@@ -110,6 +110,7 @@ function arasakaDetonate(){
   // интерьер не должен оставить невидимые полы/лифт: пол пентхауса, пол Микоши и кабина AELEV снимаются
   { const fi=floorRects.indexOf(arasaka.roomFloor); if(fi>=0) floorRects.splice(fi,1); }
   { const fi=floorRects.indexOf(arasaka.miFloor); if(fi>=0) floorRects.splice(fi,1); }
+  { const fi=floorRects.indexOf(arasaka.crownFloor); if(fi>=0) floorRects.splice(fi,1); }   // АУДИТ-25a: крыша короны — невидимый пол над руинами после сноса башни
   AELEV.shutdown();
   stopRock();
   if(ADAM&&!ADAM.dead){   // телохранитель гибнет вместе с башней: hp=0 обходит броню, dead — не воскресает.
@@ -527,7 +528,9 @@ function updateRockets(dt){
       if(r.v.y<0 && p.y<=groundY(p.x,p.z,p.y+0.3)){ boom=true; break; }
       // прямое попадание в машину
       for(const c of cars){
-        if(c.dead||raceHideCar(c)) continue;
+        // Аудит-5: машина стрелка пропускается — ракета, запущенная за рулём,
+        // раньше сразу попадала в свою машину (дуло внутри корпуса) и убивала игрока
+        if(c.dead||raceHideCar(c)||c===driving) continue;
         const dx=c.g.position.x-p.x, dz=c.g.position.z-p.z, dy=0.8-p.y;
         if(dx*dx+dz*dz+dy*dy<3.2){ boom=true; break; }
       }
@@ -599,6 +602,102 @@ smallTargetsReady=true;
 const pedTargets=[];
 for(const m of bigMeshes) m.geometry.computeBoundingBox();
 const tmpV3=new THREE.Vector3();
+// ============================================================
+// AUDIT-MP-6 (mindpunk-аудит): разборка попаданий пули — хелперы.
+// 6A корень «пули проходят сквозь кузова (~40% засчитывается)»: пред-фильтр
+// bigMeshes сверял МИРОВОЙ луч с ЛОКАЛЬНЫМ боксом (geometry.boundingBox) —
+// у меша с трансформом (кузов машины в группе: ВСЕ кузова кита >1500 вершин,
+// probed AMODELS sedan 2016 / truck 2160 / suv 2763 — поэтому в bigMeshes)
+// бокс сидит у начала координат кита, мировой луч его почти не пересекал =
+// кузов для пули отсутствовал; засчитывались стёкла/оптика/колёса (smallTargets).
+// Идиома — из самого Mesh.raycast r128: луч переводится в локальное пространство
+// обратной матрицей; identity-матрица (мировые merged-статики — большинство
+// bigMeshes) проверяется напрямую: мировая плита==локальная.
+// 6B «из грузовика игрок расстреливает свою кабину (12 выстрелов -96%)»: пуля
+// игнорирует МАШИНУ, В КОТОРОЙ игрок едет (своя машина не цель own-выстрела).
+// 6C «пули пробивают крупные стены, если за ними есть цель»: bigMeshes раньше
+// raycastились только при ПОЛНОМ промахе small/ped-целей — пешеход за фасадом
+// умирал сквозь стену. Дешёвый сегмент-гейт (идиома биты/спецударов segBlocked
+// по коллайдерам, 2D+высота) решает, есть ли между выстрелом и целью стена;
+// точка рикошета ищет wallHit с far, обрезанным дистанцией цели.
+// Цена выстрела («сначала бокс каждой машины», идиома сетки видимых педов ФБ52b):
+// тела загрузочных машин лежат в c.hmB и берутся в луч ТОЛЬКО у машин, попавших
+// в дешёвую сферу вокруг кузова (~80 машин × ~20 флопс) — пул smallTargets не
+// раздувается; дальний/задний проход отсекается ранним отказом по входу бокса.
+// ============================================================
+const _bwInv=new THREE.Matrix4(), _bwRay=new THREE.Ray();
+function isDrivingMesh(o){ if(!driving||!driving.g) return false; let cur=o; while(cur){ if(cur===driving.g) return true; cur=cur.parent; } return false; }
+function bigBoxHit(m){   // бокс-тест в МИРОВЫХ координатах; точка пересечения (world) или null
+  const e=m.matrixWorld.elements;
+  if(e[0]===1&&e[5]===1&&e[10]===1&&e[12]===0&&e[13]===0&&e[14]===0&&e[15]===1)
+    return ray.ray.intersectBox(m.geometry.boundingBox,tmpV3);   // identity: локальная плита==мировая
+  _bwInv.copy(m.matrixWorld).invert();
+  _bwRay.copy(ray.ray).applyMatrix4(_bwInv);
+  const p=_bwRay.intersectBox(m.geometry.boundingBox,tmpV3);
+  return p?p.applyMatrix4(m.matrixWorld):null;   // точка возвращается в мировые координаты
+}
+function wallHit(){   // ближайшее пересечение bigMeshes (стены/merged-статика); едущая машина не «стена» своего выстрела (6B)
+  let best=null;
+  for(let i=0;i<bigMeshes.length;i++){
+    const m=bigMeshes[i];
+    const bb=m.geometry.boundingBox;
+    if(!bb) continue;
+    const pt=bigBoxHit(m);
+    if(pt===null) continue;
+    // цена выстрела: вход бокса ЗА дальностью луча или дальше уже найденного хита —
+    // треугольный скан чанков бесполезен (origin внутри бокса = луч заведомо пересекает — containsPoint запрещает отказ)
+    const dIn=ray.ray.origin.distanceTo(pt);
+    if(!bb.containsPoint(ray.ray.origin)){
+      if(dIn>ray.far) continue;
+      if(best&&dIn>best.distance) continue;
+    }
+    if(driving&&isDrivingMesh(m)) continue;   // кузов своей едущей машины — не цель own-пули (AUDIT-MP-6B)
+    const wh=ray.intersectObjects([m],true);
+    for(let j=0;j<wh.length;j++){ if(!best||wh[j].distance<best.distance) best=wh[j]; }
+  }
+  return best;
+}
+function filterShotHits(hits){   // единая разборка хитов (doShoot и дробовик): 6B своя машина + 6C стены
+  if(driving&&hits.length){ let k=0; while(k<hits.length&&isDrivingMesh(hits[k].object)) k++;
+    if(k>0) hits=k<hits.length?[hits[k]]:[]; }   // хиты отсортированы по дистанции — берём первое НЕ своё
+  if(hits.length){
+    const h0=hits[0];
+    // гейт только для хитов в педа/машину (стекло/тюрьма/пропсы — ПОВЕРХНОСТНЫЕ цели: конец сегмента
+    // на коллайдере у них норма); стена между — ищем точку рикошета обрезанным лучом
+    if((findTag(h0.object,'pedIdx')!==undefined||findTag(h0.object,'carIdx')!==undefined)
+       &&segBlocked(ray.ray.origin.x,ray.ray.origin.z,h0.point.x,h0.point.z,h0.point.y,false)){
+      const farSave=ray.far; ray.far=h0.distance;
+      const wm=wallHit();
+      ray.far=farSave;
+      if(wm) hits=[wm];   // стена ближе цели — пуля останавливается в ней (рикошет/искры по стене)
+    }
+  }
+  if(!hits.length){ const wm=wallHit(); if(wm) hits=[wm]; }   // промах/стена — как прежде, но боксы в мировом пространстве (6A)
+  return hits;
+}
+const _carCand=[];
+function carBodyCandidates(out){   // «сначала бокс каждой машины»: тела (hmB) лишь пойманных сферою машин
+  out.length=0;
+  const o=ray.ray.origin, dir=ray.ray.direction, far=ray.far;
+  for(let ci=0;ci<cars.length;ci++){
+    const cc=cars[ci], hm=cc.hmB;
+    if(!hm||!cc.g||cc===driving) continue;   // едущая машина — пуля проходит насквозь (AUDIT-MP-6B)
+    const p=cc.g.position;
+    const dx=p.x-o.x, dy=(p.y+0.9)-o.y, dz=p.z-o.z;
+    const rr=(cc.L||4.3)*0.5+0.9;
+    const tp=dx*dir.x+dy*dir.y+dz*dir.z;
+    if(tp<-rr||tp>far+rr) continue;   // позади луча или дальше дальности
+    const qx=dx-dir.x*tp, qy=dy-dir.y*tp, qz=dz-dir.z*tp;
+    if(qx*qx+qy*qy+qz*qz>rr*rr) continue;
+    for(let mi=0;mi<hm.length;mi++) out.push(hm[mi]);
+  }
+}
+for(let ci=0;ci<cars.length;ci++){   // hmB при загрузке: тела загрузочных машин (>1500v — именно body-меши кита)
+  const cc=cars[ci]; if(!cc.g) continue;
+  const hm=[];
+  cc.g.traverse(o=>{ if(o.isMesh&&!o.userData.noHit&&o.geometry.attributes.position.count>1500) hm.push(o); });
+  if(hm.length) cc.hmB=hm;   // послезагрузочные машины (carIdxRegister, js/03) кладут ВСЕ части в smallTargets — hmB им не нужен
+}
 let fireCd=0, shooting=false, actx=null;
 // ФБ14-12: при клике по ВИДИМОЙ подсказке — гасим её навсегда и поглощаем клик (без выстрела)
 addEventListener('mousedown',e=>{ if(casino.open||shop.open||BMAP.on) return; if(hintKey&&!hintOff){ hintOff=true; hintSync(); return; } if(e.button===0) shooting=true; if(e.button===2) zoomHold=true; });   // ПКМ — прицел снайперки (п.7)
@@ -1010,14 +1109,8 @@ function doShoot(){
   // (корень «педов и полицию нельзя застрелить» — регресс ФБ68).
   for(let pi=0;pi<pedTargets.length;pi++) pedTargets[pi].updateMatrixWorld(true);
   const pw=W.scope?14:7, carDmg=W.scope?40:(curWeapon===1?10:8);
-  let hits=ray.intersectObjects(smallTargets.concat(pedTargets),true);
-  if(!hits.length){
-    for(const m of bigMeshes){
-      if(ray.ray.intersectBox(m.geometry.boundingBox,tmpV3)===null) continue;
-      hits=ray.intersectObjects([m],true);
-      if(hits.length) break;
-    }
-  }
+  carBodyCandidates(_carCand);   // AUDIT-MP-6: сначала бокс каждой машины — тела пойманных едут в луч
+  let hits=filterShotHits(ray.intersectObjects(smallTargets.concat(_carCand,pedTargets),true));   // AUDIT-MP-6B/6C: своя машина + стены (пистолет/автомат/снайперка)
   let end=ray.ray.at(W.scope?300:45,_vEnd);
   if(hits.length){
     end=hits[0].point;
@@ -1042,7 +1135,7 @@ function doShoot(){
     }
     const carI=findTag(hits[0].object,'carIdx');
     if(carI!==undefined && cars[carI] && !cars[carI].dead){
-      cars[carI].spd=Math.max(2.5,cars[carI].spd*0.9);   // водитель-трафик дёргается
+      if(Math.abs(cars[carI].spd||0)>1) cars[carI].spd=Math.max(2.5,cars[carI].spd*0.9);   // водитель-трафик дёргается; AUDIT-MP-20: стоящей spd НЕ даём — шоу-кар/байк/своя с пулей в кузове не начнут давить прохожих на счёт игрока (пер-кадровый обход «cars hit peds» в 14_main гейтит |spd|>1, ветка c.player зовёт killPed — pedKills/деньги/звёзды играли на игрока)
       // ПУЛЯ ГРЫЗЁТ КУЗОВ (фидбек «поездил, вылез, пострелял — не могу добить»):
       // dmgCar раньше не звался вовсе — пожар/взрыв от стрельбы недостижимы.
       // Пистолет 8/пуля, автомат 10 (темп вдвое выше — dps выше).
@@ -1081,9 +1174,8 @@ function shootShotgun(W){
     ray.setFromCamera(aimV2,camera); ray.far=40; pedTargets.length=0;
     for(let pi=0;pi<_shP.length;pi++){ const p=_shP[pi]; if(!p.vis || p.down>0) continue;   // ФБ52b: тот же фильтр, что по всему пулу раньше — убитая предыдущей дробинной выпадает
       const dx=p.g.position.x-playerState.x, dz=p.g.position.z-playerState.z; if(dx*dx+dz*dz<1600) pedTargets.push(p.g); }
-    let hits=ray.intersectObjects(smallTargets.concat(pedTargets),true);
-    if(!hits.length){ for(const m of bigMeshes){ if(ray.ray.intersectBox(m.geometry.boundingBox,tmpV3)===null) continue;
-      hits=ray.intersectObjects([m],true); if(hits.length) break; } }
+    carBodyCandidates(_carCand);   // AUDIT-MP-6 (дробовик): сначала бокс каждой машины — тела пойманных едут в луч
+    let hits=filterShotHits(ray.intersectObjects(smallTargets.concat(_carCand,pedTargets),true));   // AUDIT-MP-6B/6C: своя машина + стены (дробовик)
     let end=ray.ray.at(26,_vEnd);
     if(hits.length){ end=hits[0].point; bulletImpact(hits[0],4,4); }
     if(k<4) addTracer(mp,end);
@@ -1110,7 +1202,7 @@ function bulletImpact(h,pw,carDmg){
   if(pedI!==undefined && peds[pedI] && peds[pedI].down<=0 && !riotBlock(peds[pedI],h.point.x,h.point.y,h.point.z)) killPed(peds[pedI],pw);   // ФБ21: щитриот держит фронтальную дробь
   const carI=findTag(h.object,'carIdx');
   if(carI!==undefined && cars[carI] && !cars[carI].dead){
-    cars[carI].spd=Math.max(2.5,cars[carI].spd*0.9);
+    if(Math.abs(cars[carI].spd||0)>1) cars[carI].spd=Math.max(2.5,cars[carI].spd*0.9);   // AUDIT-MP-20: стоящей spd НЕ даём (как в doShoot — шоу-кар/байк не давят прохожих на счёт игрока)
     dmgCar(cars[carI], carDmg, end.x-cars[carI].g.position.x, end.z-cars[carI].g.position.z);
     if(cars[carI].cop&&!STORY.on){ copCarHits++; wantedTimer=WANTED_HOLD; recomputeWanted(); }   // ФБ48-6: дробовик — тот же розыск
   }
@@ -1190,6 +1282,11 @@ const keys={};
 // ============================================================
 function saveGame(){
   if(arasaka.dead){ showMsg('СОХРАНЕНИЕ НЕДОСТУПНО ПОСЛЕ ВЗРЫВА',3); return; }
+  // аудит-11: гейты перенесены сюда из обработчика Ctrl+S (ниже по файлу) — меню SAVE (11_ui_input, menuAct)
+  // зовёт saveGame напрямую и их обходило: сейв посреди разговора при загрузке сворачивал диалог в
+  // родительское состояние, хвост сценария терялся (аудит-3). Теперь обе точки входа за одним гейтом.
+  if(STORY.dlgOn){ showMsg('СЮЖЕТ: СНАЧАЛА ЗАКОНЧИ РАЗГОВОР',2.5); return; }   // сейв посреди диалога: при загрузке диалог сворачивается в родительское состояние, хвост сценария теряется (аудит-3)
+  if(STORY.on&&(STORY.state==='boom'||STORY.state==='epilogue')){ showMsg('СЮЖЕТ: ДОЙДИ ДО БАРМЕНА — ВПЕРЕДИ ФИНАЛ И $5000',3.5); return; }   // загрузка boom/epilogue сворачивает в «finished»: финальный разговор пропал бы навсегда (аудит-3)
   let st=null;
   if(STORY.on){
     st={state:STORY.state,t:STORY.t,rate:STORY.rate,pass:!!STORY.pass,det:!!STORY.det,
@@ -1202,7 +1299,8 @@ function saveGame(){
     x:playerState.x,y:playerState.y,z:playerState.z,yaw:playerState.yaw,pitch:playerState.pitch,
     startT:startTime,rain:RAIN.on?1:0,story:st,refl:(window.REFL?window.REFL.level:0),   // ФБ87b: window-прокси — saveGame не зависит от порядка загрузки
     garage:{pinned:garage.pinned,paint:garage.paint,glow:garage.glow,nitro:!!garage.nitro,coupe:!!garage.coupe},
-    home:{owned:HOME.owned,car:(HOME.car&&!HOME.car.dead)?{paint:HOME.car.paintHex||0,glow:(HOME.car.glowIdx===undefined?-1:HOME.car.glowIdx),nitro:!!HOME.car.nitro,bike:!!HOME.car.bike}:null}};
+    stash:stashes.map(s=>s.opened?1:0),   // AUDIT-MP-21: вскрытые тайники — иначе после Ctrl+L они СНОВА дают деньги (открытость жила только в сессии; мир при загрузке свежий)
+    home:{owned:HOME.owned,car:(HOME.car&&!HOME.car.dead)?{paint:HOME.car.paintHex||0,glow:(HOME.car.glowIdx===undefined?-1:HOME.car.glowIdx),nitro:!!HOME.car.nitro,bike:!!HOME.car.bike,sport:!!HOME.car.sport,truck:!!HOME.car.truck}:null}};   // AUDIT-MP-21: sport/truck — идентичность своей тачки (иначе купе/грузовик из домашнего гаража возвращались СЛУЧАЙНЫМ трафиком)
   try{ localStorage.setItem('neongrid_save',JSON.stringify(d));
     showMsg('СОХРАНЕНО · ЗАГРУЗКА — CTRL+L',2.5); buySound();
   }catch(err){ showMsg('СОХРАНЕНИЕ НЕДОСТУПНО В ЭТОМ БРАУЗЕРЕ',3); }
@@ -1216,22 +1314,19 @@ function loadGame(){
 }
 
 addEventListener('keydown',e=>{ initAudio(); keys[e.code]=true;
-  if(e.ctrlKey&&e.code==='KeyS'){ e.preventDefault();
-    if(STORY.dlgOn){ showMsg('СЮЖЕТ: СНАЧАЛА ЗАКОНЧИ РАЗГОВОР',2.5); return; }   // сейв посреди диалога: при загрузке диалог сворачивается в родительское состояние, хвост сценария теряется (аудит-3)
-    if(STORY.on&&(STORY.state==='boom'||STORY.state==='epilogue')){ showMsg('СЮЖЕТ: ДОЙДИ ДО БАРМЕНА — ВПЕРЕДИ ФИНАЛ И $5000',3.5); return; }   // загрузка boom/epilogue сворачивает в «finished»: финальный разговор пропал бы навсегда (аудит-3)
-    saveGame(); return; }   // раньше браузерного «сохранить страницу»
+  if(e.ctrlKey&&e.code==='KeyS'){ e.preventDefault(); saveGame(); return; }   // раньше браузерного «сохранить страницу»; гейты диалога/boom теперь ВНУТРИ saveGame (аудит-11) — SAVE из меню зовёт ту же функцию
   if(e.ctrlKey&&e.code==='KeyL'){ e.preventDefault(); loadGame(); return; }   // и адресной строки
   if(MMENU.open){ if(e.code==='KeyQ'||e.code==='Escape'||e.code==='KeyM') menuClose(); return; }   // меню (11): только закрытие, остальное мимо
   if(STORY.dlgOn){ dlgKey(e); return; }   // диалог: E/стрелки листают реплики и выборы
   if(BMAP.on){ if(e.code==='KeyM'&&!e.repeat||e.code==='Escape') bmapToggle(); return; }   // карта открыта: только M/ESC
   if(e.code==='KeyM'&&!e.repeat&&!PHOTO.on) bmapToggle();   // большая карта почти на весь экран, мир на паузе; в фото-режиме не пускаем (аудит-2: M открывался поверх кадра)
-  if(e.code==='KeyR'&&!e.repeat) rainToggle();   // демо-дождь: игрок смотрит и решает
   if(e.code==='KeyH'&&!e.repeat&&driving&&driving.type!=='heli') hornSet(true);   // гудок: держи H
   if(mission.open){ missionKey(e); e.preventDefault(); return; }
   if(CRUN.open){ if(!e.repeat) crunKey(e); e.preventDefault(); return; }
   if(casino.open){ if(!e.repeat) casinoKey(e); e.preventDefault(); return; }
   if(shop.open){ if(!e.repeat) shopKey(e); e.preventDefault(); return; }
   if(sto.open){ if(!e.repeat) stoKey(e); e.preventDefault(); return; }
+  if(e.code==='KeyR'&&!e.repeat) rainToggle();   // демо-дождь: игрок смотрит и решает; AUDIT-MP-27: строка перенесена НИЖЕ панелей — раньше R срабатывал ДО stoKey: одна кнопка в открытом СТО чинила машину И включала дождь
   if(e.code==='F3'){ dbgOn=!dbgOn; dbgEl.style.display=dbgOn?'block':'none'; document.body.classList.toggle('dbg',dbgOn); e.preventDefault(); }   // body.dbg — надпись квеста уходит ниже блока отладки
   if(e.code.length===6 && e.code.slice(0,5)==='Digit'){ const dn=+e.code.slice(5);
     // 6 вне кабины лифта — чит-детонация Arasaka («маленькая ядерка»; позже станет
@@ -1265,6 +1360,11 @@ addEventListener('keydown',e=>{ initAudio(); keys[e.code]=true;
   if(e.code==='Space') e.preventDefault();
 });
 addEventListener('keyup',e=>{ keys[e.code]=false; if(e.code==='KeyH') hornSet(false); });
+// аудит-18: Alt+Tab / смена окна — keyup до страницы не доходит, удержанные клавиши залипают навсегда
+// (герой бежит в стену). blur сбрасывает весь набор клавиш; кнопки мыши (shooting/zoomHold — 09_player)
+// и гудок — то же залипание, сбрасываются заодно.
+addEventListener('blur',()=>{ for(const k in keys) keys[k]=false;
+  shooting=false; zoomHold=false; hornSet(false); });
 let locked=false;
 canvas.addEventListener('click',()=>{ initAudio();
   // гибрид (тач-монитор): после тача locked=true «виртуально», но настоящий
