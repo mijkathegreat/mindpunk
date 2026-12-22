@@ -1355,7 +1355,10 @@ addMerged(rampStripBucket, markYMat, false);   // жёлтые кромки ск
 // дорожное полотно восточной пустоши уходит под песок. Трафик на линиях 0..NB0,
 // так что по песку никто не «едет».
 (function(){
-  const X0=NB0*P+ROAD/2-7;   // 513 — западная кромка пустынной сети
+  const X0=(NB0+1)*P-7;   // ФБ88: 513 — западная кромка пустынной сети (коридор i=10). Прежняя
+  // формула NB0*P+ROAD/2-7 давала 468 — ось КОЛЬЦА: горизонтальные полосы песка встали на
+  // восточную половину коридора кольца на всех пересечениях («трава/песок поверх дороги на
+  // окраине»);комментарий 513 и был замыслом.
   const cov=[];
   const stripW=(x,z0,z1)=>cov.push(mkBox(14,0.06,z1-z0,x,0.03,(z0+z1)/2,1,1,false));     // вертикальное полотно
   const stripH=(z,x0,x1)=>cov.push(mkBox(x1-x0,0.06,14,(x0+x1)/2,0.03,z,1,1,false));     // горизонтальное
@@ -1502,7 +1505,7 @@ function rebuildLampMeshes(){
   for(const [buck,mat,sh,which] of [[lampPoleBucket,poleMat,true,0],[lampTrimBucket,lampTrimMat,false,1],[lampGlassBucket,lampGlassMat,false,2]]){
     const old=which===0?lampPoleMesh:(which===1?lampTrimMesh:lampGlassMesh);
     if(old){ scene.remove(old); old.geometry.dispose(); }
-    const m=addMerged(buck,mat,sh);
+    const m=addMerged(buck,mat,sh,false,true);   // ПЕРФ-P1: noStatic — результат присваивается (перестройка фонарей)
     if(which===0) lampPoleMesh=m; else if(which===1) lampTrimMesh=m; else lampGlassMesh=m;
   }
 }
@@ -1578,10 +1581,10 @@ function regenLamp(lp){
 const fallingTLs=[];
 function rebuildTLMeshes(){
   if(tlDarkMesh){ scene.remove(tlDarkMesh); tlDarkMesh.geometry.dispose(); }
-  tlDarkMesh=addMerged(tlDarkBucket,darkTLMat,true);
+  tlDarkMesh=addMerged(tlDarkBucket,darkTLMat,true,false,true);   // ПЕРФ-P1: noStatic — результат присваивается
   for(let k=0;k<6;k++){
     const old=tlLensMeshes[k]; if(old){ scene.remove(old); old.geometry.dispose(); }
-    const m=addMerged(tlLensBuckets[k],tlLensMats[k],false);
+    const m=addMerged(tlLensBuckets[k],tlLensMats[k],false,false,true);   // ПЕРФ-P1: noStatic — результат присваивается
     if(m){ m.visible=tlLensVis[k]; m.castShadow=false; }
     tlLensMeshes[k]=m;
   }
@@ -2262,9 +2265,9 @@ function updateSmoke(dt){
     const hw=yaw?1.03:2.25, hd=yaw?2.25:1.03;
     colliderRects.push({x0:hx-hw,z0:hz-hd,x1:hx+hw,z1:hz+hd,h:stack?1.70:(cab?1.45:0.95),_c3b:1});
   }
-  const mR=addMerged(rustB,huskRust,true);
+  const mR=addMerged(rustB,huskRust,true,false,true);   // ПЕРФ-P1: noStatic — результат присваивается
   if(mR)mR.userData.m3b='husk';
-  const mC=addMerged(charB,charredMat,true);
+  const mC=addMerged(charB,charredMat,true,false,true);   // ПЕРФ-P1: noStatic — результат присваивается
   if(mC)mC.userData.m3b='husk';
   // полускрытые шины в просеках
   for(const t of [[650.5,225.5],[651.0,241.0],[640.0,235.5],[660.5,236.0],[643.0,236.5]]){
