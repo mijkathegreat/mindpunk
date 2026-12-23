@@ -433,10 +433,11 @@ function updateRiverWater(now,glE){
   // амплитуда волн 0.08 не читается дальше ~300 м, а 882 вершины × setY+needsUpdate
   // платились каждый кадр у STARHAVEN (x~758) и на западной окраине (x<142)
   if(Math.abs(playerState.x-(RIVER_X0+RIVER_X1)*0.5)>300) return;
+  const A97=(window.__ULTRA&&window.__ULTRA.on&&window.__ULTRA.waves)?2.0:1.0;   // ФБ97: ULTRA.waves — амплитуда ×2
   for(let s=0;s<W.length;s++){
     const w=W[s], pos=w.geometry.attributes.position, bx=w.userData.bx, bz=w.userData.bz;
     for(let k=0;k<pos.count;k++)
-      pos.setY(k, RIVER_WY + Math.sin(bx[k]*0.31+now*0.0014)*0.082 + Math.sin(bz[k]*0.23-now*0.00097)*0.067);
+      pos.setY(k, RIVER_WY + (Math.sin(bx[k]*0.31+now*0.0014)*0.082 + Math.sin(bz[k]*0.23-now*0.00097)*0.067)*A97);
     pos.needsUpdate=true;
   }
   const m=W[0].material;
