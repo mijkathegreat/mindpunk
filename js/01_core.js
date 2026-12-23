@@ -53,7 +53,7 @@ const Q_STEPS = [1, 0.86, 0.74, 0.62, 0.5];
 // shadow на КАЖДОМ шаге лестницы (вместе с реаллокацией холста = каскад фризов на
 // первой ночи сессии); экономия остаётся через частоту перерисовки Q_SH_EVERY ниже.
 const Q_SHADOW  = [4096, 4096, 2048, 2048, 2048];  // размер карты теней на уровень качества; ФБ74: 4096 на двух верхних — texel орто ±95 м 9.3->4.6 см (фидбек «тени всё ещё более пиксельные»)
-const Q_SH_EVERY= [2,    2,    3,    3,    4];     // перерисовывать тени раз в N кадров
+const Q_SH_EVERY= [3,    3,    3,    3,    4];     // перерисовывать тени раз в N кадров (ФБ96-4: q0-q1 2->3 — треть shadow-перерисоков на CPU↔RAM)
 let qLevel=0, qHoldUntil=0, shEvery=Q_SH_EVERY[0], shadowTick=0, _setShadowQ=null, _setCloudQ=null;
 function applyQuality(){
   renderer.setPixelRatio(DPR_CAP*Q_STEPS[qLevel]); renderer.setSize(innerWidth,innerHeight);
