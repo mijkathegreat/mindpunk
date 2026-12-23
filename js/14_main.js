@@ -219,7 +219,7 @@ function frame(){
   for(const m of envMats) m.envMapIntensity=(0.22+day*0.62)*m.userData.envI*(1+0.5*AIRF.wet);   // дождь: мокрый асфальт, неон отражается
   scene.fog.color.copy(hor).multiplyScalar(0.55);
   if(lightsOn>0.05) scene.fog.color.lerp(_cFog, lightsOn*0.30);
-  scene.fog.density=0.0022-lightsOn*0.0007;   // ФБ12-4: ночь 0.0015 (было 0.0020) — неон/билборды с смотровой читаются; день 0.0022 без изменений
+  scene.fog.density=0.0014-lightsOn*0.0004;   // ФБ12-4: ночь (было 0.0015) — неон/билборды с смотровой читаются; ФБ95-5: база 0.0022->0.0014, ночь 0.0015->0.0010 — фидбек «туман подзаебал, убирает красоту игры»: на 300 м fg 0.35->0.13, на 500 м 0.70->0.30
   skyMesh.position.copy(camera.position);
 
   sun.intensity=SM(-0.06,0.25,sy)*1.3; sun.color.copy(suncol);
@@ -1106,6 +1106,9 @@ function frame(){
       }
     } else if(!c.player&&!c.mission&&!c.copPursuit){
       c.hitT=Math.max(0,(c.hitT||0)-dt);
+      // ФБ95-4: счётчик стояния — застрявшая вдали машина переезжает на другой маршрут
+      if(c.spd<0.5&&!c.turn&&(c.coastT||0)<=0&&(c.knockT||0)<=0) c._idleT=(c._idleT||0)+dt; else c._idleT=0;
+      if(c._idleT>14) trafficRelocate(c);
       if(c.turn){   // дуга поворота/разворота: позу и heading ведёт turnStep (03_cars)
         turnStep(c,dt);
         if(c.wob>0.012){ c.wobT+=dt; c.wob*=Math.exp(-3.6*dt); c.g.rotation.z=Math.sin(c.wobT*26)*c.wob; }
@@ -1558,12 +1561,16 @@ function frame(){
     // sd2>=10000 — дальше видимость гарантированно выключена; порог не меньше 10000 = 100 м).
     // p.px не определён (пед ещё ни разу не прошёл хвост) — НЕ слайсим, идём как раньше.
     // Пед в слайсе не меняет позицию/видимость/тень; видимый пед не слайсится вовсе.
-    let fFar=false;
-    if(p.px!==undefined){
+    let fDiv=1;
+    if(p.px!==undefined&&!p.g.visible){
       const fsx=p.px-ps.x, fsz=p.pz-ps.z, fd2=fsx*fsx+fsz*fsz;
-      if(fd2>=10000&&!p.g.visible){ fFar=true; if(((_pcStamp+pi)&7)!==0){ if(p.g.visible) activePeds.push(p); continue; } }
+      // ФБ96-1: лестница тика СКРЫТЫХ педов: <60 м full, 60-100 м 1/8, >100 м 1/16
+      // (старый слайс ПЕРФ-P2 дробил 1/8 только >100 м; скрытые 45-100 м тикали full
+      // при LOD-гейте видимости 45 м). Видимый пед не слайсится — гейт !p.g.visible выше.
+      fDiv = fd2<3600?1 : (fd2<10000?8:16);
+      if(fDiv>1 && ((_pcStamp+pi)%fDiv)!==0){ if(p.g.visible) activePeds.push(p); continue; }
     }
-    const dtEff=fFar?dt*8:dt;   // кадр слайса: продвижение маршрута и таймер гудка идут с dt*8 (наработка за 8 кадров та же)
+    const dtEff=fDiv>1?dt*fDiv:dt;   // кадр слайса: продвижение маршрута и таймер гудка идут с dt*8 (наработка за 8 кадров та же)
     if(p.scare>0) p.scare-=dtEff;   // гудок: пед замирает на месте (без новых веток ИИ)
     else p.s+=p.spd*dtEff;
     pedPathTo(p,p.s);
