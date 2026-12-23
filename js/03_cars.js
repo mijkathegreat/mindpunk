@@ -229,6 +229,30 @@ const NET_END=NB0*P;   // ФБ72-3: RING_TAIL(682) УДАЛЁН — асимме
 // кольца гнало краевой трафик в огрызок в полях, где его ждали развороты и очереди
 const laneMaxOf=(horiz,line)=> line>=NET_END-1 ? NET_END+7 : NET_END;   // ФБ72-3: плечи
 // симметричны — кольцо замкнуто, краевой трафик поворачивает на углу, а не разворачивается в огрызке
+// ФБ95-4: переезд застрявшего трафика на другой маршрут (фидбек «половина машины
+// застряла на самой западной дороге. Сделай им маршруты по городу»): кинематическая
+// полосовая модель умеет очереди и повороты на границах сети, но цепь машин может
+// замирать целиком (голова очереди стоит без видимого правила торможения — пробы
+// temp/fb95_diag3/4: red=0/brake=0, ahead ospd=0, 90+ с на одном месте). Стоячая
+// машина вдали от игрока (>120 м, счётчик в ветке трафика js/14) переезжает на
+// случайную полосу с t внутри маршрутной сети — кучи на окраинах не копятся.
+function trafficRelocate(c){
+  for(let i=0;i<8;i++){
+    const horiz=Math.random()<0.5;
+    const line=RI(0,NB0)*P;
+    const dirIdx=Math.random()<0.5?1:-1;
+    const lane=CH([1.9,3.9]);
+    const t=R(10,laneMaxOf(horiz,line)-10);
+    const dx=(horiz?t:line)-playerState.x, dz=(horiz?line:t)-playerState.z;
+    if(dx*dx+dz*dz<14400) continue;   // <120 м — не переезжаем (куча у игрока видна и читаема как пробка)
+    c.horiz=horiz; c.line=line; c.dirIdx=dirIdx; c.lane=lane; c.lane0=lane; c.t=t;
+    c.g.rotation.y=horiz?(dirIdx>0?0:Math.PI):(dirIdx>0?-Math.PI/2:Math.PI/2);
+    c.turn=null; c.wob=0; c.wobT=0; c.g.rotation.z=0;
+    c.spd=c.spd0; c.vx=0; c.vz=0; c.vf=c.spd; c._idleT=0;
+    return;
+  }
+  c._idleT=-1e9;   // 8 попыток не дали полосу дальше 120 м — больше не трогаем эту машину
+}
 function trafficTurn(c){
   const end=c.dirIdx>0? laneMaxOf(c.horiz,c.line):0;
   let cross=end;                       // поперечная линия = граница, к которой приехали
@@ -1253,6 +1277,7 @@ const showCar=(function(){
   // гейт эмиссии и хед-свечек — в цикле свечек js/14 (playerLightsOn в машине,
   // car.lightsOn на брошенной).
   c.lampMat=headMat2.clone();
+  c.lampMat.userData.tilePatched=false;   // ФБ95-6: клон копирует флаг, но не сам патч onBeforeCompile — наследованный tilePatched=true рисовал линзу фар ЧЁРНОЙ в tile-пассе (идиома 05:1158/04:4047); 15_tilelight перепатчит со следующего кадра
   g.traverse(o=>{ if(o.isMesh&&o.material===headMat2) o.material=c.lampMat; });
   return c;
 })();
@@ -1280,6 +1305,7 @@ function makeCoupeCar(){
   cars.push(c);
   carIdxRegister(c);   // купе СТО покупают/восстанавливают после загрузки
   c.lampMat=headMat2.clone();   // ФБ53f: как у шоукара — свой ламповый материал под гейт lightsOn
+  c.lampMat.userData.tilePatched=false;   // ФБ95-6: клон копирует флаг, но не сам патч onBeforeCompile — наследованный tilePatched=true рисовал линзу фар ЧЁРНОЙ в tile-пассе (идиома 05:1158/04:4047); 15_tilelight перепатчит со следующего кадра
   g.traverse(o=>{ if(o.isMesh&&o.material===headMat2) o.material=c.lampMat; });
   return c;
 }
