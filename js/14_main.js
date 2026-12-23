@@ -2106,6 +2106,7 @@ function drawMapDynamic(g,size,src,cxm,czm,mapR,labels){
   pedKills=d.pedKills||0; copKills=d.copKills||0; wantedTimer=d.wantedTimer||0;
   copCarHits=d.copCarHits||0;   // ФБ51C: розыск за обстрел коп-машины переживает Ctrl+S/Ctrl+L (замысел «как убийство копа» — тот через copKills грузился)
   window.__reflPending=(typeof d.refl==='number')?d.refl:-1;   // ФБ87: сейв применяется до загрузки 16_refl — уровень подождёт в __reflPending
+  window.__ultraPending=(typeof d.ultra==='number')?d.ultra:-1;   // ФБ97: ULTRA из сейва подождёт в __ultraPending (потребляет 16_refl)
   (d.owned||[]).forEach((o,i)=>{ if(WEAPONS[i]) WEAPONS[i].owned=!!o; });
   if(typeof d.grenades==='number') WEAPONS[6].ammo=d.grenades;   // счётчик гранат — в сейве (п.7)
   selectWeapon(WEAPONS[d.curWeapon]&&WEAPONS[d.curWeapon].owned?d.curWeapon:0);
