@@ -345,10 +345,10 @@ function airFrame(dt,now,t,day,glE){
   AIRF.sand+=(tgt-AIRF.sand)*Math.min(1,dt*(tgt>AIRF.sand?0.5:0.35));
   // туман
   const fog=scene.fog;
-  if(AIRF.k>0.01){ fog.color.lerp(_cAir, AIRF.k*(0.35+0.45*day)); fog.density+=AIRF.k*0.0075; }
+  if(AIRF.k>0.01){ fog.color.lerp(_cAir, AIRF.k*(0.35+0.45*day)); fog.density+=AIRF.k*0.005; }   // ФБ95-5: было 0.0075
   if(AIRF.sand>0.01){ const s=AIRF.sand;
     _cTmp.copy(_cSandD).lerp(_cSandN,1-day); fog.color.lerp(_cTmp,s*0.92);
-    fog.density=Math.max(fog.density,0.0035)+s*0.006;   // фикс 4/5: вклад дыма 0.013->0.006
+    fog.density=Math.max(fog.density,0.0025)+s*0.004;   // ФБ95-5: было max 0.0035 + s*0.006   // фикс 4/5: вклад дыма 0.013->0.006
     hemi.color.lerp(_cSandD,s*0.6);
     sunSprite.material.opacity*=(1-s*0.85); sunHalo.material.opacity*=(1-s); }
   // ЛЕС (шаг 4a): свой туман и приглушённый свет по зоне игрока (лесной квадрат i,j 9..12,
@@ -359,7 +359,7 @@ function airFrame(dt,now,t,day,glE){
   AIRF.forest+=(inF-AIRF.forest)*Math.min(1,dt*0.8);
   if(AIRF.forest>0.01){ const f=AIRF.forest;
     fog.color.lerp(_cForest,f*0.55);
-    fog.density+=f*0.0095;                       // заметно гуще: база 0.0022-0.0037 -> ~0.012
+    fog.density+=f*0.006;   // ФБ95-5: было 0.0095 (лес заметно гуще базы)                       // заметно гуще: база 0.0022-0.0037 -> ~0.012
     hemi.intensity*=(1-f*0.40); sun.intensity*=(1-f*0.32);
     sunSprite.material.opacity*=(1-f*0.45); sunHalo.material.opacity*=(1-f*0.45); }
   skyMat.uniforms.sandAmt.value=AIRF.sand;
