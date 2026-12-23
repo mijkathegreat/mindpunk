@@ -77,10 +77,11 @@ function tilePatchMat(m,wet){
     sh.uniforms.uWB={value:wet?1:0};   // FB92: wet-флаг в alpha (полоса 0.25) — uniform, не замыкание
     sh.uniforms.uMrt=TILE.uMrt;   // ПЕРФ-P4: 1 = объединённый проход (нормаль — вторым выходом)
     sh.uniforms.uNoTM={value:(m.toneMapped===false?1:0)};   // ФБ90: флаг «без тонмаппинга» для alpha RTn
+    sh.uniforms.uFogOff={value:(m.fog===false?1:0)};   // ФБ98-3: fog:false -> вторая полоса alpha RTn (noTM+2*fogOff), композит гасит туман на таких пикселях (паритет с форвардом)
     // ФБ88: строкой выше код-жертва комментария ФБ87s — uRB не попадал в sh.uniforms и
     // GL держал 0: gloss металлов = metalness вместо metalness*(1-roughness) (кузова
     // зеркальнее замысла). Перенос восстановлен.
-    sh.fragmentShader='uniform float uTileMode; uniform float uN; uniform float uRB; uniform float uNoTM; uniform float uWB; uniform float uMrt;\n'+(TILE_G3?TILE_SHIM:'')+sh.fragmentShader.replace(
+    sh.fragmentShader='uniform float uTileMode; uniform float uN; uniform float uRB; uniform float uNoTM; uniform float uFogOff; uniform float uWB; uniform float uMrt;\n'+(TILE_G3?TILE_SHIM:'')+sh.fragmentShader.replace(
       '#include <emissivemap_fragment>',
       '#include <emissivemap_fragment>\n'+
       // ФБ61: alpha = gate эмиссии (hard step вместо partial clamp — partial смешался бы с gloss)
@@ -89,10 +90,10 @@ function tilePatchMat(m,wet){
       '  if(uTileMode>0.5){ float maxE=max(max(totalEmissiveRadiance.r,totalEmissiveRadiance.g),totalEmissiveRadiance.b);'+
       ' float gLoss=clamp(metalness*(1.0-uRB),0.0,1.0)*0.12;'+   // FB87t: uRB = базовая roughness материала (не пер-пиксельная после roughnessmap_fragment: texels grassRgh давали траве env-спекуляр = «каток» в tile при матовом forward)
       ' vec4 tAlb=vec4(diffuseColor.rgb+totalEmissiveRadiance, uWB*0.25+step(0.333,maxE)*0.5+gLoss);'+   // ПЕРФ-P4: в объединённом проходе нормаль — вторым выходом (normal уже с normalMap), alpha = флаг ФБ90
-      ' if(uMrt>0.5) gNrm=vec4(normal*0.5+0.5,uNoTM); gl_FragColor=tAlb; return; }');    // FB87s: пасс B (uN=1) выходит НОРМАЛЬЮ после normal_fragment_map: пер-пиксельная,
+      ' if(uMrt>0.5) gNrm=vec4(normal*0.5+0.5,uNoTM+2.0*uFogOff); gl_FragColor=tAlb; return; }');    // FB87s: пасс B (uN=1) выходит НОРМАЛЬЮ после normal_fragment_map: пер-пиксельная,
     // с normalMap материала (асфальт в tile перестаёт быть плоской геометрией); до лайтинга — дёшево.
     sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_maps>',
-      '#include <normal_fragment_maps>\nif(uN>0.5){ gl_FragColor=vec4(normal*0.5+0.5,uNoTM); return; }');   // ФБ90: alpha = флаг toneMapped:false
+      '#include <normal_fragment_maps>\nif(uN>0.5){ gl_FragColor=vec4(normal*0.5+0.5,uNoTM+2.0*uFogOff); return; }');   // ФБ90: alpha = флаг toneMapped:false + ФБ98-3 вторая полоса fogOff
   };
   m.needsUpdate=true;
 }
@@ -103,6 +104,16 @@ function tilePatchMat(m,wet){
 // (слой 1) и форвард рисуют со своим блендингом. r128: NoBlending => gl.disable(BLEND);
 // transparent НЕ трогаем — сортировка списков и ключи программ не меняются (урок ФБ53d).
 function tileBlendOff(){ const L=TILE.blendPatched; for(let i=0;i<L.length;i++) L[i][0].blending=THREE.NoBlending; }
+// ФБ99: свип блендинга normal-blend FX-материалов на время fxN-пасса: CustomBlending(premult
+// onto transparent black) пишет rgb*a + coverage a; после пасса — оригинальный блендинг
+// (форвард и fxRT рисуют как авторено)
+function tileFxOverSwap(v){ const L=TILE.overMats||[]; for(let i=0;i<L.length;i++){ const m=L[i];
+  if(v){ m.userData._fbBlend=[m.blending,m.blendSrc,m.blendDst,m.blendSrcAlpha,m.blendDstAlpha];
+    m.blending=THREE.CustomBlending; m.blendEquation=THREE.AddEquation;
+    m.blendSrc=THREE.SrcAlphaFactor; m.blendDst=THREE.OneMinusSrcAlphaFactor;
+    m.blendSrcAlpha=THREE.OneFactor; m.blendDstAlpha=THREE.OneMinusSrcAlphaFactor; }
+  else if(m.userData._fbBlend){ const b=m.userData._fbBlend;
+    m.blending=b[0]; m.blendSrc=b[1]; m.blendDst=b[2]; m.blendSrcAlpha=b[3]; m.blendDstAlpha=b[4]; } } }
 function tileBlendOn(){ const L=TILE.blendPatched; for(let i=0;i<L.length;i++) L[i][0].blending=L[i][1]; }
 // --- сбор на кадр: пул point/spot, lit-материалы (включая новые), hide-лист ---
 // ФБ54f: unlit (Basic) в пасс A отдаёт LINEAR-цвет и выходит ДО tonemapping/encoding — иначе RT
@@ -120,14 +131,15 @@ function tilePatchBasic(m){
     sh.uniforms.uTileMode=TILE.uMode;
     sh.uniforms.uN=TILE.uN;   // FB87s
     sh.uniforms.uNoTM={value:(m.toneMapped===false?1:0)};   // ФБ90: флаг «без тонмаппинга» для alpha RTn
+    sh.uniforms.uFogOff={value:(m.fog===false?1:0)};   // ФБ98-3: вторая полоса alpha RTn (см. tilePatchMat)
     sh.uniforms.uMrt=TILE.uMrt;   // ПЕРФ-P4
     // FB87s: basic без normal-chunks: плоская view-нормаль через varying (как давал override)
     sh.vertexShader='varying vec3 vNrm;\n'+sh.vertexShader.replace(
       '#include <begin_vertex>',
       '#include <begin_vertex>\nvNrm=normalize(mat3(viewMatrix)*normal);');
-    sh.fragmentShader='uniform float uN; uniform float uNoTM; uniform float uMrt; varying vec3 vNrm;\n'+(TILE_G3?TILE_SHIM:'')+sh.fragmentShader.replace(
+    sh.fragmentShader='uniform float uN; uniform float uNoTM; uniform float uFogOff; uniform float uMrt; varying vec3 vNrm;\n'+(TILE_G3?TILE_SHIM:'')+sh.fragmentShader.replace(
       'void main() {',
-      'void main() {\nif(uN>0.5){ gl_FragColor=vec4(vNrm*0.5+0.5,uNoTM); return; }');   // ФБ90: alpha = флаг toneMapped:false
+      'void main() {\nif(uN>0.5){ gl_FragColor=vec4(vNrm*0.5+0.5,uNoTM+2.0*uFogOff); return; }');   // ФБ90: alpha = флаг toneMapped:false + ФБ98-3 вторая полоса fogOff
     sh.fragmentShader=sh.fragmentShader.replace(
       '#include <tonemapping_fragment>',
       'if(uTileMode>0.5){ vec4 tAlb=gl_FragColor; if(uMrt>0.5) gNrm=vec4(vNrm*0.5+0.5,uNoTM); gl_FragColor=tAlb; return; }\n#include <tonemapping_fragment>');   // ПЕРФ-P4: два выхода в объединённом проходе
@@ -180,14 +192,15 @@ function tileCollect(){
       else if(std) kind=3;
       else if(m.isMeshBasicMaterial) kind=4;
       else kind=0;
-      rec={kind:kind,wet:false};
+      rec={kind:kind,wet:false,over:(kind===1&&m.blending===THREE.NormalBlending)};
       tileMatCache.set(m,rec);
-      if(kind===1||kind===2){ if(!o.userData.__tl){ o.userData.__tl=1; o.layers.set(kind); } return; }
+      if(rec.over) (TILE.overMats||(TILE.overMats=[])).push(m);   // ФБ99: свип блендинга для fxN-пасса
+      if(kind===1||kind===2){ if(!o.userData.__tl){ o.userData.__tl=1; o.layers.set(rec.over?3:kind); } return; }
       if(kind===3){ rec.wet=tileWetFlag(m); tilePatchMat(m,rec.wet); return; }
       if(kind===4){ tilePatchBasic(m); return; }
       return;
     }
-    if(rec.kind===1||rec.kind===2){ if(!o.userData.__tl){ o.userData.__tl=1; o.layers.set(rec.kind); } return; }
+    if(rec.kind===1||rec.kind===2){ if(!o.userData.__tl){ o.userData.__tl=1; o.layers.set(rec.over?3:rec.kind); } return; }   // ФБ99: normal-blend на layer 3
     if(rec.kind===3){ if(!m.userData.tilePatched) tilePatchMat(m,rec.wet); return; }   // внешний сброс tilePatched (js/02_map.js) учтён — следующий кадр перепатчит
     if(rec.kind===4){ if(!m.userData.tilePatched) tilePatchBasic(m); return; }
   };
@@ -221,6 +234,7 @@ function tileEnsureRT(w,h){
   if(TILE.RTa&&TILE.w===w&&TILE.h===h) return;
   TILE.w=w; TILE.h=h;
   // ФБ59: fxRT отделяем ДО dispose — r128-Dispose RT убивает ЕЁ depthTexture (а он SHARED с RTn)
+  if(TILE.fxNRT){ TILE.fxNRT.depthTexture=null; TILE.fxNRT.dispose(); }   // ФБ99: то же правило для fxNRT
   if(TILE.fxRT){ TILE.fxRT.depthTexture=null; TILE.fxRT.dispose(); }
   if(TILE.RTa) TILE.RTa.dispose(); if(TILE.RTn) TILE.RTn.dispose();
   if(TILE.tiles) TILE.tiles.dispose();
@@ -235,6 +249,12 @@ function tileEnsureRT(w,h){
   TILE.fxRT=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,format:THREE.RGBAFormat});
   TILE.fxRT.texture.encoding=THREE.sRGBEncoding;
   TILE.fxRT.depthTexture=TILE.RTn.depthTexture;
+  // ФБ99: fxNRT — over-пасс normal-blend FX (layer 3): тот же размер/depth/encoding что fxRT,
+  // но clear ПРОЗРАЧНЫЙ (alpha 0): CustomBlending пишет premult rgb + coverage в alpha,
+  // mComp сводит как over (c*(1-a)+rgb) — аддитив mComp клипал normal-blend FX на светлом фоне
+  TILE.fxNRT=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,format:THREE.RGBAFormat});
+  TILE.fxNRT.texture.encoding=THREE.sRGBEncoding;
+  TILE.fxNRT.depthTexture=TILE.RTn.depthTexture;
   tileAttachMRT();   // ПЕРФ-P4
   // ФБ66: compRT — композит в РАЗРЕШЕНИИ G-buffer: всё, что композит сэмплит (альбедо/нормали/
   // глубина), уже (w,h)=G-buffer; полный разрешающий фрагмент-пасс на 4K был главным добавочным
@@ -305,6 +325,8 @@ function tileRect(L){
 // сферы — бюджет тратится шире. Виртуальные источники живут ТОЛЬКО в пуле композита: в scene
 // их нет — форвард их не видит, перекомпиляций шейдеров нет.
 const TILE_LAMP_COL=new THREE.Color(0xffd9a0); const TILE_HEAD_COL=new THREE.Color(0xfff0d2);
+const TILE_OFF_COL=new THREE.Color(0xffe2b0);   // ФБ99-4: офисный свет этажей (тот же тон, что планки js/02)
+const TILE_OFF_OX=[228,240];   // ФБ99-4: константа — for..of не аллоцирует массив на кадр (урок ФБ-r1-2)
 // ФБ-r1-2: пул шеллов виртуальных источников — шелл создаётся ОДИН раз по требованию, пул растёт и не
 // сжимается, максимум VIRT_LAMPS+VIRT_CARS=230; поля мутируются на месте каждый кадр; счётчик _virtN
 // сбрасывается на входе tileVirtualLights. Заменяет фабрику tileVirt: она аллоцировала new Vector3 и
@@ -398,6 +420,21 @@ function tileVirtualLights(){
       s.color=TILE_HEAD_COL;
       s.intensity=glE*3.3; s.distance=34; s.decay=1.4; s.angle=0.5; s.penumbra=0.55;
       s.tgtV.set(c.g.position.x+fx*(hl+26),0.15,c.g.position.z+fz*(hl+26));
+      TILE.lights.push(s);
+    }
+  }
+  // ФБ99-4: офисный свет — настоящие источники в пуле композита: по две point-light на этаж
+  // под подвесным потолком (x=228/240, z=234 — центр комнаты 28x24). Стабильны день+ночь
+  // (без гейта glE); forward шеллы не видят — цена кадра форварда не меняется
+  for(let i=0;i<OFFICE_FLOORS;i++){
+    const CY=(i===0?PLAT_H:OFFICE_LVL[i]+0.15)+2.85;
+    for(const ox of TILE_OFF_OX){
+      if(TILE.lights.length>=TILE.NL) break;
+      const s=tileVirtGet();
+      s.isPointLight=true; s.isSpotLight=false;
+      s.position.set(ox,CY-0.45,234);
+      s.color=TILE_OFF_COL;
+      s.intensity=0.75; s.distance=22; s.decay=1.3; s.angle=0; s.penumbra=0;
       TILE.lights.push(s);
     }
   }
@@ -540,7 +577,9 @@ function tileBuildComp(){
       if(vz>=uFar*0.999 && skyS>=0.999){ gl_FragColor=vec4(alb.rgb,1.0); return; }
       vec4 tnN=texture2D(tNrm, vUv);
       vec3 N=normalize(tnN.xyz*2.0-1.0);
-      float noTM=tnN.w;   // ФБ90: alpha RTn = флаг toneMapped:false (пасс B пишет uNoTM)
+      float ntW=tnN.w;   // ФБ90: alpha RTn = флаг toneMapped:false (пасс B пишет uNoTM) + ФБ98-3 вторая полоса fog:false
+      float noTM=step(0.5,ntW)*step(ntW,1.5);
+      float fogOff=step(1.5,ntW);   // ФБ98-3: сырой неон (fog:false) НЕ туманится в композите — как в форварде
       vec3 base=alb.rgb;
       // позиция пикселя в view-space (луч из камеры) — ФБ54d: поднята до теней (тени используют dv)
       vec3 dv=vec3((vUv.x*2.0-1.0)*uTanHalf.x*vz, (vUv.y*2.0-1.0)*uTanHalf.y*vz, -vz);
@@ -668,7 +707,11 @@ function tileBuildComp(){
         // перенос камеры (uCamWorld[3].y) + повёрнутый луч: фейд probe-отражений по
         // высоте работал от y=0 — крыши/наклон камеры отражали неверно (аудит-38).
         float wY=uCamWorld[3].y+(mat3(uCamWorld)*dv).y;
-        if(uReflK>0.0) envW=mix(envW, textureCube(tRefl, RwW).rgb, uReflK*(1.0-smoothstep(6.0,18.0,wY)));
+        vec3 rc97=textureCube(tRefl, RwW).rgb;   // ФБ98-4: probe-куб хранит LINEAR HDR (клоны toneMapped=false) — неон в отражениях был насыщеннее главной сцены, где его гасит ACES
+        float rl97=dot(rc97,vec3(0.299,0.587,0.114));
+        rc97=mix(vec3(rl97),rc97,0.72);   // десатурация к приемлемому уровню
+        rc97=min(rc97,vec3(3.0));   // кламп HDR-пиков
+        if(uReflK>0.0) envW=mix(envW, rc97, uReflK*(1.0-smoothstep(6.0,18.0,wY)));
         envW*=step(0.5,abs(N.y));   // FB87e: wet-env sheen только вверх лицом — вертикальные стены не зеркало города (фидбек «отражают даже стены»)   // FB87: probe реальной сцены вместо чистого неба ФБ87d: probe-куб БЕЗ flip — X-flip был конвенцией ручного куба cityEnv, WebGLCubeRenderTarget семплится напрямую (A/B fb87d_*: с flip отражения зеркалились)
         specW=envW*frW*wK*uEnvWI;   // ФБ95-7: wK вместо uWet (вода всегда)
         specW+=uSunCol*uSunI*sunSh*pow(max(dot(RfW,uSunDirV),0.0),40.0)*frW*wK*0.55;   // FB85-TUNE: 1.2 -> 0.55; ФБ95-7: wK
@@ -731,24 +774,24 @@ function tileBuildComp(){
             vec2 uv2=ss97+dirv*(1.0+float(i)*0.14);
             if(uv2.x>=0.0&&uv2.x<=1.0&&uv2.y>=0.0&&uv2.y<=1.0){
               float dz=linZ(texture2D(tDepth,uv2).x);
-              float m97=(dz>=uFar*0.999?1.0:0.0)+smoothstep(0.55,1.2,dot(texture2D(tAlbedo,uv2).rgb,vec3(0.33)));
+              float m97=(dz>=uFar*0.999?1.0:0.0);   // ФБ98-5: маска ТОЛЬКО небо — яркое альбедо в радиальном smear давало «копии» окон/вывесок («объекты множатся в глазах»)
               acc97+=w97*min(m97,1.5);
             }
             w97*=0.78;
           }
           vec3 sc97=uSunVis>0.5?uSunCol*uSunI:uMoonCol*uMoonI;
-          col+=sc97*acc97*0.05*uShaftI;
+          col+=sc97*acc97*0.03*uShaftI;   // ФБ98-5: интенсивность ниже — shafts должны читаться как лучи, не как свечение копий
         }
       }
       gl_FragColor=vec4(col,1.0);
       vec4 preTM=gl_FragColor;   // ФБ90: снимок ДО ACES — пиксели toneMapped:false его и берут
       #include <tonemapping_fragment>
-      gl_FragColor.rgb=mix(gl_FragColor.rgb,preTM.rgb,noTM);   // ФБ95-3: gateS УБРАН из mix — сырой linear неон (до ACES) после sRGB-кодирования поднимает низкие каналы и дробит hue: красная марка Арасаки (1,0.1,0.2) linear -> РОЗОВАЯ, весь дневной неон бледнее forward; тонмаппинг gate-пикселей теперь паритет с forward, toneMapped:false сохранён через noTM
       #include <encodings_fragment>
+      gl_FragColor.rgb=mix(gl_FragColor.rgb,preTM.rgb,noTM);   // ФБ98-3: микс ПОСЛЕ кодирования — пиксель toneMapped:false выходит сырым linear, как в форварде (rawColorMat режет sRGB-энкод); ФБ95-3 оставил микс до кодирования и сырой неон розовел/светлел
       // ФБ54r: туман ПОСЛЕ tonemapping+encoding — порядок чанков r128 meshphysical_frag
       // (... encodings_fragment, fog_fragment ...); раньше туман мешался в LINEAR до
       // кодирования — дальний план уходил в другой тон
-      float fg=1.0-exp(-uFogD*uFogD*vz*vz);
+      float fg=(1.0-exp(-uFogD*uFogD*vz*vz))*(1.0-fogOff);   // ФБ98-3: fog:false пиксели без тумана (паритет с форвардом; ФБ12-4 неон с смотровой)
       gl_FragColor.rgb=mix(gl_FragColor.rgb,uFogCol,clamp(fg,0.0,1.0));
       gl_FragColor.rgb=mix(gl_FragColor.rgb,alb.rgb,skyS);   // ФБ78-5: частичный силуэт неба (туман на небо не действует)
     }`;
@@ -965,7 +1008,7 @@ function tileFrame(nightK){
     renderer.setRenderTarget(TILE.fxRT);
     renderer.setClearColor(0x000000,1); renderer.clearColor(); renderer.setClearColor(cc,1);
     const wasAC2=renderer.autoClear; renderer.autoClear=false;
-    const camMask2=camera.layers.mask; camera.layers.set(1);
+    const camMask2=camera.layers.mask; camera.layers.mask=(1<<1)|(1<<3);   // ФБ99: normal-blend FX в прямом режиме рисуются в fxRT как прежде (аддитивный блит)
     renderer.render(scene,camera);
     camera.layers.mask=camMask2; renderer.autoClear=wasAC2;
     TILE.blitMat.uniforms.tFx.value=TILE.fxRT.texture;
@@ -995,8 +1038,17 @@ function tileFrame(nightK){
   const camMask=camera.layers.mask; camera.layers.set(1);
   renderer.render(scene,camera);
   camera.layers.mask=camMask; renderer.autoClear=wasAC;
+  // ФБ99: over-пасс normal-blend FX (layer 3) -> fxNRT (clear alpha 0, CustomBlending свипнут):
+  // mComp сводит результат как over поверх композита+аддитивных FX — паритет с форвардом
+  renderer.setRenderTarget(TILE.fxNRT);
+  renderer.setClearColor(0x000000,0); renderer.clearColor(); renderer.setClearColor(cc,1);
+  tileFxOverSwap(true);
+  camera.layers.set(3);
+  renderer.render(scene,camera);
+  camera.layers.mask=camMask; tileFxOverSwap(false);
   B.mBright.uniforms.tFx.value=TILE.fxRT.texture; B.mBright.uniforms.sFx.value=1;
   B.mComp.uniforms.tFx.value=TILE.fxRT.texture; B.mComp.uniforms.sFx.value=1;
+  B.mComp.uniforms.tFxN.value=TILE.fxNRT.texture;   // ФБ99
   if(k<=0.02&&!B.debugPass){                               // день: только grade (bloom-слагаемые в нуль)
     B.q.material=B.mComp;
     B.mComp.uniforms.tScene.value=TILE.compRT.texture; B.mComp.uniforms.tTight.value=TILE.compRT.texture; B.mComp.uniforms.tWide.value=TILE.compRT.texture;   // ФБ66: база — compRT
