@@ -15,6 +15,9 @@ const REFL={level:0, active:false, cube:null, size:0, scene:null, faces:null, fa
   px:1e9, pz:1e9, py:1e9, built:-1, written:new Map(), cones:null, lens:null, syncs:null, curSize:0};
 const REFL_NAMES=['НЕТ','НИЗК','СРЕД','МАКС'];
 const REFL_SIZE=[0,128,128,256];   // FB87n: НИЗК/СРЕД подняты до 128 — грань 64 px = текстель 1.4°, вывеска в 2-3 текстелях плавала ступеньками во все стороны при смещении probe; 128 вдвое мельче текстель, сабсет маленький — цена только fill
+// ФБ97: разрешение куба под ULTRA — МАКС 512 px/грань (зеркальные лужи: 256 при 90° fov давал мыльную
+// мазню вывесок в отражении), СРЕД 256. Цена — fill грани round-robin (1 грань/кадр), на дискретке копейки.
+function reflSize(l){ const U=window.__ULTRA; if(U&&U.on){ if(l===3) return 512; if(l===2) return 256; } return REFL_SIZE[l]; }
 const REFL_K=[0,0.7,0.85,1.0];   // вес probe в env-члене specW по уровню
 const reflMatClones=new Map();
 const reflPos=new THREE.Vector3();
@@ -51,7 +54,7 @@ function reflBuild(lvl){
   if(!REFL.scene) REFL.scene=new THREE.Scene();
   for(let i=REFL.scene.children.length-1;i>=0;i--) REFL.scene.remove(REFL.scene.children[i]);
   reflMatClones.clear();
-  REFL.curSize=REFL_SIZE[lvl];
+  REFL.curSize=reflSize(lvl);   // ФБ97: разрешение под ULTRA
   REFL.cones=null; REFL.lens=null; REFL.syncs=[]; REFL.culls=[];
   scene.traverse(o=>{
     if(o===skyMesh){ reflAdd(o,skyMat); return; }
@@ -143,6 +146,9 @@ function reflSwaps(wet){
   // pave×4 НЕ получают env-своп (замер probe_refl: fwd wet L2 +1.6 мс/кадр — пиксельный env
   // на мощёной площади не окупает): как до ФБ87 pave без env, мокрый sheen им даёт tile specW.
   const pudCanon=carEnvNightOn?PUDDLE_NIGHT:cityEnv;
+  if(window.__ULTRA&&window.__ULTRA.on){ PUDDLE.mat.roughness=0.02;
+    PUDDLE.mat.color.setHex(0x46525b);   // ФБ97-Ф: тёмный F0 — зеркало лужи приглушено как у реальной лужи на тёмном асфальте (диагностика fb97_diag: молочная мазня = F0 0xdfe8f0 почти-белый металл * envMapIntensity 2.0)
+  } else { PUDDLE.mat.roughness=0.04; PUDDLE.mat.color.setHex(0xdfe8f0); }
   reflWrite(PUDDLE.mat,(lvl>=2&&wetOn)?probe:pudCanon);
   if(clubMirror) reflWrite(clubMirror.material,cityEnv);   // FB87h: probe из-под земли зеркальному шару врал бы — канон
   const carCanon=carEnvNightOn?carEnvNight:carEnvDay;
@@ -154,13 +160,14 @@ function reflSwaps(wet){
 }
 function reflFrame(nightK){
   const lvl=REFL.level, wet=AIRF.wet;
-  const active=lvl>0&&(wet>0.01||lvl===3);
+  const U97=window.__ULTRA;   // ФБ97
+  const active=lvl>0&&(wet>0.01||lvl===3||(U97&&U97.on&&U97.probe));   // ФБ97: ULTRA.probe — probe всегда ВКЛ (стёкла/кузова/вода хотят его и в сухую)
   REFL.active=active;
   const u=(typeof TILE!=='undefined'&&TILE.comp)?TILE.comp.uniforms:null;
   if(u){ u.uReflK.value=active?REFL_K[lvl]:0; u.tRefl.value=(active&&REFL.cube)?REFL.cube.texture:null; }
   if(!active){ reflSwaps(wet); return; }
   if(REFL.built!==lvl){ reflBuild(lvl); REFL.built=lvl; }
-  reflEnsureCube(REFL_SIZE[lvl]);
+  reflEnsureCube(reflSize(lvl));   // ФБ97: разрешение под ULTRA
   // FB87h: непрерывное следование (снап сетки 8 м = ступеньки отражения при беге) и ЗЕРКАЛЬНАЯ
   // точка глаза ниже y=0 (y=-2): луч из неё по отражённом R проходит через пиксель земли в истинную
   // точку зеркала — точное плоское зеркало для горизонтальных мокрых поверхностей (параллакс на
@@ -238,17 +245,16 @@ function reflSet(n){
   if(n>0&&typeof showMsg==='function') showMsg('ОТРАЖЕНИЯ: '+REFL_NAMES[n],1.8);
 }
 window.reflSet=reflSet;
-window.__BUILD='ФБ87u';   // stamp: юзер сверяет сборку в консоли (тестил препатч)
+window.__BUILD=window.__BUILD||'—';   // ФБ96-6: штамп ставит boot-скрипт city.html (единый источник правды); здесь только чтение для консоли
 console.log('NEON GRID build: '+window.__BUILD);
-(function(){ const bs=document.getElementById('bootsub');
-  if(bs) bs.textContent='СБОРКА '+window.__BUILD+' · процедурный город · three.js r128'; })();   // FB87s
 // window-прокси: 10_demo_save/11_ui_input грузятся ДО 16 — их ссылки на REFL должны переживать
 // гонку загрузки (johnny жмёт клавиши до конца boot: cdp_shot.wait_ready проверяет только 01/04)
 window.REFL=REFL;
 window.REFL_NAMES=REFL_NAMES;
 window.addEventListener('keydown',e=>{ if(e.code!=='KeyY'||e.repeat) return; reflSet((REFL.level+1)%4); });
 // сейв применяется в 14_main ДО загрузки этого файла — уровень приезжает через __reflPending
-if(typeof window.__reflPending==='number'&&window.__reflPending>=0) reflSet(window.__reflPending);
+if(typeof window.__reflPending==='number'&&window.__reflPending>=0) reflSet(window.__reflPending);
+if(typeof window.__ultraPending==='number'&&window.__ultraPending>=0&&window.__ULTRA){ window.__ULTRA.on=window.__ultraPending?1:0; if(typeof applyQuality==='function') applyQuality(); }   // ФБ97: ULTRA из сейва
 // Хук ПОСЛЕ tile-обёртки renderFrame (15:769-772): цепочка 16->15->orig
 const _rf16=renderFrame;
 renderFrame=function(nightK){ reflFrame(nightK); return _rf16(nightK); };
