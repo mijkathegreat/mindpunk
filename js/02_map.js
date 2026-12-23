@@ -493,7 +493,7 @@ const facadeBuckets = facadeKinds.map(()=>[]);
 // глухие перегородки без оконного рисунка и стёкла витража, которые можно разбить
 const officeShellBucket=[], plasterBucket=[], glassPanes=[];
 const officeSlabBucket=[]; // перекрытия/кровля офиса: бросают тень, чтобы тень вертолёта не «прошивала» все этажи
-const officeInnerBucket=[], officeCarpetBucket=[], officeCeilBucket=[]; // волна 8 «уютный интерьер»: лайнер крашёных стен, ковролин, подвесной потолок
+const officeInnerBucket=[], officeCarpetBucket=[], officeCeilBucket=[], officeLightBucket=[]; // волна 8 «уютный интерьер»: лайнер крашёных стен, ковролин, подвесной потолок + ФБ99 световые планки этажей
 const roofBucket=[], parapetBucket=[];
 const arasakaBucket=[], arasakaRedBucket=[], arasakaInBucket=[], arasakaInRedBucket=[]; // корпус + красные кромки + интерьеры (холл/пентхаус: своё merged-геометрия, взлетает вместе с башней)
 // Реестр башни для срыва (кнопка 6): коллайдеры, меши, баннеры, габариты коробок —
@@ -1136,6 +1136,15 @@ function buildSpecialBuilding(){
     const CY=(i===0?PLAT_H:OFFICE_LVL[i]+0.15)+2.85;
     officeCeilBucket.push(mkBox(27.9,0.05,24,233.95,CY-0.025,232,3.6,3.6,false));
     officeCeilBucket.push(mkBox(23.98,0.05,4,231.99,CY-0.025,246,3.6,3.6,false));
+  }
+  // ФБ99: световые планки под потолком каждого этажа — офисный свет СТАБИЛЕН (raw basic,
+  // день+ночь, без гейта близости): через витраж каждый этаж читается освещённым офисом;
+  // разрез как у потолка (дыра шахты x/z 244..248), тень не дают
+  for(let i=0;i<OFFICE_FLOORS;i++){
+    const CY=(i===0?PLAT_H:OFFICE_LVL[i]+0.15)+2.85;
+    officeLightBucket.push(mkBox(24,0.06,0.6,233,CY-0.10,229,2,2,false));
+    officeLightBucket.push(mkBox(24,0.06,0.6,233,CY-0.10,235,2,2,false));
+    officeLightBucket.push(mkBox(20,0.06,0.6,232,CY-0.10,246,2,2,false));
   }
 
   // парапет по краю кровли: с крыши нельзя шагнуть/упасть на улицу
@@ -3387,6 +3396,9 @@ const officeCarpetMat=new THREE.MeshStandardMaterial({map:carpetTex, normalMap:c
 const ceilTex=aTex(ATEX.oclDiff,true), ceilNrm=aTex(ATEX.oclNor,false), ceilRgh=aTex(ATEX.oclRough,false);
 const officeCeilMat=new THREE.MeshStandardMaterial({map:ceilTex, normalMap:ceilNrm, roughnessMap:ceilRgh,
   roughness:0.95, metalness:0.0, normalScale:new THREE.Vector2(0.4,0.4)});
+// ФБ99: планки офисного света — raw basic (как неон ФБ12-4): цвет как в материале, без ACES,
+const officeLightMat=new THREE.MeshBasicMaterial({color:0xffe2b0, fog:false});
+officeLightMat.toneMapped=false;
 const roofIndMat=new THREE.MeshStandardMaterial({map:roofMat.map, color:0x54585e, roughness:0.95});
 // волна 6 (деревья и трава): газон — PBR-альбедо grass_ground (CC0, запечено
 // build_assets.py из assets/textures/); uv газона = метры/2 (mkBox tw=2) —
@@ -4560,6 +4572,7 @@ officeTerraceMat.userData.tilePatched=false;
 addMergedChunked(officeSlabBucket, officeTerraceMat, true);   // ФБ53b чанк 150м
 addMergedChunked(officeInnerBucket, officeInnerMat, true);   // ФБ53b чанк 150м   // лайнер крашёных стен (тень как у shell)
 addMergedChunked(officeCarpetBucket, officeCarpetMat, false);   // ФБ53b чанк 150м // ковролин: тонкая накладка, тень не даёт
+addMergedChunked(officeLightBucket, officeLightMat, false);   // ФБ99: планки офисного света этажей (raw basic, тень не даёт)
 addMergedChunked(officeCeilBucket, officeCeilMat, false);   // ФБ53b чанк 150м    // подвесной потолок: то же
 scene.add(flatMesh(markWhite, markWMat, 0.02));
 scene.add(flatMesh(markYellow, markYMat, 0.02));
