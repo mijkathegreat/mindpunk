@@ -1299,7 +1299,7 @@ function saveGame(){
     curWeapon:WEAPONS[curWeapon].owned?curWeapon:0,
     owned:WEAPONS.map(w=>!!w.owned), grenades:WEAPONS[6].ammo||0,
     x:playerState.x,y:playerState.y,z:playerState.z,yaw:playerState.yaw,pitch:playerState.pitch,
-    startT:startTime,rain:RAIN.on?1:0,story:st,refl:(window.REFL?window.REFL.level:0),   // ФБ87b: window-прокси — saveGame не зависит от порядка загрузки
+    startT:startTime,rain:RAIN.on?1:0,story:st,refl:(window.REFL?window.REFL.level:0),ultra:(window.__ULTRA?window.__ULTRA.on:1),   // ФБ87b: window-прокси — saveGame не зависит от порядка загрузки; ultra — ФБ97
     garage:{pinned:garage.pinned,paint:garage.paint,glow:garage.glow,nitro:!!garage.nitro,coupe:!!garage.coupe},
     stash:stashes.map(s=>s.opened?1:0),   // AUDIT-MP-21: вскрытые тайники — иначе после Ctrl+L они СНОВА дают деньги (открытость жила только в сессии; мир при загрузке свежий)
     home:{owned:HOME.owned,car:(HOME.car&&!HOME.car.dead)?{paint:HOME.car.paintHex||0,glow:(HOME.car.glowIdx===undefined?-1:HOME.car.glowIdx),nitro:!!HOME.car.nitro,bike:!!HOME.car.bike,sport:!!HOME.car.sport,truck:!!HOME.car.truck}:null}};   // AUDIT-MP-21: sport/truck — идентичность своей тачки (иначе купе/грузовик из домашнего гаража возвращались СЛУЧАЙНЫМ трафиком)
