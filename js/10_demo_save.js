@@ -111,6 +111,8 @@ function arasakaDetonate(){
   { const fi=floorRects.indexOf(arasaka.roomFloor); if(fi>=0) floorRects.splice(fi,1); }
   { const fi=floorRects.indexOf(arasaka.miFloor); if(fi>=0) floorRects.splice(fi,1); }
   { const fi=floorRects.indexOf(arasaka.crownFloor); if(fi>=0) floorRects.splice(fi,1); }   // АУДИТ-25a: крыша короны — невидимый пол над руинами после сноса башни
+  { const fi=floorRects.indexOf(arasaka.wingRoof); if(fi>=0) floorRects.splice(fi,1); }   // ФБ95-2: крыши пристроек — тот же инвариант, что у crownFloor (АУДИТ-25a)
+  { const fi=floorRects.indexOf(arasaka.slabRoof); if(fi>=0) floorRects.splice(fi,1); }
   AELEV.shutdown();
   stopRock();
   if(ADAM&&!ADAM.dead){   // телохранитель гибнет вместе с башней: hp=0 обходит броню, dead — не воскресает.
