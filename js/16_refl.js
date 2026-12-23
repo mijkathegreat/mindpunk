@@ -17,7 +17,7 @@ const REFL_NAMES=['НЕТ','НИЗК','СРЕД','МАКС'];
 const REFL_SIZE=[0,128,128,256];   // FB87n: НИЗК/СРЕД подняты до 128 — грань 64 px = текстель 1.4°, вывеска в 2-3 текстелях плавала ступеньками во все стороны при смещении probe; 128 вдвое мельче текстель, сабсет маленький — цена только fill
 // ФБ97: разрешение куба под ULTRA — МАКС 512 px/грань (зеркальные лужи: 256 при 90° fov давал мыльную
 // мазню вывесок в отражении), СРЕД 256. Цена — fill грани round-robin (1 грань/кадр), на дискретке копейки.
-function reflSize(l){ const U=window.__ULTRA; if(U&&U.on){ if(l===3) return 512; if(l===2) return 256; } return REFL_SIZE[l]; }
+function reflSize(l){ if(l===3) return 512; if(l===2) return 256; return REFL_SIZE[l]; }   // ФБ98-1: разрешение куба фикс (зеркальные лужи), гейт ULTRA снят
 const REFL_K=[0,0.7,0.85,1.0];   // вес probe в env-члене specW по уровню
 const reflMatClones=new Map();
 const reflPos=new THREE.Vector3();
@@ -145,10 +145,8 @@ function reflSwaps(wet){
   reflWrite(grassMat,null); reflWrite(forestFloorMat,null);
   // pave×4 НЕ получают env-своп (замер probe_refl: fwd wet L2 +1.6 мс/кадр — пиксельный env
   // на мощёной площади не окупает): как до ФБ87 pave без env, мокрый sheen им даёт tile specW.
-  const pudCanon=carEnvNightOn?PUDDLE_NIGHT:cityEnv;
-  if(window.__ULTRA&&window.__ULTRA.on){ PUDDLE.mat.roughness=0.02;
-    PUDDLE.mat.color.setHex(0x46525b);   // ФБ97-Ф: тёмный F0 — зеркало лужи приглушено как у реальной лужи на тёмном асфальте (диагностика fb97_diag: молочная мазня = F0 0xdfe8f0 почти-белый металл * envMapIntensity 2.0)
-  } else { PUDDLE.mat.roughness=0.04; PUDDLE.mat.color.setHex(0xdfe8f0); }
+  const pudCanon=cityEnv;   // ФБ98-1: канвас фейкового неона PUDDLE_NIGHT снят с пути луж («без ультры в лужах вот этот фейковый неон и мыло») — канон = зеркало неба
+  PUDDLE.mat.roughness=0.02; PUDDLE.mat.color.setHex(0x46525b);   // ФБ98-1: зеркальные лужи БЕЗ гейта ULTRA (фикс, не фича): тёмный F0 + низкая roughness всегда (диагностика fb97_diag: молочная мазня = F0 0xdfe8f0 почти-белый металл)
   reflWrite(PUDDLE.mat,(lvl>=2&&wetOn)?probe:pudCanon);
   if(clubMirror) reflWrite(clubMirror.material,cityEnv);   // FB87h: probe из-под земли зеркальному шару врал бы — канон
   const carCanon=carEnvNightOn?carEnvNight:carEnvDay;
