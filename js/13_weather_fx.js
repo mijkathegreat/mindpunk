@@ -393,6 +393,9 @@ const lampConeMat=new THREE.MeshBasicMaterial({color:0xffcf96,transparent:true,o
 })();
 function updateLampCones(dt,glE,now){
   const on=glE>0.32;   // только в темноте; днём конусы честно тают
+  // ФБ98-2: в tile-режиме конусы фонарей форварда скрыты — свечение в tile рисует композит
+  // (виртуальные лампы + lampPool), аддитивные конусы поверх композита = «второй слой» (фидбек «кринж»)
+  if(window.TILE_ACTIVE&&on){ if(LAMPCONE.vis){ for(const m of LAMPCONE.list) m.visible=false; LAMPCONE.vis=false; } return; }
   lampConeMat.opacity=on?glE*0.32+Math.sin(now*0.0021)*0.024:0;   // ФБ53: x2 — FrontSide рисует один аддитивный слой вместо двух
   if(!on){ if(LAMPCONE.vis){ for(const m of LAMPCONE.list) m.visible=false; LAMPCONE.vis=false; } return; }
   LAMPCONE.t-=dt;
