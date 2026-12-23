@@ -383,6 +383,7 @@ function buildDacha(){
   dachaGlow.push(windowMat);
   const waterMat=new THREE.MeshStandardMaterial({color:0x2f6d9e,roughness:0.06,metalness:0.5,transparent:true,opacity:0.82});
   dachaWater=waterMat;
+  (window.__waterMats=window.__waterMats||[]).push(waterMat);   // ФБ95-7: реестр воды для TILE_WET (15) — пруд дачи
   const stoneMat2=new THREE.MeshStandardMaterial({color:0x8b8b84,roughness:0.85});
   const reedMat=new THREE.MeshStandardMaterial({color:0x4a7a3a,roughness:1});
   const fenceMat=new THREE.MeshStandardMaterial({color:new THREE.Color(1.5,1.4,1.3),roughness:0.9,map:wpMap,normalMap:wpNrm,roughnessMap:wpRgh,normalScale:new THREE.Vector2(0.7,0.7)});   // волна 7: доски вместо канваса wallTex
@@ -2078,16 +2079,25 @@ const pigInst=(function(){
 const _pigM=new THREE.Matrix4(), _pigL=new THREE.Matrix4(), _pigQ=new THREE.Quaternion(), _pigE=new THREE.Euler(), _pigS=new THREE.Vector3(1,1,1), _pigP=new THREE.Vector3(), _pigZ=new THREE.Matrix4().makeScale(0,0,0);
 function pigSync(){
   const I=pigInst;
+  // ФБ96-2: swap-remove по слотам: скрытые птицы не пишутся вовсе (раньше scale-0 матрица
+  // и загрузка full-capacity четырёх InstancedMesh каждый кадр); count + updateRange =
+  // число живых (идиома ФБ53-2: r128 сбрасывает updateRange.count=-1 после загрузки).
+  let s=0;
   for(let i=0;i<PIGEONS.length;i++){ const pg=PIGEONS[i];
-    if(!pg.g.visible){ I.body.setMatrixAt(i,_pigZ); I.beak.setMatrixAt(i,_pigZ); I.wl.setMatrixAt(i,_pigZ); I.wr.setMatrixAt(i,_pigZ); continue; }
+    if(!pg.g.visible) continue;
     pg.g.updateMatrix();   // rotation (Euler) -> quaternion обновляется автоматически (onChange)
-    I.beak.setMatrixAt(i,pg.g.matrix);
-    I.body.setMatrixAt(i,_pigM.multiplyMatrices(pg.g.matrix,_pigL.makeRotationZ(pg.body.rotation.z)));
+    I.beak.setMatrixAt(s,pg.g.matrix);
+    I.body.setMatrixAt(s,_pigM.multiplyMatrices(pg.g.matrix,_pigL.makeRotationZ(pg.body.rotation.z)));
     _pigP.copy(pg.wl.position); _pigQ.setFromEuler(_pigE.set(pg.wl.rotation.x,0,0));
-    I.wl.setMatrixAt(i,_pigM.multiplyMatrices(pg.g.matrix,_pigL.compose(_pigP,_pigQ,_pigS)));
+    I.wl.setMatrixAt(s,_pigM.multiplyMatrices(pg.g.matrix,_pigL.compose(_pigP,_pigQ,_pigS)));
     _pigP.copy(pg.wr.position); _pigQ.setFromEuler(_pigE.set(pg.wr.rotation.x,0,0));
-    I.wr.setMatrixAt(i,_pigM.multiplyMatrices(pg.g.matrix,_pigL.compose(_pigP,_pigQ,_pigS)));
+    I.wr.setMatrixAt(s,_pigM.multiplyMatrices(pg.g.matrix,_pigL.compose(_pigP,_pigQ,_pigS)));
+    s++;
   }
+  I.body.count=s; I.beak.count=s; I.wl.count=s; I.wr.count=s;
+  const ur=s*16;
+  I.body.instanceMatrix.updateRange.count=ur; I.beak.instanceMatrix.updateRange.count=ur;
+  I.wl.instanceMatrix.updateRange.count=ur; I.wr.instanceMatrix.updateRange.count=ur;
   I.body.instanceMatrix.needsUpdate=true; I.beak.instanceMatrix.needsUpdate=true; I.wl.instanceMatrix.needsUpdate=true; I.wr.instanceMatrix.needsUpdate=true;
 }
 function pigeonTakeoff(pg,x,z){   // x,z — источник страха: прочь от него
@@ -3642,6 +3652,7 @@ function updateSay(dt){
     for(const [tx,tz] of [[63,348],[70,352],[88,344],[90,350],[64,333]]) lmTree(treeB,tx,tz,R(1,1.4));
     // пруд: вода (цилиндр), каменный бортик, камыш, кувшинки, 3 утки — БЕЗ коллайдера (вброд)
     const waterMatP=new THREE.MeshStandardMaterial({color:0x2f6d9e,roughness:0.06,metalness:0.5,transparent:true,opacity:0.82});
+    (window.__waterMats=window.__waterMats||[]).push(waterMatP);   // ФБ95-7: реестр воды для TILE_WET (15) — второй пруд
     const water=new THREE.Mesh(new THREE.CylinderGeometry(PR,PR,0.1,28),waterMatP);
     water.position.set(POND[0],Y+0.06,POND[1]); water.receiveShadow=true; scene.add(water);
     const stoneMatP=new THREE.MeshStandardMaterial({color:0x8b8b84,roughness:0.85});
