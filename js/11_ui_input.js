@@ -168,6 +168,7 @@ function menuRender(){
     '<div class="mrow" data-act="lamps">ФОНАРИ: '+(lampAllOn?'ВСЕ':'20 БЛИЖАЙШИХ')+'</div>'+
     '<div class="mrow" data-act="rain">ДОЖДЬ: '+(RAIN.on?'ВКЛ':'ВЫКЛ')+'</div>'+
     '<div class="mrow" data-act="refl">ОТРАЖЕНИЯ: '+(window.REFL?window.REFL_NAMES[window.REFL.level]:'НЕТ')+'</div>'+
+'<div class="mrow'+((window.__ULTRA&&window.__ULTRA.on)?' mon':'')+'" data-act="ultra">УЛЬТРА-ПАСТ: '+((window.__ULTRA&&window.__ULTRA.on)?'ВКЛ':'ВЫКЛ')+'</div>'+
     '<div class="msec">ЧИТЫ</div>'+
     '<div class="mrow'+(jetpack?' mon':'')+'" data-act="jet">ДЖЕТПАК: '+(jetpack?'ВКЛ':'ВЫКЛ')+'</div>'+
     '<div class="mrow" data-act="wanted">СНЯТЬ РОЗЫСК</div>'+
@@ -188,6 +189,7 @@ function menuAct(el){
   else if(a==='radio') pk('KeyN');
   else if(a==='rain') pk('KeyR');
   else if(a==='refl'&&window.reflSet) window.reflSet(((window.REFL?window.REFL.level:0)+1)%4);   // ФБ87b: window-прокси по идиоме 'q'
+  else if(a==='ultra'&&window.__ultraToggle) window.__ultraToggle();   // ФБ97: мастер «тяжёлой графики» (клавиша U)
   else if(a==='jet') pk('Digit8');
   else if(a==='wanted') pk('Digit9');
   else if(a==='invy') pk('Digit0');
