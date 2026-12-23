@@ -1467,6 +1467,16 @@ function buildArasaka(bx0,bz0,bx1,bz1){
   arasaka.roomFloor={x0:ARS.CR0+0.65,z0:ARS.CRZ0+0.3,x1:ARS.CR1-0.25,z1:ARS.CRZ1-0.25,h:ARS.RFLOOR,
     holes:[{x0:ARS.SH0+0.05,z0:ARS.SHZ0-0.2,x1:ARS.CR1-0.25,z1:ARS.SHZ1+0.3}]};
   floorRects.push(arasaka.roomFloor);
+  // ФБ95-2: крыши боковых пристроек — walkable-плиты (фидбек «крыша в арасаке работает только
+  // самая верхняя, крыши боковых пристроек - всё ещё некорректные»): раньше floorRect был только
+  // у короны (crownFloor/roomFloor) и МИКОШИ — крыша крыла-подиума (f14) и полка кровли главной
+  // плиты южнее короны не были полами: groundY проваливал игрока/дождь не гасся. Коллайдеры
+  // у обеих пристроек уже есть (конверт крыла, периметр плиты) — добавлены только полы.
+  arasaka.wingRoof={x0:boxes[0].cx-boxes[0].w/2,z0:boxes[0].cz-boxes[0].d/2,
+    x1:boxes[0].cx+boxes[0].w/2,z1:boxes[0].cz+boxes[0].d/2,h:PLAT_H+boxes[0].f*3.6+0.12};
+  arasaka.slabRoof={x0:boxes[1].cx-boxes[1].w/2,z0:boxes[1].cz-boxes[1].d/2,
+    x1:boxes[1].cx+boxes[1].w/2,z1:boxes[2].cz-boxes[2].d/2,h:PLAT_H+boxes[1].f*3.6+0.12};
+  floorRects.push(arasaka.wingRoof); floorRects.push(arasaka.slabRoof);
   // --- МИКОШИ (-1): подземный серверный зал «души» корпорации под западной половиной
   //     плиты. Комната — замкнутый короб (пол/стены/потолок): без потолка снаружи
   //     торчала бы дырка в земле, а изнутри смотрели бы задние грани наземных текстур.
@@ -2623,6 +2633,7 @@ function genCity(){
   }
 }
 genCity();
+try{ floorInvalidate(); }catch(e){ window.addEventListener('load',function(){floorInvalidate();}); }   // ФБ96-5: в single-бандле floorInvalidate hoisting'ом видна ДО let fcolBuilt (js/11) — typeof-гейт возвращал true и немедленный вызов ловил TDZ; try/catch ловит TDZ (single) и ReferenceError (multi), отложенный вызов — на load   // ФБ95-2: genCity() выполняется при ЗАГРУЗКЕ js/02 (до js/11): хеш FCOL мог собраться внутри genCity (groundY биомов/пропсов) ДО push крыльевых плит арасаки (wingRoof/slabRoof) — отложенный сброс перестраивает его после загрузки всех скриптов (johnny 16c давал 0.16 до этого)
 
 // Аллея парка (шаг 1b): отрезок поперечной дороги z=PARK_AVE.i*P (312) между кварталами
 // (1,5) и (1,6), x=P+7..2*P-7 (59..97). Дорога остаётся для трафика (НЕ сужаем — коллайдеров
@@ -3732,6 +3743,7 @@ let roadMat=null;   // ссылка нужна rainToggle: мокрый асфа
   const CONC2=new THREE.MeshStandardMaterial({color:0x585c62, roughness:0.95});           // пандусы
   const CRANE=new THREE.MeshStandardMaterial({color:0xd9a13b, roughness:0.6, metalness:0.35});
   const WATER=useEnv(new THREE.MeshStandardMaterial({color:0x27567d, roughness:0.08, metalness:0.45, transparent:true, opacity:0.9}),0.8);
+  (window.__waterMats=window.__waterMats||[]).push(WATER);   // ФБ95-7: реестр воды для TILE_WET (15) — водная гладь ПОРТ-РЕКИ (в патче J не был: wet-бита не было вовсе)
   const BED=new THREE.MeshStandardMaterial({color:0x16202b, roughness:1});
   const conc=[], conc2=[], craneG=[], bedQ=[], poolQ=[];
   // ограждение: столбики + два горизонтальных канта вдоль отрезка (axis 'x'/'z'); всё в poleBucket (poleMat)
@@ -3984,7 +3996,9 @@ addMergedChunked(deadWoodBucket, trunkMat, true,250,true);   // FB87m2: раст
   const skm4=addMerged([sk4],new THREE.MeshStandardMaterial({color:0x5a4a30,roughness:1}),false,false,true);
   if(skm4) skm4.userData.m4a='fskirt';
   const wg4=new THREE.CylinderGeometry(LR,LR,0.12,30).toNonIndexed(); wg4.translate(LX,PLAT_H+0.05,LZ);   // верх 0.27 — как у пруда дачи
-  const wm4=new THREE.Mesh(wg4,new THREE.MeshStandardMaterial({color:0x2f6d9e,roughness:0.06,metalness:0.5,transparent:true,opacity:0.82}));
+  const wm4m=new THREE.MeshStandardMaterial({color:0x2f6d9e,roughness:0.06,metalness:0.5,transparent:true,opacity:0.82});
+  (window.__waterMats=window.__waterMats||[]).push(wm4m);   // ФБ95-7: реестр воды для TILE_WET (15) — водная гладь ЛЕСНОГО ОЗЕРА (FOREST_LAKE)
+  const wm4=new THREE.Mesh(wg4,wm4m);
   wm4.receiveShadow=true; wm4.userData.m4a='flwater'; scene.add(wm4);
   // камыш: кольцо у кромки воды по юбке (шаг ~0.5 м), с проломами у троп T1/T2/T4 у берега
   const reedMat4=new THREE.MeshStandardMaterial({color:0x4a7a3a,roughness:1});
