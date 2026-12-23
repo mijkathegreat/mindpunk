@@ -22,7 +22,7 @@ const TILE={on:false, uMode:{value:0}, uN:{value:0}, uMrt:{value:0}, TS:32, MAXL
             tiles:null, tileArr:null, tileCnt:null, hide:[], lights:[], blendPatched:[], tx:0, ty:0, w:0, h:0};   // ФБ93-33: [материал, исходный blending] прозрачных lit-материалов — blend-off в пасс A/B
 
 // ФБ85: смачиваемые диэлектрики — wet-флаг в alpha пасс A (полоса 0.25), sheen композита × AIRF.wet
-const TILE_WET=new Set([roadMat,walkMat,roofMat,paveIndMat,paveOldMat,paveEntMat,paveCoreMat,dachaWater]);   // FB92: водоём мокрый всегда (его roughness осциллит 13 сам); после честного uWB зеркало пруда в tile не пропадает   // FB87q: откат ФБ87o — трава/лесная подстилка вне мокрого глянца («трава как каток»)
+const TILE_WET=new Set([roadMat,walkMat,roofMat,paveIndMat,paveOldMat,paveEntMat,paveCoreMat,dachaWater,...(window.__waterMats||[])]);   // ФБ95-7: реестр воды (js/02/04) — река/второй пруд не попадали в wet-бит   // FB92: водоём мокрый всегда (его roughness осциллит 13 сам); после честного uWB зеркало пруда в tile не пропадает   // FB87q: откат ФБ87o — трава/лесная подстилка вне мокрого глянца («трава как каток»)
 function tileWetFlag(m){ return TILE_WET.has(m); }
 // ПЕРФ-P4: объединённый проход сцены (альбедо + нормали за один render) — только WebGL2.
 // MRT вручную: к FBO рендер-таргета нормалей вторым color-attachment цепляется текстура
@@ -483,6 +483,7 @@ function tileBuildComp(){
     uWet:{value:0},   // FB85: AIRF.wet — мокрый sheen композита
     tEnvW:{value:cityEnv},   // FB85c: чистый sky-куб города (без неоновых пятен carEnv) для мокрого sheen
     uEnvWI:{value:0.3},   // FB85c: интенсивность env-члена specW (день/ночь как у forward-дорог)
+    uEnvS:{value:1.0},   // ФБ95-1: вес env-члена specS — паритет с forward envMapIntensity (синк в tileFrame)
     tRefl:{value:null},   // FB87: reflection-probe куб (16_refl)
     uReflK:{value:0},   // FB87: вес probe в env-члене specW
     uShadowMap:{value:null}, uShadowMat:{value:new THREE.Matrix4()}, uCamWorld:{value:new THREE.Matrix4()},
@@ -497,6 +498,7 @@ function tileBuildComp(){
     uniform float uWet;   // FB85: мокрый sheen (AIRF.wet)
     uniform samplerCube tEnvW;   // FB85c: cityEnv (чистый sky) — env-член мокрого sheen
     uniform float uEnvWI;   // FB85c: его интенсивность (день/ночь)
+    uniform float uEnvS;   // ФБ95-1: вес env-члена specS (день/ночь как forward envMapIntensity)
     uniform samplerCube tRefl;   // FB87: reflection-probe реальной сцены (16_refl)
     uniform float uReflK;   // FB87: вес probe (0 = чистый cityEnv, как до ФБ87)
     uniform vec2 uTilesDim, uRes, uTanHalf; uniform float uTilePx, uNear, uFar;
@@ -598,6 +600,12 @@ function tileBuildComp(){
       // с ФБ61) по-прежнему gate=0; эмиссия a>=1 -> 1; краевые пиксели -> дробный passthrough.
       float gateS=smoothstep(0.4,0.5,alb.a);   // FB85: полоса gate [0.5,0.62)/[0.75,0.87), краевой MSAA smoothstep 0.4-0.5
       float wetS=(alb.a<0.5)?step(0.25,alb.a):step(0.75,alb.a);   // FB85: wet-флаг из alpha
+      // ФБ95-7: вода отражает ВСЕГДА (фидбек «бассейн жоры отражает нормально только когда идёт дождь.
+      // Но бассейн и так вода»): насыщенный синий (0x2f6d9e) + wet-флаг (TILE_WET) = водная гладь;
+      // мокрый асфальт/мощение серые (b-1.5r<0), синей машине wet-бита нет. wK подменяет uWet в
+      // множителях specW: сухая вода бликует зеркалом так же, как в дождь (паритет «дождь-вида»).
+      float wMask=step(0.08, alb.b-alb.r*1.5)*wetS;
+      float wK=max(uWet, wMask);
       float glossS=clamp((alb.a-wetS*0.25-gateS*0.5)/0.12,0.0,1.0)*(1.0-gateS);   // FB85: вес 0.12; самосвеч (gate=1) gloss не получает, как до ФБ85
       if(gateS<0.5 && glossS>0.001){
         vec3 Rf=reflect(normalize(dv), N);
@@ -613,7 +621,7 @@ function tileBuildComp(){
         // в 1.25; MIP-блюр roughness forward пропущен (implicit lod композита чуть резче — в сторону GGX).
         vec3 Rw=normalize(mat3(uCamWorld)*Rf);
         vec3 envS=textureCube(tEnv, vec3(-Rw.x, Rw.yz)).rgb;
-        specS=envS*fr*glossS*1.25;
+        specS=envS*fr*glossS*uEnvS;   // ФБ95-1: было константой 1.25 — в 3-6x сильнее forward envMapIntensity ((0.22+day*0.62)*envI, 14_main:213): дневной витраж СТО/офиса белым зеркалом, ночью блобы carEnvNight на стёклах («отражают черт знает что»)
         specS+=uSunCol*uSunI*sunSh*pow(max(dot(Rf,uSunDirV),0.0),48.0)*fr*glossS*1.5;
         specS+=uMoonCol*uMoonI*pow(max(dot(Rf,uMoonDirV),0.0),64.0)*fr*glossS*1.5;
         for(int k2=0;k2<${TILE.MAXL};k2++){
@@ -635,7 +643,7 @@ function tileBuildComp(){
       // снижены (env-блобы куба неона были видны ВСЕГДЕ), по-тайловый лоб сужен (полоса под
       // источником, а не блоб от каждого неона); цель — паритет с forward-мокрым асфальтом.
       vec3 specW=vec3(0.0);
-      if(wetS>0.5 && gateS<0.5 && uWet>0.01){
+      if(wetS>0.5 && gateS<0.5 && wK>0.01){   // ФБ95-7: гейт по wK (вода сухая тоже)
         vec3 RfW=reflect(normalize(dv), N);
         float ndvW=max(dot(N, -normalize(dv)), 0.0);
         vec3 frW=vec3(0.04)+(vec3(0.96))*pow(vec3(1.0-ndvW), vec3(5.0));
@@ -657,9 +665,9 @@ function tileBuildComp(){
         float wY=uCamWorld[3].y+(mat3(uCamWorld)*dv).y;
         if(uReflK>0.0) envW=mix(envW, textureCube(tRefl, RwW).rgb, uReflK*(1.0-smoothstep(6.0,18.0,wY)));
         envW*=step(0.5,abs(N.y));   // FB87e: wet-env sheen только вверх лицом — вертикальные стены не зеркало города (фидбек «отражают даже стены»)   // FB87: probe реальной сцены вместо чистого неба ФБ87d: probe-куб БЕЗ flip — X-flip был конвенцией ручного куба cityEnv, WebGLCubeRenderTarget семплится напрямую (A/B fb87d_*: с flip отражения зеркалились)
-        specW=envW*frW*uWet*uEnvWI;
-        specW+=uSunCol*uSunI*sunSh*pow(max(dot(RfW,uSunDirV),0.0),40.0)*frW*uWet*0.55;   // FB85-TUNE: 1.2 -> 0.55
-        specW+=uMoonCol*uMoonI*pow(max(dot(RfW,uMoonDirV),0.0),56.0)*frW*uWet*0.55;   // FB85-TUNE: 1.2 -> 0.55
+        specW=envW*frW*wK*uEnvWI;   // ФБ95-7: wK вместо uWet (вода всегда)
+        specW+=uSunCol*uSunI*sunSh*pow(max(dot(RfW,uSunDirV),0.0),40.0)*frW*wK*0.55;   // FB85-TUNE: 1.2 -> 0.55; ФБ95-7: wK
+        specW+=uMoonCol*uMoonI*pow(max(dot(RfW,uMoonDirV),0.0),56.0)*frW*wK*0.55;   // FB85-TUNE: 1.2 -> 0.55; ФБ95-7: wK
         for(int k3=0;k3<${TILE.MAXL};k3++){
           vec4 tl3=floor(texture2D(tTiles,(vec2(tile.x, tile.y*${TILE.MAXL}.0+float(k3))+0.5)/uTilesDim)*255.0+0.5);
           if(tl3.a<0.5) break;
@@ -669,7 +677,7 @@ function tileBuildComp(){
           float att3=clamp(1.0-dist3/uLVPar[li3].x,0.0,1.0);
           att3=pow(att3,max(uLVDecay[li3],0.0));
           if(uLVType[li3]>0.5) att3*=smoothstep(uLVPar[li3].z,uLVPar[li3].w,dot(normalize(dv-uLVPos[li3]),uLVDir[li3]));
-          specW+=uLVCol[li3]*uLVPar[li3].y*att3*pow(max(dot(RfW,L3),0.0),mix(28.0,120.0,uWet))*frW*uWet*0.75;   // FB85-TUNE: 1.8 -> 0.75, лоб mix(10,45) -> mix(28,120)
+          specW+=uLVCol[li3]*uLVPar[li3].y*att3*pow(max(dot(RfW,L3),0.0),mix(28.0,120.0,wK))*frW*wK*0.75;   // FB85-TUNE: 1.8 -> 0.75, лоб mix(10,45) -> mix(28,120)
         }
       }
       // ФБ54f: alpha = маска самосвеч/unlit: col = base*acc + base*(1-acc)*a (самосвеч поверх света)
@@ -695,7 +703,7 @@ function tileBuildComp(){
       gl_FragColor=vec4(col,1.0);
       vec4 preTM=gl_FragColor;   // ФБ90: снимок ДО ACES — пиксели toneMapped:false его и берут
       #include <tonemapping_fragment>
-      gl_FragColor.rgb=mix(gl_FragColor.rgb,preTM.rgb,max(noTM,gateS));   // ФБ90: неон не тонмаппится (паритет с forward)
+      gl_FragColor.rgb=mix(gl_FragColor.rgb,preTM.rgb,noTM);   // ФБ95-3: gateS УБРАН из mix — сырой linear неон (до ACES) после sRGB-кодирования поднимает низкие каналы и дробит hue: красная марка Арасаки (1,0.1,0.2) linear -> РОЗОВАЯ, весь дневной неон бледнее forward; тонмаппинг gate-пикселей теперь паритет с forward, toneMapped:false сохранён через noTM
       #include <encodings_fragment>
       // ФБ54r: туман ПОСЛЕ tonemapping+encoding — порядок чанков r128 meshphysical_frag
       // (... encodings_fragment, fog_fragment ...); раньше туман мешался в LINEAR до
@@ -855,7 +863,8 @@ function tileFrame(nightK){
   const mwi=camera.matrixWorldInverse;
   _tv.copy(sun.position).sub(sun.target.position).transformDirection(mwi); u.uSunDirV.value.copy(_tv);
   u.uSunI.value=sun.intensity; u.uSunCol.value.copy(sun.color); u.uWet.value=AIRF.wet;   // FB85
-  u.uEnvWI.value=(0.22+(1-TILE.nightK)*0.62)*1.5;   // FB87h2: зеркальность чуть тише паритета (фидбек «чуть чуть уменьшить»); 1.8 был паритетом с forward   // FB87g: паритет с forward envMapIntensity≈0.69 (ночь wet=1); 0.6 — эра ФБ85c с фейковым cityEnv   // FB85c: день/ночь как у forward-дорог (14_main:213), wet-буст в uWet
+  u.uEnvWI.value=(0.22+(1-TILE.nightK)*0.62)*1.5;
+  u.uEnvS.value=0.22+(1-TILE.nightK)*0.62;   // ФБ95-1: паритет specS-env с forward (0.22+day*0.62), envI кузовов ~1.1 — та же кривая день/ночь   // FB87h2: зеркальность чуть тише паритета (фидбек «чуть чуть уменьшить»); 1.8 был паритетом с forward   // FB87g: паритет с forward envMapIntensity≈0.69 (ночь wet=1); 0.6 — эра ФБ85c с фейковым cityEnv   // FB85c: день/ночь как у forward-дорог (14_main:213), wet-буст в uWet
   _tv.copy(moon.position).sub(moon.target.position).transformDirection(mwi); u.uMoonDirV.value.copy(_tv);
   u.uMoonI.value=moon.intensity; u.uMoonCol.value.copy(moon.color);
   u.uHemiI.value=hemi.intensity; u.uHemiSky.value.copy(hemi.color); u.uHemiGnd.value.copy(hemi.groundColor);
