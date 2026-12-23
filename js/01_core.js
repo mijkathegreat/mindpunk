@@ -137,16 +137,16 @@ function bloomInit(){
     '  gl_FragColor=vec4(c,1.0);',
     '}'].join('\n')},opt));
   B.mComp=new THREE.ShaderMaterial(Object.assign({uniforms:{tScene:{value:null},tTight:{value:null},tWide:{value:null},s1:{value:0},s2:{value:0},
-      tFx:{value:FXBLANK},sFx:{value:0},
+      tFx:{value:FXBLANK},sFx:{value:0},tFxN:{value:FXBLANK},
       gSat:{value:1},gCon:{value:1},gVig:{value:0},gGrain:{value:0},gTime:{value:0}},
     vertexShader:BLOOM_VS,fragmentShader:[
     'uniform sampler2D tScene; uniform sampler2D tTight; uniform sampler2D tWide;',
-    'uniform float s1; uniform float s2; uniform sampler2D tFx; uniform float sFx; uniform float gSat,gCon,gVig,gGrain,gTime; varying vec2 vUv;',
+    'uniform float s1; uniform float s2; uniform sampler2D tFx; uniform float sFx; uniform sampler2D tFxN; uniform float gSat,gCon,gVig,gGrain,gTime; varying vec2 vUv;',
     'void main(){',
     '  vec2 uv=clamp(vUv,0.002,0.998);',   // ореолы у кромки кадра не тянут «мусор» от ClampToEdge
     '  vec3 c=texture2D(tScene,vUv).rgb;',
     // ФБ59: FX поверх композита (tile); bloom-слагаемые уже учитывают их через tFx в mBright
-    '  if(sFx>0.0){ c+=texture2D(tFx,vUv).rgb; }',
+    '  if(sFx>0.0){ c+=texture2D(tFx,vUv).rgb; vec4 fn=texture2D(tFxN,vUv); c=c*(1.0-fn.a)+fn.rgb; }',   // ФБ99: over-сведение normal-blend FX (fxNRT): аддитив клипал r,g на светлом фоне и желтил «звёздочку» босса
     // ФБ53: дневной композит вызывает mComp с s1=s2=0 (renderFrame, дневная ветка):
     // обе bloom-выборки читали бы тот же текст в тех же координатах просто чтобы
     // умножиться на ноль (ленивости в GLSL нет). Ветка по uniform-ам — весь draw
