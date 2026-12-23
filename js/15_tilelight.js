@@ -22,7 +22,7 @@ const TILE={on:false, uMode:{value:0}, uN:{value:0}, uMrt:{value:0}, TS:32, MAXL
             tiles:null, tileArr:null, tileCnt:null, hide:[], lights:[], blendPatched:[], tx:0, ty:0, w:0, h:0};   // ФБ93-33: [материал, исходный blending] прозрачных lit-материалов — blend-off в пасс A/B
 
 // ФБ85: смачиваемые диэлектрики — wet-флаг в alpha пасс A (полоса 0.25), sheen композита × AIRF.wet
-const TILE_WET=new Set([roadMat,walkMat,roofMat,paveIndMat,paveOldMat,paveEntMat,paveCoreMat,dachaWater,...(window.__waterMats||[])]);   // ФБ95-7: реестр воды (js/02/04) — река/второй пруд не попадали в wet-бит   // FB92: водоём мокрый всегда (его roughness осциллит 13 сам); после честного uWB зеркало пруда в tile не пропадает   // FB87q: откат ФБ87o — трава/лесная подстилка вне мокрого глянца («трава как каток»)
+const TILE_WET=new Set([roadMat,walkMat,roofMat,paveIndMat,paveOldMat,paveEntMat,paveCoreMat,dachaWater,...(window.__waterMats||[]),PUDDLE.mat]);   // ФБ97-Г2: деkal лужи — в G-buffer (standard -> kind 3), композит envMap материала не читает; wet-бит даёт ему specW с probe = отражение города как у дороги («асфальт отражает дома, а лужи не могут»)   // ФБ95-7: реестр воды (js/02/04) — река/второй пруд не попадали в wet-бит   // FB92: водоём мокрый всегда (его roughness осциллит 13 сам); после честного uWB зеркало пруда в tile не пропадает   // FB87q: откат ФБ87o — трава/лесная подстилка вне мокрого глянца («трава как каток»)
 function tileWetFlag(m){ return TILE_WET.has(m); }
 // ПЕРФ-P4: объединённый проход сцены (альбедо + нормали за один render) — только WebGL2.
 // MRT вручную: к FBO рендер-таргета нормалей вторым color-attachment цепляется текстура
@@ -486,6 +486,9 @@ function tileBuildComp(){
     uEnvS:{value:1.0},   // ФБ95-1: вес env-члена specS — паритет с forward envMapIntensity (синк в tileFrame)
     tRefl:{value:null},   // FB87: reflection-probe куб (16_refl)
     uReflK:{value:0},   // FB87: вес probe в env-члене specW
+    uSSAO:{value:0}, uSSAOI:{value:0.5},   // ФБ97: SSAO из G-buffer (ULTRA.ssao)
+    uShafts:{value:0}, uShaftI:{value:1.0}, uSunVis:{value:0}, uMoonVis:{value:0},   // ФБ97: shafts (ULTRA.shafts)
+    uSunSS:{value:new THREE.Vector2()}, uMoonSS:{value:new THREE.Vector2()},   // ФБ97: экранная позиция светила (uv)
     uShadowMap:{value:null}, uShadowMat:{value:new THREE.Matrix4()}, uCamWorld:{value:new THREE.Matrix4()},
     uShadowTexel:{value:new THREE.Vector2(1/2048,1/2048)}, uShadowBias:{value:0}, uShadowNB:{value:0},
     uShadowOn:{value:0}
@@ -501,6 +504,8 @@ function tileBuildComp(){
     uniform float uEnvS;   // ФБ95-1: вес env-члена specS (день/ночь как forward envMapIntensity)
     uniform samplerCube tRefl;   // FB87: reflection-probe реальной сцены (16_refl)
     uniform float uReflK;   // FB87: вес probe (0 = чистый cityEnv, как до ФБ87)
+    uniform float uSSAO, uSSAOI;   // ФБ97: SSAO из G-buffer
+    uniform float uShafts, uShaftI, uSunVis, uMoonVis; uniform vec2 uSunSS, uMoonSS;   // ФБ97: shafts
     uniform vec2 uTilesDim, uRes, uTanHalf; uniform float uTilePx, uNear, uFar;
     uniform vec3 uSunDirV, uSunCol, uMoonDirV, uMoonCol, uHemiSky, uHemiGnd, uFogCol, uHemiDirV;
     uniform float uSunI, uMoonI, uHemiI, uFogD;
@@ -700,6 +705,41 @@ function tileBuildComp(){
       float gMask=step(alb.b, alb.r*0.35)*step(alb.b, alb.g*0.55);
       specS*=1.0-gMask; specW*=1.0-gMask;
       col+=specS+specW;   // ФБ61: блик поверх diffuse (не тонмаппится дважды — до чанков ACES); ФБ85: + мокрый sheen
+      // ФБ97 SSAO: 8 тапов глубины по спирали вокруг пикселя, view-space (N и dv уже там); горизонт-AO
+      // без шума: контактное затемнение в углах/под козырьками/у стен. Гейт — юниформ ULTRA.ssao.
+      if(uSSAO>0.5 && vz<uFar*0.99){
+        vec2 e97=2.2/uRes;
+        float ao97=0.0;
+        for(int i=0;i<8;i++){
+          float a97=0.785398*float(i)+0.392699;
+          vec2 uv2=clamp(vUv+vec2(cos(a97),sin(a97))*e97*(1.0+float(i)*0.5),0.001,0.999);
+          float dz=linZ(texture2D(tDepth,uv2).x);
+          vec3 dv2=vec3((uv2.x*2.0-1.0)*uTanHalf.x*dz,(uv2.y*2.0-1.0)*uTanHalf.y*dz,-dz);
+          vec3 d97=dv2-dv; float dl=length(d97);
+          if(dl>0.02 && dl<2.6 && dz<vz-0.03) ao97+=max(0.0,dot(N,d97/dl))*(1.0-dl/2.6);
+        }
+        col*=1.0-uSSAOI*clamp(ao97*0.16,0.0,1.0);
+      }
+      // ФБ97 shafts: радиальный smear маски (небо по глубине + яркое альбедо) ОТ экрана светила
+      // наружу через пиксель — лучи между зданиями от солнца/луны/неона. 10 тапов, затухание 0.78.
+      if(uShafts>0.5 && (uSunVis>0.5||uMoonVis>0.5)){
+        vec2 ss97=mix(uMoonSS,uSunSS,step(0.5,uSunVis));
+        vec2 dirv=vUv-ss97; float sl=length(dirv);
+        if(sl>0.002){
+          float acc97=0.0, w97=1.0;
+          for(int i=1;i<=10;i++){
+            vec2 uv2=ss97+dirv*(1.0+float(i)*0.14);
+            if(uv2.x>=0.0&&uv2.x<=1.0&&uv2.y>=0.0&&uv2.y<=1.0){
+              float dz=linZ(texture2D(tDepth,uv2).x);
+              float m97=(dz>=uFar*0.999?1.0:0.0)+smoothstep(0.55,1.2,dot(texture2D(tAlbedo,uv2).rgb,vec3(0.33)));
+              acc97+=w97*min(m97,1.5);
+            }
+            w97*=0.78;
+          }
+          vec3 sc97=uSunVis>0.5?uSunCol*uSunI:uMoonCol*uMoonI;
+          col+=sc97*acc97*0.05*uShaftI;
+        }
+      }
       gl_FragColor=vec4(col,1.0);
       vec4 preTM=gl_FragColor;   // ФБ90: снимок ДО ACES — пиксели toneMapped:false его и берут
       #include <tonemapping_fragment>
@@ -877,6 +917,22 @@ function tileFrame(nightK){
   u.uShadowTexel.value.set(1/(sun.shadow.mapSize.x||2048), 1/(sun.shadow.mapSize.y||2048));
   u.uShadowBias.value=sun.shadow.bias||0; u.uShadowNB.value=sun.shadow.normalBias||0;
   u.uCamWorld.value.copy(camera.matrixWorld);
+  // ФБ97: пер-кадровые юниформы ULTRA + экранная позиция светил для shafts (проекция view-space точки;
+  // впереди камера -> view z<0, ndc = view.xy / (-z*tanHalf), uv = ndc*0.5+0.5)
+  const U97=window.__ULTRA;
+  u.uSSAO.value=(U97&&U97.on&&U97.ssao)?1:0;
+  u.uShafts.value=(U97&&U97.on&&U97.shafts)?1:0;
+  u.uSunVis.value=0; u.uMoonVis.value=0;
+  if(U97&&U97.on&&U97.shafts){
+    _tv.copy(sun.position).applyMatrix4(mwi);
+    if(_tv.z<-0.001&&sun.intensity>0.02){ _tv.multiplyScalar(1.0/-_tv.z);
+      u.uSunSS.value.set(_tv.x/u.uTanHalf.value.x*0.5+0.5, _tv.y/u.uTanHalf.value.y*0.5+0.5);
+      if(u.uSunSS.value.x>-0.4&&u.uSunSS.value.x<1.4&&u.uSunSS.value.y>-0.4&&u.uSunSS.value.y<1.4) u.uSunVis.value=1; }
+    _tv.copy(moon.position).applyMatrix4(mwi);
+    if(_tv.z<-0.001&&moon.intensity>0.02){ _tv.multiplyScalar(1.0/-_tv.z);
+      u.uMoonSS.value.set(_tv.x/u.uTanHalf.value.x*0.5+0.5, _tv.y/u.uTanHalf.value.y*0.5+0.5);
+      if(u.uMoonSS.value.x>-0.4&&u.uMoonSS.value.x<1.4&&u.uMoonSS.value.y>-0.4&&u.uMoonSS.value.y<1.4) u.uMoonVis.value=1; }
+  }
   const n=TILE.lights.length;
   u.uLN.value=n;
   for(let i=0;i<n;i++){
