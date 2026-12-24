@@ -188,7 +188,13 @@ function tileCollect(){
       const std=m.isMeshStandardMaterial||m.isMeshPhysicalMaterial;
       const objFX=o.isPoints||o.isLine||o.isSprite;   // объектная составляющая условия — тип встреченного объекта
       let kind;
-      if(!std&&(m.transparent||m.blending!==THREE.NormalBlending||objFX)) kind=(m===lampConeMat||m===beamMat)?2:1;
+      // ФБ104: std с НАСТОЯЩИМ просвечиванием (userData.tileOver: офисный витраж, щит риот) -> layer 3 (over),
+      // а НЕ в G-buffer: там прозрачные lit рисуются без блендинга (alpha = служебный флаг ФБ93-33),
+      // и композит рисовал их непрозрачной глянце-плитой («окна искажают то, что за ними» в tile).
+      // Вода/пруды (TILE_WET) и декали (граффити, лужи) в тег СОЗНАТЕЛЬНО не входят: им нужна
+      // лайтинг тайлов в G-buffer (ФБ93-33/97).
+      if(std&&m.transparent&&m.userData.tileOver) kind=1;
+      else if(!std&&(m.transparent||m.blending!==THREE.NormalBlending||objFX)) kind=(m===lampConeMat||m===beamMat)?2:1;
       else if(std) kind=3;
       else if(m.isMeshBasicMaterial) kind=4;
       else kind=0;
@@ -1119,8 +1125,8 @@ function tileBloomRelease(){
   renderFrame=function(nightK){ renderer.info.reset();   // ФБ68: reset за кадр — оригинал renderFrame ресетит сам,
     // но tile-ветка его минует; без этого info.render копилось от открытия страницы (dbg-HUD/пробы читали накопленное)
     if(TILE.on) tileFrame(nightK); else _rf(nightK); };
-  window.addEventListener('keydown',e=>{
-    if(e.code!=='KeyT'||e.repeat) return;
+  window.tileState=function(){ return TILE.on?1:0; };   // ФБ103-1: window-прокси подписи меню — TILE это const глобальной лексической области, НА window его нет
+  window.tileToggle=function(){   // ФБ103-1: тело тумблера вынесено — строка меню «TILED LIGHT» зовёт его же (поведение KeyT не изменилось)
     TILE.on=!TILE.on; TILE_ACTIVE=TILE.on;   // ФБ66: зеркало для frame() js/14 (var вне TDZ — см. объявление в js/14)
     // ФБ59: при выключении — слои обратно в 0 (1=FX-пасс, 2=бан-конусы/beam) и sFx в нуль:
     // юниформы mBright/mComp ОБЩИЕ с форвардом — протухший tFx размазал бы кадр
@@ -1131,6 +1137,10 @@ function tileBloomRelease(){
       tileBloomRelease();   // ФБ-r1-3: полный релиз BLOOM, rtA-E в null, B.w/B.h=0 — форвард реаллоцирует на следующем кадре
     }
     showMsg(TILE.on?'TILED LIGHT: ВКЛ (T — выкл, тени/стёкла/спрайты в G-buffer не входят)':'TILED LIGHT: ВЫКЛ',1.8);
+  };
+  window.addEventListener('keydown',e=>{
+    if(e.code!=='KeyT'||e.repeat) return;
+    window.tileToggle();
   });
 })();
 
