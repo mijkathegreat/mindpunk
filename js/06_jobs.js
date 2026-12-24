@@ -12,8 +12,12 @@
 // ============================================================
 const STASH_PTS=[[214,192],[336,241],[286,177],[172,230],[26,436],[392,13],[306,130],[130,64],[410,350],[80,180]];   // [0] не [232,246]: roofSnap возвращает ЦЕНТР ближайшей крыши — на офисе это точка вертолёта (тайник под ним); теперь ближайшая крыша — клуба. [1] — пол пентхауса Arasaka (у плиты нет floorRect: тайник тонул в корпусе)
 const stashes=[];
-const stashMat=new THREE.MeshStandardMaterial({color:0x3a2f16,roughness:0.6,emissive:0x9a6a12,emissiveIntensity:0.55});
-const stashGeo=new THREE.BoxGeometry(0.55,0.4,0.42);
+// ФБ105-7: сундук с крышкой и слитками золота вместо светящегося кирпича (emissive-коробка)
+const stashWoodMat=new THREE.MeshStandardMaterial({color:0x6b4a2a,roughness:0.82});
+const stashGoldMat=new THREE.MeshStandardMaterial({color:0xffc93c,roughness:0.28,metalness:0.9,emissive:0x442f00,emissiveIntensity:0.6});
+const stashBodyGeo=new THREE.BoxGeometry(0.62,0.34,0.46);
+const stashLidGeo=new THREE.BoxGeometry(0.64,0.1,0.48);
+const stashIngotGeo=new THREE.BoxGeometry(0.16,0.07,0.09);
 const STASH={hinted:false,got:0};
 (function stashBuild(){
   // точка могла попасть в двор между домами деления квартала — снапим к центру
@@ -48,13 +52,18 @@ const STASH={hinted:false,got:0};
     const snap=roofSnap(sx,sz);
     if(!snap) continue;
     const [cx,cz,y]=snap; taken.push([cx,cz]);
-    const crate=new THREE.Mesh(stashGeo,stashMat);
-    crate.position.set(cx,y+0.22,cz); crate.castShadow=false;
+    const grp=new THREE.Group();
+    const body=new THREE.Mesh(stashBodyGeo,stashWoodMat); body.position.set(0,0.17,0);
+    const lid=new THREE.Mesh(stashLidGeo,stashWoodMat); lid.position.set(0,0.38,-0.06); lid.rotation.x=-0.35;   // приоткрытая крышка
+    grp.add(body,lid);
+    for(let gi2=0;gi2<3;gi2++){ const ig=new THREE.Mesh(stashIngotGeo,stashGoldMat);
+      ig.position.set(-0.14+gi2*0.14,0.36+gi2*0.015,0.06-gi2*0.05); ig.rotation.y=gi2*0.5; grp.add(ig); }
+    grp.position.set(cx,y,cz); grp.castShadow=false;
     const spr=new THREE.Sprite(new THREE.SpriteMaterial({map:glowT,color:0xffb24a,transparent:true,
-      blending:THREE.AdditiveBlending,depthWrite:false,opacity:0.5}));
-    spr.scale.setScalar(1.6); spr.position.set(cx,y+0.6,cz);
-    scene.add(crate,spr);
-    stashes.push({x:cx,z:cz,y,crate,spr,opened:false});
+      blending:THREE.AdditiveBlending,depthWrite:false,opacity:0.32}));
+    spr.scale.setScalar(0.9); spr.position.set(cx,y+0.62,cz);   // маяк мягче прежнего блоба 1.6 («уродские ... без глитча»)
+    scene.add(grp,spr);
+    stashes.push({x:cx,z:cz,y,crate:grp,spr,opened:false});
   }
 })();
 function stashInteract(){   // E-цепочка на ногах: вскрыть тайник под ногами
