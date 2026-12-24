@@ -239,7 +239,8 @@ function reflSet(n){
   n=Math.max(0,Math.min(3,n|0));
   if(n===REFL.level) return;
   REFL.level=n;
-  REFL.built=-1;   // proxy пересоберётся на следующем кадре
+  if(REFL.built!==lvl) REFL.built=-1;   // ФБ101: сборка этого уровня из прогрева РЕЖИМЫ сохраняется —
+  // первый Y не пересобирает proxy (одноразовый hitch уходил игроку в полёт)
   if(n>0&&typeof showMsg==='function') showMsg('ОТРАЖЕНИЯ: '+REFL_NAMES[n],1.8);
 }
 window.reflSet=reflSet;
@@ -256,3 +257,6 @@ if(typeof window.__ultraPending==='number'&&window.__ultraPending>=0&&window.__U
 // Хук ПОСЛЕ tile-обёртки renderFrame (15:769-772): цепочка 16->15->orig
 const _rf16=renderFrame;
 renderFrame=function(nightK){ reflFrame(nightK); return _rf16(nightK); };
+// ФБ101: старт прогрева после ПОСЛЕДНЕГО файла — compile-волна js/14 идёт уже после tilePrePatch
+// (одна волна компиляции вместо двух) и ярлык ПРОГРЕВ в лоадере стоит после всех файловых (бар не откатывается).
+prewarmStart();
