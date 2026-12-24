@@ -377,6 +377,9 @@ function frame(){
       // не тронуты: ночной свет чужих машин — дизайн города.
       if(c.showcar&&!(c===driving?playerLightsOn:(c.lightsOn!==false))) continue;
       const dx=c.g.position.x-PX, dz=c.g.position.z-PZ, d2=dx*dx+dz*dz;
+      // ФБ105-4: СВОЯ машина (showcar/купе) держит приоритетный слот фар на ЛЮБОЙ дистанции —
+      // гейт 65 м отрезал SpotLight своей машины: пешком отбегая от шоукара лужа фар гасла (фидбек)
+      if(c.showcar){ headCand.push([-1,c]); continue; }
       if(d2<4225) headCand.push([d2,c]);
     }
     headCand.sort((a,b)=>a[0]-b[0]);
