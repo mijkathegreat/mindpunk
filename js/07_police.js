@@ -73,6 +73,7 @@ const riotHelmMat=stdMat(0x2a3038,0.5,{metalness:0.4});
 const riotVisorMat=stdMat(0x0a0c10,0.2,{metalness:0.6});
 const riotVestMat=stdMat(0x1c242e,0.8);
 const riotShieldMat=new THREE.MeshStandardMaterial({color:0x9fc4d8,roughness:0.12,metalness:0.1,transparent:true,opacity:0.45});
+riotShieldMat.userData.tileOver=true;   // ФБ104: тот же тег, что у glassMatOff — щит риот просвечиваем, в tile не должен становиться непрозрачной плитой
 const RIOT_SHIELD_HP=3;
 function makeCop(){   // ФБ26:riot-комплект строится ВСЕМ (скрытые меши не рендерятся); наряд — riotDress
   const g=new THREE.Group(); g.userData.isPedRoot=true;
