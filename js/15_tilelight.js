@@ -1037,7 +1037,7 @@ function tileFrame(nightK){
   const wasAC=renderer.autoClear; renderer.autoClear=false;
   const camMask=camera.layers.mask; camera.layers.set(1);
   renderer.render(scene,camera);
-  camera.layers.mask=camMask; renderer.autoClear=wasAC;
+  camera.layers.mask=camMask;   // ФБ100: autoClear НЕ восстанавливаем до fxN-пасса — r128 render() при autoClear=true авто-чистит fxNRT текущим клар-цветом cc с альбой 1 и затирает ручной прозрачный клар (0,0,0,0); fn.a=1 в mComp гасил бы весь композит в чёрный
   // ФБ99: over-пасс normal-blend FX (layer 3) -> fxNRT (clear alpha 0, CustomBlending свипнут):
   // mComp сводит результат как over поверх композита+аддитивных FX — паритет с форвардом
   renderer.setRenderTarget(TILE.fxNRT);
@@ -1045,7 +1045,7 @@ function tileFrame(nightK){
   tileFxOverSwap(true);
   camera.layers.set(3);
   renderer.render(scene,camera);
-  camera.layers.mask=camMask; tileFxOverSwap(false);
+  camera.layers.mask=camMask; tileFxOverSwap(false); renderer.autoClear=wasAC;   // ФБ100: восстановление после fxN-пасса
   B.mBright.uniforms.tFx.value=TILE.fxRT.texture; B.mBright.uniforms.sFx.value=1;
   B.mComp.uniforms.tFx.value=TILE.fxRT.texture; B.mComp.uniforms.sFx.value=1;
   B.mComp.uniforms.tFxN.value=TILE.fxNRT.texture;   // ФБ99
