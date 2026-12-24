@@ -2209,7 +2209,7 @@ function drawMapDynamic(g,size,src,cxm,czm,mapR,labels){
 // startTime в конце восстанавливается (прокат ровно по кругу — время суток то же),
 // бюджет 9 с (потом — сразу в игру), экран загрузки гаснет по готовности.
 const WARM={on:false};
-(function prewarmAll(){
+function prewarmStart(){   // ФБ101: старт отложен на конец js/16 — одна волна компиляции (tilePrePatch уже отработал) и порядок бара лоадера
   const t0=performance.now(), base=startTime;
   const lbl=document.getElementById('bootlbl'), fill=document.getElementById('bootfill');
   const bs=window.__bootSteps||17;   // №17: число ступеней — из лоадера city.html (__bootSteps=BOOT_FILES.length+1); фолбэк 17 = 16 файлов + прогрев
@@ -2235,9 +2235,22 @@ const WARM={on:false};
     renderer.setScissorTest(st); renderer.setScissor(sc); renderer.setViewport(vp);
   }
   // смещения старта, мс: t = 0 / 0.2 / 0.45 / 0.517 (закат) / 0.6 (ночь) / 0.8 / 0.9 (предрассвет) / 1.0
+  // ФБ101: обзор режется на 4 слайса по дальности от ov-камеры — один тик warmStep = один слайс:
+  // ночной компил (~150 программ) не морозит main-thread и boot-UI одним 4-5-секундным блоком.
+  const OVSLICES=4; const OVFARE=[470,520,570,1400];
+  function ovSlice(s){
+    renderer.getViewport(vp); renderer.getScissor(sc);
+    const st=renderer.getScissorTest();
+    renderer.setViewport(0,0,16,16); renderer.setScissor(0,0,16,16); renderer.setScissorTest(true);
+    const f0=ov.far; ov.far=OVFARE[s]; ov.updateProjectionMatrix();
+    renderer.render(scene,ov);
+    ov.far=f0; ov.updateProjectionMatrix();
+    renderer.setScissorTest(st); renderer.setScissor(sc); renderer.setViewport(vp);
+  }
   const STAMPS=[0,12000,27000,31000,36000,48000,54000,60000];
   const OVPASS={12000:1,31000:1,36000:1};   // обзорный прогон: день / закат / ночь
-  let k=0;
+  let k=0;   // ФБ101: индекс штампа; sl/sliceTick — тики слайсов обзорного прогона (на тике слайса k не движется)
+  let sl=0, sliceTick=false;
   function finish(){
     startTime=base; WARM.on=false; qHoldUntil=performance.now()+4000;
     if(window.__bootDone) setTimeout(window.__bootDone,80);   // FB43: экран гаснет по готовности
@@ -2251,8 +2264,13 @@ const WARM={on:false};
     try{
       if(k<STAMPS.length){
         const st=STAMPS[k];
-        startTime=base-st; WARM.on=true; frame(); WARM.on=false;   // один настоящий кадр этого времени суток
-        if(OVPASS[st]) overview();
+        if(sl===0){
+          startTime=base-st; WARM.on=true; frame(); WARM.on=false;   // один настоящий кадр этого времени суток
+          if(OVPASS[st]){ sl=1; sliceTick=true; }   // ФБ101: обзор — серией тиков слайсов, не одним блоком
+        } else {
+          ovSlice(sl); sl++;   // ФБ101: один тик warmStep = один слайс обзорного прогона
+          if(sl>=OVSLICES){ sl=0; } else sliceTick=true;
+        }
         say('СУТКИ '+Math.round(st/600)+'% · '+ (k+1)+'/'+STAMPS.length, 90+Math.round((k+1)/STAMPS.length*10));
       } else if(k<STAMPS.length+POSES.length){
         const P0=POSES[k-STAMPS.length];
@@ -2312,14 +2330,27 @@ const WARM={on:false};
         renderer.setScissorTest(st78); renderer.setScissor(sc); renderer.setViewport(vp);
         say('ФАСАДЫ', 97);
       }
-    }catch(e){ startTime=base; finish(); return; }   // прогрев не обязателен для игры
-    k++;
-    if(performance.now()-t0>15000&&k<STAMPS.length+POSES.length) k=STAMPS.length+POSES.length;   // ФБ78-3b: бюджет 15 с режет только штампы/ПОИ (прыжок к FORCE-SWEEP) — фазы FORCE-SWEEP и СТЫКИ исполняются всегда (на SwiftShader штампы с компиляциями съедали бюджет до фазы стыков, и стык 17:00 снова фризил)
-    if(k>=STAMPS.length+POSES.length+3) finish(); else requestAnimationFrame(warmStep);   // ФБ78-8: +фаза ФАСАДЫ   // бюджет 15 с режет только штампы/ПОИ — FORCE-SWEEP и СТЫКИ исполняются всегда (на SwiftShader штампы с компиляциями съедают бюджет до фазы стыков, и стык 17:00 снова фризил)
+      else if(k===STAMPS.length+POSES.length+3){
+        // ФБ101: РЕЖИМЫ — латентные компилы пользовательских режимов уходят в boot (экран под
+        // лоадером): дождевые линии (LineBasic additive, ленивый buildRain на первом R) и клоны
+        // отражений (toneMapped=false) компилируются здесь, а не при первом нажатии R/Y.
+        if(!RAIN.pts) buildRain();
+        RAIN.pts.visible=true;
+        renderer.setRenderTarget(null); overview();
+        RAIN.pts.visible=false;   // RAIN.on=false — первый R лишь включит visible (звук — жест)
+        if(typeof reflBuild==='function'&&REFL.built!==2){ reflBuild(2); REFL.built=2; reflEnsureCube(reflSize(2));
+          try{ renderer.compile(REFL.scene, REFL.faces[0]); }catch(e101){} }
+        say('РЕЖИМЫ', 97);
+      }
+    }catch(e){ startTime=base; window.__warmErr=String(e&&e.message||e); finish(); return; }   // прогрев не обязателен для игры; ФБ101: ошибка пишется — молчаливый обрыв стал виден
+    if(!sliceTick) k++;   // ФБ101: тик слайса обзорного прогона штамп не двигает
+    sliceTick=false;
+    if(performance.now()-t0>15000&&k<STAMPS.length+POSES.length){ k=STAMPS.length+POSES.length; sl=0; }   // ФБ78-3b: бюджет 15 с режет только штампы/ПОИ (прыжок к FORCE-SWEEP) — фазы FORCE-SWEEP и СТЫКИ исполняются всегда
+    if(k>=STAMPS.length+POSES.length+4) finish(); else requestAnimationFrame(warmStep);   // ФБ78-8: +ФАСАДЫ; ФБ101: +РЕЖИМЫ
   }
   say('СТАРТ',90);
   requestAnimationFrame(warmStep);
-})();
+}
 
 // ?pose=1 — режим фотосессии для отладки моделей: игрок невидим, камера
 // каждый кадр ставится из window.__poseCam {pos,tgt,fov}. На игру не влияет.
