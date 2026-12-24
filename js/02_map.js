@@ -3337,7 +3337,9 @@ function rawColorMat(mat,key){
       .replace('#include <encodings_fragment>','/* sRGB encode пропущен: цвет как в материале */')
       .replace('#include <colorspace_fragment>','/* sRGB encode пропущен */');
   };
-  mat.customProgramCacheKey=()=>'raw_'+key;
+  // ФБ101: уникальный ключ снят — шейдер rawColorMat уже отличается от базового MeshBasic через
+  // onBeforeCompile.toString() в дефолтном cacheKey; одинаковые параметры raw (map/fog/side) делят
+  // одну программу (~186 raw-компиляций сворачиваются в десятки), ключ-параметр оставлен в сигнатуре.
   return mat;
 }
 const arasakaRedMat=rawColorMat(new THREE.MeshBasicMaterial({color:0xd0111b,fog:false}),'arasakaRed'); // кромки ярусов: глубокий зловещий красный (ФБ12-4: fog:false — с смотровой 300-550 м неон таял в дымке)
