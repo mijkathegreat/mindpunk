@@ -143,21 +143,26 @@
   .tbtn b{font-size:16px;line-height:1}
   .tbtn i{font-style:normal;font-size:8px;line-height:1;opacity:.8;letter-spacing:.4px}
   .tbtn.on{background:rgba(57,255,112,.3);border-color:#39ff70}
-  #tFire{right:calc(20px + env(safe-area-inset-right));bottom:calc(20px + env(safe-area-inset-bottom));
+  /* ФБ103-3: раскладка — НЕ один ряд, а группы под большой палец: угол ОГОНЬ+ПРЫЖОК (самое частое),
+     над ПРЫЖКОМ колонка E (взаимодействие), машина-колонка SHIFT/РУЧНИК/СИГНАЛ, ПРИЦЕЛ левее
+     нижнего ряда, утилиты Q/M/F — вертикальный стек у правого края (редкие тапы не тянутся поперёк
+     экрана, как прежний ряд до right:392). E ВЫШЕ #tElev — панель лифта занимает bottom 20..~118 */
+  #tFire{right:calc(18px + env(safe-area-inset-right));bottom:calc(18px + env(safe-area-inset-bottom));
     width:92px;height:92px;border-color:rgba(255,80,90,.6);color:#ffd7d7}
   #tFire b{font-size:14px}
-  #tE{right:calc(36px + env(safe-area-inset-right));bottom:calc(130px + env(safe-area-inset-bottom));width:62px;height:58px}
   .tsm{width:58px;height:50px}
-  #tQ{right:calc(110px + env(safe-area-inset-right));bottom:calc(138px + env(safe-area-inset-bottom))}
-  #tM{right:calc(174px + env(safe-area-inset-right));bottom:calc(138px + env(safe-area-inset-bottom))}
-  #tF{right:calc(238px + env(safe-area-inset-right));bottom:calc(138px + env(safe-area-inset-bottom))}
-  #tShift{right:calc(302px + env(safe-area-inset-right));bottom:calc(138px + env(safe-area-inset-bottom))}
-  #tJump{right:calc(302px + env(safe-area-inset-right));bottom:calc(76px + env(safe-area-inset-bottom))}   /* ПРЫЖОК пешком (фидбек тача «нельзя прыгнуть»): в машине Space=РУЧНИК — кнопка прячется, чтобы не конфликтовать */
+  #tJump{right:calc(122px + env(safe-area-inset-right));bottom:calc(18px + env(safe-area-inset-bottom));width:68px;height:56px}   /* ПРЫЖОК/ВВЕРХ: левее ОГНЯ; в машине Space=РУЧНИК — кнопка прячется, чтобы не конфликтовать */
+  #tE{right:calc(122px + env(safe-area-inset-right));bottom:calc(130px + env(safe-area-inset-bottom));width:62px;height:58px}
+  #tShift{right:calc(198px + env(safe-area-inset-right));bottom:calc(18px + env(safe-area-inset-bottom));width:64px;height:50px}
+  #tSpace{right:calc(198px + env(safe-area-inset-right));bottom:calc(76px + env(safe-area-inset-bottom));width:64px;height:50px}   /* РУЧНИК: над SHIFT (виден только в машине) */
+  #tHorn{right:calc(198px + env(safe-area-inset-right));bottom:calc(134px + env(safe-area-inset-bottom));width:64px;height:50px}   /* СИГНАЛ: над РУЧНИКом (виден только в машине) */
+  #tZ{right:calc(274px + env(safe-area-inset-right));bottom:calc(18px + env(safe-area-inset-bottom));width:64px;height:50px}   /* ПРИЦЕЛ снайперки: левый край нижнего ряда (пешком, снайперка в руках) */
+  #tF{right:calc(30px + env(safe-area-inset-right));bottom:calc(182px + env(safe-area-inset-bottom));width:52px;height:42px}
+  #tM{right:calc(30px + env(safe-area-inset-right));bottom:calc(226px + env(safe-area-inset-bottom));width:52px;height:42px}
+  #tQ{right:calc(30px + env(safe-area-inset-right));bottom:calc(270px + env(safe-area-inset-bottom));width:52px;height:42px}   /* утилиты — вертикальный стек; верх (270+42=312) не задевает #tMenu (top 172) даже на 360px-экране */
   #tMenu{position:fixed;right:calc(22px + env(safe-area-inset-right));top:calc(172px + env(safe-area-inset-top));
     width:64px;height:44px;z-index:50}   /* МЕНЮ: ВНЕ #tClust (fixed в body) — scale(.68) кластера на фуллскрине тащил кнопку к центру экрана */
-  #tSpace{right:calc(392px + env(safe-area-inset-right));bottom:calc(138px + env(safe-area-inset-bottom));width:64px}   /* РУЧНИК: жил без позиции и висел посреди экрана */
-  #tHorn{right:calc(392px + env(safe-area-inset-right));bottom:calc(76px + env(safe-area-inset-bottom));width:64px}   /* под РУЧНИКом: гудок виден только в машине */
-  #tZ{right:calc(392px + env(safe-area-inset-right));bottom:calc(206px + env(safe-area-inset-bottom));width:64px}   /* ПРИЦЕЛ снайперки: пешком, слот РУЧНИКА свободен */
+  body.touch #tMenu{right:auto;left:calc(50% - 32px);top:auto;bottom:calc(14px + env(safe-area-inset-bottom))}   /* ФБ103-3: на телефоне МЕНЮ вниз по центру — на низких экранах (высота <=380) правый верх занят HUD-счётчиками, и вертикальный стек Q/M/F упирался в кнопку меню (рендер temp/fb103_touch_layout.png) */
   #scope{position:fixed;inset:0;display:none;pointer-events:none;z-index:6;background:radial-gradient(circle at 50% 50%,rgba(0,0,0,0) 0 33vmin,rgba(0,0,0,.6) 34vmin,rgba(0,0,0,.97) 37vmin)}
   #scope:before,#scope:after{content:'';position:absolute;left:50%;top:50%;background:rgba(8,18,12,.85)}
   #scope:before{width:66vmin;height:1.5px;transform:translate(-50%,-50%)}
@@ -322,7 +327,7 @@
   const BOOT_FILES=['js/00_assets.js','js/01_core.js','js/02_map.js','js/03_cars.js','js/04_city_life.js','js/05_economy.js','js/06_jobs.js','js/07_police.js','js/08_tower.js','js/09_player.js','js/10_demo_save.js','js/11_ui_input.js','js/12_story.js','js/13_weather_fx.js','js/14_main.js','js/15_tilelight.js','js/16_refl.js'];   // ФБ87
   const BOOT_STEP={'00_assets':'ТЕКСТУРЫ','01_core':'РЕНДЕР','02_map':'СТРОИМ ГОРОД','03_cars':'ТАЧКИ','04_city_life':'ПЕШЕХОДЫ','05_economy':'ЭКОНОМИКА','06_jobs':'РАБОТЫ','07_police':'ПОЛИЦИЯ','08_tower':'БАШНИ','09_player':'ИГРОК','10_demo_save':'СЕЙВЫ','11_ui_input':'ИНТЕРФЕЙС','12_story':'СЮЖЕТ','13_weather_fx':'ПОГОДА','14_main':'ЗАПУСК','15_tilelight':'TILED-СВЕТ','16_refl':'ОТРАЖЕНИЯ'};
   window.__bootSteps=BOOT_FILES.length+1;   // №17: единый источник правды числа ступеней — 16 файлов + прогрев WARM (читается в js/14_main warmStep)
-  window.__BUILD='v1.2.2';   // ФБ96-7: semver-штамп — ЕДИНЫЙ источник правды (js/16 только читает); +minor на релизный раунд (v1.1.0, v1.2.0…), +patch на хотфикс между релизами (v1.0.1)
+  window.__BUILD='v1.3.0';   // ФБ96-7: semver-штамп — ЕДИНЫЙ источник правды (js/16 только читает); +minor на релизный раунд (v1.1.0, v1.2.0…), +patch на хотфикс между релизами (v1.0.1)
   (function(){ var bs=document.getElementById('bootsub'); if(bs) bs.textContent='СБОРКА '+window.__BUILD+' · процедурный город · three.js r128'; })();   // ФБ96-6: штамп на загрузочном экране с первой секунды (раньше js/16 писал его в конце boot, плюс showMsg-табличка после загрузки)
   const box=document.getElementById('boot'), fill=document.getElementById('bootfill'), lbl=document.getElementById('bootlbl');
   let i=0, done=false;
