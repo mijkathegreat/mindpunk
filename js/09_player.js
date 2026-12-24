@@ -33,7 +33,7 @@ function makePlayer(){
 const player=makePlayer(); scene.add(player.g);
 const playerState={x:234, z:217, y:0, vy:0, yaw:0, pitch:0.16, spd:0, vx:0, vz:0, walkPhase:0, sprinting:false, flashOn:false};
 player.g.position.set(playerState.x,0,playerState.z);
-const jetFlame=new THREE.Mesh(new THREE.ConeGeometry(0.16,0.45,8), new THREE.MeshBasicMaterial({color:0xff8833,transparent:true,opacity:0.85}));
+const jetFlame=new THREE.Mesh(new THREE.ConeGeometry(0.16,0.45,8), new THREE.MeshStandardMaterial({color:0x000000,emissive:0xff9a40,emissiveIntensity:3.2,toneMapped:false}));   // ФБ105-8: emissive HDR в G-buffer — bright-pass bloom (порог 0.78) его берёт в обоих режимах; аддитивный basic с luminance ~0.6 не блинцевал
 jetFlame.rotation.x=Math.PI; jetFlame.position.set(0,0.72,0); jetFlame.visible=false;
 player.g.add(jetFlame);
 // player blob shadow
@@ -313,14 +313,15 @@ const rocketBodyGeo=new THREE.ConeGeometry(0.09,0.42,8).rotateX(Math.PI/2);
 // 07_police:606): был new SpriteMaterial на каждую ракету, а демонтаж (10_demo_save
 // updateRockets: scene.remove без dispose) держал запись программы в кэше шейдеров.
 // Материал после создания нигде не мутируется — sharing идентичен; glowT общая — НЕ диспозить.
-const rocketFlameMat=new THREE.SpriteMaterial({map:glowT,color:0xff8830,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false});
+const rocketFlameMat=new THREE.MeshStandardMaterial({color:0x000000,emissive:0xff8830,emissiveIntensity:3.2,toneMapped:false});   // ФБ105-8: emissive HDR в G-buffer (bloom в обоих режимах); был аддитивный SpriteMaterial — bright-pass его не берёт
+const rocketFlameGeo=new THREE.SphereGeometry(0.16,8,6);
 function fireRocket(){
   const mp=muzzle.getWorldPosition(new THREE.Vector3());
   ray.setFromCamera(aimV2,camera);
   const dir=ray.ray.direction.clone();
   const m=new THREE.Group();
   m.add(new THREE.Mesh(rocketBodyGeo,gunMetal));
-  const fl=new THREE.Sprite(rocketFlameMat); // ФБ53: факел на ОБЩЕМ rocketFlameMat — был свой материал на залп
+  const fl=new THREE.Mesh(rocketFlameGeo,rocketFlameMat); // ФБ53/ФБ105-8: факел на ОБЩЕМ материале — был свой материал на залп; меш вместо спрайта — bloom bright-pass (ФБ105-8)
   fl.scale.setScalar(0.8); fl.position.z=-0.32;
   m.add(fl);
   m.position.copy(mp);
