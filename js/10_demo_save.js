@@ -589,7 +589,7 @@ function muzzleFlash(mp){   // mp — мировые координаты яко
 }
 for(let i=0;i<peds.length;i++){ peds[i].g.userData.pedIdx=i; peds[i].sh=true; peds[i].vis=true; }
 for(let i=0;i<cars.length;i++) cars[i].g.userData.carIdx=i;
-const ray=new THREE.Raycaster(); ray.far=60;
+const ray=new THREE.Raycaster(); ray.far=60; ray.layers.enable(3);   // ФБ105-2: Raycaster тестирует object.layers — over-слой tile (витраж/щит) на layer 3: пули проходили сквозь стекло НЕ разбивая (в форварде layer 0 — ломалось)
 const aimV2=new THREE.Vector2(0,0);
 const excludeObjs=new Set([player.g,blob,headGlowP,tailGlowP,skyMesh]);
 function isExcluded(o){ let cur=o; while(cur){ if(excludeObjs.has(cur)) return true; cur=cur.parent; } return false; }
