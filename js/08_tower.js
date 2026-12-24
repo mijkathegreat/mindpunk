@@ -105,7 +105,7 @@ const ELEV=(function(){
   // кнопочная панель: 9 этажей + крыша, снизу вверх 1..9 К
   const btnMat=LV.map(()=>new THREE.MeshBasicMaterial({color:0x2a2f34}));
   cab.add(new THREE.Mesh(mkBox(0.05,1.85,0.26,SH0+0.28,1.85,SZ0+1.0,1,1,false),mFrame));
-  for(let i=0;i<NL;i++) cab.add(new THREE.Mesh(mkBox(0.05,0.14,0.2,SH0+0.31,1.0+i*0.185,SZ0+1.0,1,1,false),btnMat[i]));
+  for(let i=0;i<NL;i++) cab.add(new THREE.Mesh(mkBox(0.05,0.14,0.2,SH0+0.31,0.98+i*0.16,SZ0+1.0,1,1,false),btnMat[i]));   // ФБ105-5: шаг 0.16 — при 0.185 верхняя кнопка (9 этаж/К) вылезала за лампу кабины (2.71) («номер этажа не помещается»)
   // створки двери кабины
   const cabDoor=[];
   for(const dx of [DX0+LEAF/2,DX1-LEAF/2]){
