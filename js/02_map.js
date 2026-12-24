@@ -1128,12 +1128,15 @@ function buildSpecialBuilding(){
     officeCarpetBucket.push(mkBox(28,0.04,24,234,F+0.132,232,2,2,false));
     officeCarpetBucket.push(mkBox(24,0.04,4,232,F+0.132,246,2,2,false));
   }
+  // ФБ105-6: 1-й этаж — ковролин как на остальных (была плитка/подложка_shell: фидбек)
+  officeCarpetBucket.push(mkBox(28,0.04,24,234,PLAT_H+0.132,232,2,2,false));
+  officeCarpetBucket.push(mkBox(24,0.04,4,232,PLAT_H+0.132,246,2,2,false));
   // подвесной потолок: панель 0.05 м на высоте 2.85 м над отметкой пола (пленум до низа плиты
   // ~0.45); 9 уровней (1-й этаж + 2..9); разрез как перекрытия; восточный край панели B — 243.98
   // (тень-зазор 2 см до стены шахты x=244.0 — копланарных граней с mShaft нет), восточный край A
   // — 247.90 (внутренняя грань восточного лайнера). Коллайдеров нет: 2.85 м игрок не достает.
   for(let i=0;i<OFFICE_FLOORS;i++){
-    const CY=(i===0?PLAT_H:OFFICE_LVL[i]+0.15)+2.85;
+    const CY=(i===0?PLAT_H:OFFICE_LVL[i]+0.15)+3.25;   // ФБ105-5: подвесной потолок был на 2.85 («низкие потолки») — 3.25: зазор ~0.05 до низа плиты (F+3.3)
     officeCeilBucket.push(mkBox(27.9,0.05,24,233.95,CY-0.025,232,3.6,3.6,false));
     officeCeilBucket.push(mkBox(23.98,0.05,4,231.99,CY-0.025,246,3.6,3.6,false));
   }
@@ -1141,7 +1144,7 @@ function buildSpecialBuilding(){
   // день+ночь, без гейта близости): через витраж каждый этаж читается освещённым офисом;
   // разрез как у потолка (дыра шахты x/z 244..248), тень не дают
   for(let i=0;i<OFFICE_FLOORS;i++){
-    const CY=(i===0?PLAT_H:OFFICE_LVL[i]+0.15)+2.85;
+    const CY=(i===0?PLAT_H:OFFICE_LVL[i]+0.15)+3.25;   // ФБ105-5: подвесной потолок был на 2.85 («низкие потолки») — 3.25: зазор ~0.05 до низа плиты (F+3.3)
     officeLightBucket.push(mkBox(24,0.06,0.6,233,CY-0.10,229,2,2,false));
     officeLightBucket.push(mkBox(24,0.06,0.6,233,CY-0.10,235,2,2,false));
     officeLightBucket.push(mkBox(20,0.06,0.6,232,CY-0.10,246,2,2,false));
@@ -3332,6 +3335,7 @@ useEnv(arasakaMat,0.45);   // закатные блики на панелях: �
 // как в CLAUDE_MAT; cacheKey обязателен, чтобы не делить программу с базовым MeshBasic.
 function rawColorMat(mat,key){
   mat.toneMapped=false;
+  mat.userData.noEncodeCut=true;   // ФБ105-1: sRGB-энкод этот материал режет САМ — полоса noTEnc tile на него не навешивать (паритет и так был)
   mat.onBeforeCompile=function(sh){
     sh.fragmentShader=sh.fragmentShader
       .replace('#include <encodings_fragment>','/* sRGB encode пропущен: цвет как в материале */')
