@@ -327,6 +327,7 @@ function tileRect(L){
 const TILE_LAMP_COL=new THREE.Color(0xffd9a0); const TILE_HEAD_COL=new THREE.Color(0xfff0d2);
 const TILE_OFF_COL=new THREE.Color(0xffe2b0);   // ФБ99-4: офисный свет этажей (тот же тон, что планки js/02)
 const TILE_OFF_OX=[228,240];   // ФБ99-4: константа — for..of не аллоцирует массив на кадр (урок ФБ-r1-2)
+const TILE_OFF_INT=0.45;   // ФБ102: базовая интенсивность офисных ламп (было 0.75 — «лампа просто очень яркая», фидбек юзера)
 // ФБ-r1-2: пул шеллов виртуальных источников — шелл создаётся ОДИН раз по требованию, пул растёт и не
 // сжимается, максимум VIRT_LAMPS+VIRT_CARS=230; поля мутируются на месте каждый кадр; счётчик _virtN
 // сбрасывается на входе tileVirtualLights. Заменяет фабрику tileVirt: она аллоцировала new Vector3 и
@@ -434,7 +435,7 @@ function tileVirtualLights(){
       s.isPointLight=true; s.isSpotLight=false;
       s.position.set(ox,CY-0.45,234);
       s.color=TILE_OFF_COL;
-      s.intensity=0.75; s.distance=22; s.decay=1.3; s.angle=0; s.penumbra=0;
+      s.intensity=TILE_OFF_INT*(glE>0.5?0.65:1.0); s.distance=22; s.decay=1.3; s.angle=0; s.penumbra=0;   // ФБ102: ночь тише дня (гейт glE, вариант 3)
       TILE.lights.push(s);
     }
   }
