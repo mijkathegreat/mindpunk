@@ -534,6 +534,7 @@ const AMB={bar:null};   // ФБ29: мигалка скорой — два меш
   const trimMat=new THREE.MeshStandardMaterial({color:0x8f979f,roughness:0.85,map:ppwMap,normalMap:ppwNrm,roughnessMap:ppwRgh,normalScale:new THREE.Vector2(0.6,0.6)});   // волна 4: цоколь/полосы — та же штукатурка
   const bedMat=new THREE.MeshStandardMaterial({color:0xf2f5f8,roughness:0.6});
   const crossMat=new THREE.MeshBasicMaterial({color:0xe01220,toneMapped:false,side:THREE.DoubleSide});   // «сырой» красный: не гаснет ни ночью, ни в тумане (фидбек «крест не вижу»)
+crossMat.color.setRGB(0.7454,0.0060,0.0145);   // ФБ105-1: r128 кладёт hex КАК ЕСТЬ (linear); форвард sRGB-энкодит -> дизайн-красный становился розоватым (242,74,99). LINEAR-эквивалент дизайн-красного sRGB: энкод (форвард + tile noTEnc ФБ105-1) возвращает ровно 0xe01220
   const EG0=175, EG1=179;   // проём входа в западной стене (ось z=177)
   // стены: север/юг/восток целиком, запад — два сегмента с проёмом
   const walls=mergeGeos([
