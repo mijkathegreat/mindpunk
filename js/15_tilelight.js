@@ -77,11 +77,12 @@ function tilePatchMat(m,wet){
     sh.uniforms.uWB={value:wet?1:0};   // FB92: wet-флаг в alpha (полоса 0.25) — uniform, не замыкание
     sh.uniforms.uMrt=TILE.uMrt;   // ПЕРФ-P4: 1 = объединённый проход (нормаль — вторым выходом)
     sh.uniforms.uNoTM={value:(m.toneMapped===false?1:0)};   // ФБ90: флаг «без тонмаппинга» для alpha RTn
+    sh.uniforms.uNoTEnc={value:(m.toneMapped===false&&!(m.userData&&m.userData.noEncodeCut)?1:0)};   // ФБ105-1: toneMapped:false, но sRGB-энкод в форварде СОХРАНЁН (крест, постеры) — tile кодирует без тонмапа (паритет); rawColorMat (noEncodeCut) режет энкод сам — не его
     sh.uniforms.uFogOff={value:(m.fog===false?1:0)};   // ФБ98-3: fog:false -> вторая полоса alpha RTn (noTM+2*fogOff), композит гасит туман на таких пикселях (паритет с форвардом)
     // ФБ88: строкой выше код-жертва комментария ФБ87s — uRB не попадал в sh.uniforms и
     // GL держал 0: gloss металлов = metalness вместо metalness*(1-roughness) (кузова
     // зеркальнее замысла). Перенос восстановлен.
-    sh.fragmentShader='uniform float uTileMode; uniform float uN; uniform float uRB; uniform float uNoTM; uniform float uFogOff; uniform float uWB; uniform float uMrt;\n'+(TILE_G3?TILE_SHIM:'')+sh.fragmentShader.replace(
+    sh.fragmentShader='uniform float uTileMode; uniform float uN; uniform float uRB; uniform float uNoTM; uniform float uFogOff; uniform float uWB; uniform float uMrt; uniform float uNoTEnc;\n'+(TILE_G3?TILE_SHIM:'')+sh.fragmentShader.replace(
       '#include <emissivemap_fragment>',
       '#include <emissivemap_fragment>\n'+
       // ФБ61: alpha = gate эмиссии (hard step вместо partial clamp — partial смешался бы с gloss)
@@ -90,10 +91,10 @@ function tilePatchMat(m,wet){
       '  if(uTileMode>0.5){ float maxE=max(max(totalEmissiveRadiance.r,totalEmissiveRadiance.g),totalEmissiveRadiance.b);'+
       ' float gLoss=clamp(metalness*(1.0-uRB),0.0,1.0)*0.12;'+   // FB87t: uRB = базовая roughness материала (не пер-пиксельная после roughnessmap_fragment: texels grassRgh давали траве env-спекуляр = «каток» в tile при матовом forward)
       ' vec4 tAlb=vec4(diffuseColor.rgb+totalEmissiveRadiance, uWB*0.25+step(0.333,maxE)*0.5+gLoss);'+   // ПЕРФ-P4: в объединённом проходе нормаль — вторым выходом (normal уже с normalMap), alpha = флаг ФБ90
-      ' if(uMrt>0.5) gNrm=vec4(normal*0.5+0.5,uNoTM+2.0*uFogOff); gl_FragColor=tAlb; return; }');    // FB87s: пасс B (uN=1) выходит НОРМАЛЬЮ после normal_fragment_map: пер-пиксельная,
+      ' if(uMrt>0.5) gNrm=vec4(normal*0.5+0.5,uNoTM+2.0*uFogOff+4.0*uNoTEnc); gl_FragColor=tAlb; return; }');    // FB87s: пасс B (uN=1) выходит НОРМАЛЬЮ после normal_fragment_map: пер-пиксельная,
     // с normalMap материала (асфальт в tile перестаёт быть плоской геометрией); до лайтинга — дёшево.
     sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_maps>',
-      '#include <normal_fragment_maps>\nif(uN>0.5){ gl_FragColor=vec4(normal*0.5+0.5,uNoTM+2.0*uFogOff); return; }');   // ФБ90: alpha = флаг toneMapped:false + ФБ98-3 вторая полоса fogOff
+      '#include <normal_fragment_maps>\nif(uN>0.5){ gl_FragColor=vec4(normal*0.5+0.5,uNoTM+2.0*uFogOff+4.0*uNoTEnc); return; }');   // ФБ90: alpha = флаг toneMapped:false + ФБ98-3 вторая полоса fogOff
   };
   m.needsUpdate=true;
 }
@@ -131,15 +132,16 @@ function tilePatchBasic(m){
     sh.uniforms.uTileMode=TILE.uMode;
     sh.uniforms.uN=TILE.uN;   // FB87s
     sh.uniforms.uNoTM={value:(m.toneMapped===false?1:0)};   // ФБ90: флаг «без тонмаппинга» для alpha RTn
+    sh.uniforms.uNoTEnc={value:(m.toneMapped===false&&!(m.userData&&m.userData.noEncodeCut)?1:0)};   // ФБ105-1: toneMapped:false, но sRGB-энкод в форварде СОХРАНЁН (крест, постеры) — tile кодирует без тонмапа (паритет); rawColorMat (noEncodeCut) режет энкод сам — не его
     sh.uniforms.uFogOff={value:(m.fog===false?1:0)};   // ФБ98-3: вторая полоса alpha RTn (см. tilePatchMat)
     sh.uniforms.uMrt=TILE.uMrt;   // ПЕРФ-P4
     // FB87s: basic без normal-chunks: плоская view-нормаль через varying (как давал override)
     sh.vertexShader='varying vec3 vNrm;\n'+sh.vertexShader.replace(
       '#include <begin_vertex>',
       '#include <begin_vertex>\nvNrm=normalize(mat3(viewMatrix)*normal);');
-    sh.fragmentShader='uniform float uN; uniform float uNoTM; uniform float uFogOff; uniform float uMrt; varying vec3 vNrm;\n'+(TILE_G3?TILE_SHIM:'')+sh.fragmentShader.replace(
+    sh.fragmentShader='uniform float uN; uniform float uNoTM; uniform float uFogOff; uniform float uMrt; uniform float uNoTEnc; varying vec3 vNrm;\n'+(TILE_G3?TILE_SHIM:'')+sh.fragmentShader.replace(
       'void main() {',
-      'void main() {\nif(uN>0.5){ gl_FragColor=vec4(vNrm*0.5+0.5,uNoTM+2.0*uFogOff); return; }');   // ФБ90: alpha = флаг toneMapped:false + ФБ98-3 вторая полоса fogOff
+      'void main() {\nif(uN>0.5){ gl_FragColor=vec4(vNrm*0.5+0.5,uNoTM+2.0*uFogOff+4.0*uNoTEnc); return; }');   // ФБ90: alpha = флаг toneMapped:false + ФБ98-3 вторая полоса fogOff
     sh.fragmentShader=sh.fragmentShader.replace(
       '#include <tonemapping_fragment>',
       'if(uTileMode>0.5){ vec4 tAlb=gl_FragColor; if(uMrt>0.5) gNrm=vec4(vNrm*0.5+0.5,uNoTM); gl_FragColor=tAlb; return; }\n#include <tonemapping_fragment>');   // ПЕРФ-P4: два выхода в объединённом проходе
@@ -585,8 +587,9 @@ function tileBuildComp(){
       vec4 tnN=texture2D(tNrm, vUv);
       vec3 N=normalize(tnN.xyz*2.0-1.0);
       float ntW=tnN.w;   // ФБ90: alpha RTn = флаг toneMapped:false (пасс B пишет uNoTM) + ФБ98-3 вторая полоса fog:false
-      float noTM=step(0.5,ntW)*step(ntW,1.5);
-      float fogOff=step(1.5,ntW);   // ФБ98-3: сырой неон (fog:false) НЕ туманится в композите — как в форварде
+      float noTM=step(0.5,mod(ntW,2.0))*step(mod(ntW,2.0),1.5);   // ФБ105-1: mod — 4-я полоса noTEnc не ломает 1-ю
+      float noTEnc=step(3.5,ntW);   // ФБ105-1: 4-я полоса — toneMapped:false пиксель С ЭНКОДОМ (крест/постеры): выход = сырой linear, прошедший sRGB-энкод, без тонмапа (паритет с форвардом)
+      float fogOff=step(1.5,mod(ntW,4.0));   // ФБ98-3: сырой неон (fog:false) НЕ туманится в композите — как в форварде
       vec3 base=alb.rgb;
       // позиция пикселя в view-space (луч из камеры) — ФБ54d: поднята до теней (тени используют dv)
       vec3 dv=vec3((vUv.x*2.0-1.0)*uTanHalf.x*vz, (vUv.y*2.0-1.0)*uTanHalf.y*vz, -vz);
@@ -658,7 +661,7 @@ function tileBuildComp(){
       float wMask=step(0.08, alb.b-alb.r*1.5)*wetS;
       float wK=max(uWet, wMask);
       float glossS=clamp((alb.a-wetS*0.25-gateS*0.5)/0.12,0.0,1.0)*(1.0-gateS);   // FB85: вес 0.12; самосвеч (gate=1) gloss не получает, как до ФБ85
-      if(gateS<0.5 && glossS>0.001){
+      if(gateS<0.5 && glossS>0.001 && wetS<0.5){   // ФБ105b: wet-флаг гасит specS — у лужи (metalness 1) gloss-полоса ~0.98 тащила сюда env-куб МАШИН carEnv (яркая полоса неба/случайные неоновые блобы) ПОВЕРХ specW с cityEnv/probe = «мутная лужа»; мокрая поверхность отражает ГОРОД через specW (паритет с forward, где у лужи один envMap cityEnv/probe); кузова/стёкла не в TILE_WET — wetS=0, не тронуты
         vec3 Rf=reflect(normalize(dv), N);
         float ndv=max(dot(N, -normalize(dv)), 0.0);
         vec3 f0=mix(vec3(0.04), base, glossS);
@@ -794,7 +797,7 @@ function tileBuildComp(){
       vec4 preTM=gl_FragColor;   // ФБ90: снимок ДО ACES — пиксели toneMapped:false его и берут
       #include <tonemapping_fragment>
       #include <encodings_fragment>
-      gl_FragColor.rgb=mix(gl_FragColor.rgb,preTM.rgb,noTM);   // ФБ98-3: микс ПОСЛЕ кодирования — пиксель toneMapped:false выходит сырым linear, как в форварде (rawColorMat режет sRGB-энкод); ФБ95-3 оставил микс до кодирования и сырой неон розовел/светлел
+      gl_FragColor.rgb=mix(gl_FragColor.rgb,mix(preTM.rgb,LinearTosRGB(vec4(preTM.rgb,1.0)).rgb,noTEnc),noTM);   // ФБ105-1: noTEnc-пиксель (крест/постеры) получает sRGB-энкод БЕЗ тонмапа (форвард-паритет); raw noTM-пиксель (rawColorMat) — сырой linear как прежде; ФБ95-3 микс держит ПОСЛЕ кодирования
       // ФБ54r: туман ПОСЛЕ tonemapping+encoding — порядок чанков r128 meshphysical_frag
       // (... encodings_fragment, fog_fragment ...); раньше туман мешался в LINEAR до
       // кодирования — дальний план уходил в другой тон
