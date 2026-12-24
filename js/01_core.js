@@ -705,7 +705,7 @@ function makeGrassTex(){ const S=128;
 
 // стекло офисного витража (создаётся до genCity, которая его расставляет)
 const glassMatOff=new THREE.MeshStandardMaterial({color:0xa8cbe0, transparent:true, opacity:0.26,
-  roughness:0.06, metalness:0.0, side:THREE.DoubleSide, depthWrite:false, emissive:0x223c55, emissiveIntensity:0});
+  roughness:0.06, metalness:0.0, side:THREE.FrontSide, depthWrite:false, emissive:0x223c55, emissiveIntensity:0});   // ФБ105-3: Box-створка с DoubleSide рисовалась в fxN ОБЕИМИ гранями бокса (premult over дважды + кромки) — из комнаты стекло было двойной тёмной пеленой («глючные отражения»); FrontSide — одна грань на взгляд
 glassMatOff.userData.tileOver=true;   // ФБ104: тег tile — НАСТОЯЩЕЕ просвечивание (офисный витраж): в tile G-buffer прозрачные std рисуются без блендинга и композит делал их НЕПРОЗРАЧНОЙ глянце-плитой («окна искажают то, что за ними», fb104_office_tile.png); тег уводит материал в over-слой (layer 3, fxN premult over) = паритет с форвардом   // ФБ96-8: metalness 0.6->0 — с фейковым кубом cityEnv металлический sheen был мыльной мазнёй; окна просто прозрачные (решение юзера; честный путь = probe всегда ВКЛ, отложен)
 
 // крошечная процедурная env-карта: без отражений металл кузова и стёкла выглядят
