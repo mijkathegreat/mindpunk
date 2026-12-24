@@ -239,7 +239,7 @@ function reflSet(n){
   n=Math.max(0,Math.min(3,n|0));
   if(n===REFL.level) return;
   REFL.level=n;
-  if(REFL.built!==lvl) REFL.built=-1;   // ФБ101: сборка этого уровня из прогрева РЕЖИМЫ сохраняется —
+  if(REFL.built!==n) REFL.built=-1;   // ФБ103-2: было `lvl` (НЕ существует в этой области) — ReferenceError на КАЖДОМ reflSet: REFL.level менялся, built не сбрасывался, а исключение убегало из menuAct ДО menuRender (подпись меню «ОТРАЖЕНИЯ» залипала на НЕТ). Сборка уровня из прогрева РЕЖИМЫ сохраняется —
   // первый Y не пересобирает proxy (одноразовый hitch уходил игроку в полёт)
   if(n>0&&typeof showMsg==='function') showMsg('ОТРАЖЕНИЯ: '+REFL_NAMES[n],1.8);
 }
