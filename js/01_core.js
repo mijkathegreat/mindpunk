@@ -44,6 +44,13 @@ const _wgl2post=(()=>{try{const c=document.createElement('canvas');const g=c.get
   if(g){const l=g.getExtension('WEBGL_lose_context');if(l)l.loseContext();}
   return !!g&&!!THREE.WebGLMultisampleRenderTarget;}catch(e){return false;}})();
 const renderer = new THREE.WebGLRenderer({canvas, antialias:!_wgl2post});
+// ФБ108-3: render-gate staged-boot: city.html грузит js ПОЭТАПНО и rAF тикнет между файлами — рендер
+// НЕПОЛНОЙ сцены ронял three.min.js (attribute upload, 'Script error. @0': Cr.upload<-renderBufferDirect
+// <-renderFrame) на frame ~5 и убивал rAF-цикл (сюжет вставал на sunset->roof, johnny multi). Флаг __bootReady
+// ставит js/16 (последний файл в обоих контурах: multi и inline-бандл); до него рендер пропускается —
+// лоадер city.html закрывает экран, игрок потерь не видит.
+const _rrBoot=renderer.render.bind(renderer);
+renderer.render=function(sc,cam){ if(!window.__bootReady) return; return _rrBoot(sc,cam); };
 // ---------- adaptive quality ----------
 // внутреннее разрешение рендера падает, если FPS просел, и возвращается обратно,
 // когда всё хорошо. HUD/минекарта при этом остаются пиксель-в-пиксель.
@@ -727,6 +734,26 @@ const cityEnv=(function(){
     face(x=>{ const g=x.createLinearGradient(0,0,0,S); g.addColorStop(0,'#1e3f75'); g.addColorStop(1,'#6f97c2'); x.fillStyle=g; x.fillRect(0,0,S,S); }),
     face(x=>{ x.fillStyle='#141619'; x.fillRect(0,0,S,S); }),
     face(x=>side(x,false)), face(x=>side(x,false)),
+  ]);
+  t.needsUpdate=true; return t;
+})();
+// ФБ108-1: ночной небесный куб — канон мокрого неба по nightK (рефлswaps 16_refl + u.tEnvW 15_tile).
+// Дневной cityEnv ночью делал лужу/мокрый асфальт зеркалом ДНЕВНОГО неба: яркий голубой диск
+// с вертикальным градиентом, скользящим по диску при движении камеры (фидбек ФБ108-1).
+// Палитра = ночной градиент той же структуры: тёмный зенит, сине-серый зенит-склон, узкая
+// тёплая полоса горизонта (городской свеч), чёрная земля.
+const cityEnvNight=(function(){
+  const S=64;
+  const face=(fn)=>{ const c=document.createElement('canvas'); c.width=c.height=S; const x=c.getContext('2d'); fn(x); return c; };
+  const side=(x)=>{ const g=x.createLinearGradient(0,0,0,S);
+    g.addColorStop(0,'#070d18'); g.addColorStop(0.42,'#101b2b'); g.addColorStop(0.48,'#1d2a3c');
+    g.addColorStop(0.50,'#2b2f38'); g.addColorStop(0.56,'#14161b'); g.addColorStop(1,'#0a0c0f');
+    x.fillStyle=g; x.fillRect(0,0,S,S); };
+  const t=new THREE.CubeTexture([
+    face(side),  face(side),
+    face(x=>{ const g=x.createLinearGradient(0,0,0,S); g.addColorStop(0,'#050a14'); g.addColorStop(1,'#12202f'); x.fillStyle=g; x.fillRect(0,0,S,S); }),
+    face(x=>{ x.fillStyle='#060709'; x.fillRect(0,0,S,S); }),
+    face(side),  face(side),
   ]);
   t.needsUpdate=true; return t;
 })();
