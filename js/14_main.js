@@ -11,7 +11,7 @@
 const DAY_SECONDS=60;
 const DRIFT={score:0,t:0,key:''};   // дрифт-комбо (фидбек «5»)
 let startTime=performance.now();   // let: эпилог сюжета сдвигает отсчёт, чтобы цикл продолжился с его рассвета
-var TILE_ACTIVE=false;   // ФБ66: TDZ-безопасное зеркало TILE.on — city.html грузит скрипты ПОЭТАПНО, rAF может тикнуть между js/14 и js/15, а TILE (const в 15) до своей оценки в TDZ (typeof НЕ спасает — TDZ-let бросает ReferenceError, урок ФБ53); var вне TDZ, пишет его T-тумблер js/15
+var TILE_ACTIVE=true;   // ФБ108-2: зеркало TILE.on (было false): при tile по умолчанию lampGate js/14:355 и LAMPCONE js/13:398 обязаны жить по тайлу с ПЕРВОГО кадра, иначе реальные лампы светли бы поверх виртуальных: зеркало TILE.on (было false): при tile по умолчанию lampGate js/14:355 и LAMPCONE js/13:398 обязаны жить по тайлу с ПЕРВОГО кадра, иначе реальные лампы светли бы поверх виртуальных   // ФБ66: TDZ-безопасное зеркало TILE.on — city.html грузит скрипты ПОЭТАПНО, rAF может тикнуть между js/14 и js/15, а TILE (const в 15) до своей оценки в TDZ (typeof НЕ спасает — TDZ-let бросает ReferenceError, урок ФБ53); var вне TDZ, пишет его T-тумблер js/15
 let prevT=startTime;
 let fWkE=0,fIvE=0;   // ФБ67: EMA работы frame() и EMA интервала кадров — CPU-bound детектор для лестницы качества (ветка drop)
 const camPos=new THREE.Vector3(playerState.x,2,playerState.z-6);
@@ -2255,7 +2255,7 @@ function prewarmStart(){   // ФБ101: старт отложен на конец
   let k=0;   // ФБ101: индекс штампа; sl/sliceTick — тики слайсов обзорного прогона (на тике слайса k не движется)
   let sl=0, sliceTick=false;
   function finish(){
-    startTime=base; WARM.on=false; qHoldUntil=performance.now()+4000;
+    startTime=base; WARM.on=false; window.__warmDone=1; qHoldUntil=performance.now()+4000;   // ФБ108-2: флаг конца лоадера — js/15 включает tile по умолчанию
     if(window.__bootDone) setTimeout(window.__bootDone,80);   // FB43: экран гаснет по готовности
     requestAnimationFrame(frame);
   }
