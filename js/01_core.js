@@ -704,7 +704,7 @@ function makeGrassTex(){ const S=128;
   return t; }
 
 // стекло офисного витража (создаётся до genCity, которая его расставляет)
-const glassMatOff=new THREE.MeshStandardMaterial({color:0xa8cbe0, transparent:true, opacity:0.26,
+const glassMatOff=new THREE.MeshStandardMaterial({color:0x5d7c94, transparent:true, opacity:0.5,   // ФБ106-1: цвет затемнён (был 0xa8cbe0): lit-цвет стекла ≈ цвет неба за ним -> нулевой контраст -> «окна как будто их нет»; тёмный тонированный цвет делает плёнку видимой на любом фоне   // ФБ106-1: было 0.26 — после FrontSide (ФБ105-3) взгляд видит ОДНУ грань вместо двух (DoubleSide давал эффективные ~45%); одна грань при 0.26 = «окна как будто их нет»
   roughness:0.06, metalness:0.0, side:THREE.FrontSide, depthWrite:false, emissive:0x223c55, emissiveIntensity:0});   // ФБ105-3: Box-створка с DoubleSide рисовалась в fxN ОБЕИМИ гранями бокса (premult over дважды + кромки) — из комнаты стекло было двойной тёмной пеленой («глючные отражения»); FrontSide — одна грань на взгляд
 glassMatOff.userData.tileOver=true;   // ФБ104: тег tile — НАСТОЯЩЕЕ просвечивание (офисный витраж): в tile G-buffer прозрачные std рисуются без блендинга и композит делал их НЕПРОЗРАЧНОЙ глянце-плитой («окна искажают то, что за ними», fb104_office_tile.png); тег уводит материал в over-слой (layer 3, fxN premult over) = паритет с форвардом   // ФБ96-8: metalness 0.6->0 — с фейковым кубом cityEnv металлический sheen был мыльной мазнёй; окна просто прозрачные (решение юзера; честный путь = probe всегда ВКЛ, отложен)
 
