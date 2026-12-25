@@ -134,10 +134,11 @@ function reflWrite(mat,obj){
   mat.envMap=obj;
   if((obj===null)!==wasNull) mat.needsUpdate=true;
 }
-function reflSwaps(wet){
+function reflSwaps(wet,nightK){   // ФБ108-1: nightK — канон мокрого неба день/ночь (порог как u.tEnv 15_tile:947)
   const wetOn=wet>0.01, lvl=REFL.level;
+  const skyCanon=(nightK>0.55)?cityEnvNight:cityEnv;
   const probe=(REFL.active&&REFL.cube)?REFL.cube.texture:null;
-  const roadW=(lvl>=1&&wetOn)?probe:cityEnv;
+  const roadW=(lvl>=1&&wetOn)?probe:skyCanon;
   reflWrite(roadMat,roadW);
   reflWrite(walkMat,roadW);
   // FB87q: откат ФБ87o — трава/лесная подстилка всегда без env-свопа («трава у жоры
@@ -145,16 +146,16 @@ function reflSwaps(wet){
   reflWrite(grassMat,null); reflWrite(forestFloorMat,null);
   // pave×4 НЕ получают env-своп (замер probe_refl: fwd wet L2 +1.6 мс/кадр — пиксельный env
   // на мощёной площади не окупает): как до ФБ87 pave без env, мокрый sheen им даёт tile specW.
-  const pudCanon=cityEnv;   // ФБ98-1: канвас фейкового неона PUDDLE_NIGHT снят с пути луж («без ультры в лужах вот этот фейковый неон и мыло») — канон = зеркало неба
+  const pudCanon=skyCanon;   // ФБ98-1: канвас фейкового неона PUDDLE_NIGHT снят с пути луж («без ультры в лужах вот этот фейковый неон и мыло») — канон = зеркало неба
   PUDDLE.mat.roughness=0.02; PUDDLE.mat.color.setHex(0x46525b);   // ФБ98-1: зеркальные лужи БЕЗ гейта ULTRA (фикс, не фича): тёмный F0 + низкая roughness всегда (диагностика fb97_diag: молочная мазня = F0 0xdfe8f0 почти-белый металл)
   reflWrite(PUDDLE.mat,(lvl>=2&&wetOn)?probe:pudCanon);
-  if(clubMirror) reflWrite(clubMirror.material,cityEnv);   // FB87h: probe из-под земли зеркальному шару врал бы — канон
+  if(clubMirror) reflWrite(clubMirror.material,skyCanon);   // FB87h: probe из-под земли зеркальному шару врал бы — канон
   const carCanon=carEnvNightOn?carEnvNight:carEnvDay;
   for(const m of carEnvMats) reflWrite(m,carCanon);   // FB87h: кузову probe-зеркало под землёй врало бы горизонтом — канон как до ФБ87
   // ФБ89 п.3: на МАКС стёклам офиса — НАСТОЯЩИЙ probe («сделай на них самих тоже
   // отражения если это теперь недорого»): swap cube->cube без рекомпиляции (ФБ78-4);
   // ниже МАКС — канон cityEnv как до ФБ89.
-  reflWrite(glassMatOff,(lvl>=3&&probe)?probe:cityEnv);
+  reflWrite(glassMatOff,(lvl>=3&&probe)?probe:skyCanon);
 }
 function reflFrame(nightK){
   const lvl=REFL.level, wet=AIRF.wet;
@@ -163,7 +164,7 @@ function reflFrame(nightK){
   REFL.active=active;
   const u=(typeof TILE!=='undefined'&&TILE.comp)?TILE.comp.uniforms:null;
   if(u){ u.uReflK.value=active?REFL_K[lvl]:0; u.tRefl.value=(active&&REFL.cube)?REFL.cube.texture:null; }
-  if(!active){ reflSwaps(wet); return; }
+  if(!active){ reflSwaps(wet,nightK); return; }
   if(REFL.built!==lvl){ reflBuild(lvl); REFL.built=lvl; }
   reflEnsureCube(reflSize(lvl));   // ФБ97: разрешение под ULTRA
   // FB87h: непрерывное следование (снап сетки 8 м = ступеньки отражения при беге) и ЗЕРКАЛЬНАЯ
@@ -224,8 +225,17 @@ function reflFrame(nightK){
   // нечему). Дельта цели за кадр > 4 мм = движение камеры/probe.
   const dm=Math.abs(tx-(REFL.ltx===undefined?tx:REFL.ltx))+Math.abs(ty-(REFL.lty===undefined?ty:REFL.lty))+Math.abs(tz-(REFL.ltz===undefined?tz:REFL.ltz));
   REFL.ltx=tx; REFL.lty=ty; REFL.ltz=tz;
+  // ФБ108-1c: поворот — тоже «движение»: dm-гейт смотрел только на ПОЗИЮ, поворот на месте
+  // (стоять рядом и двигать камерой) = «покой» -> 1 грань за кадр, грани РАЗНОЙ свежести
+  // сметаются отражённым вектором = вертикальное дрожание отражения при повороте (класс
+  // ФБ87k/p, но поворот в гейт так и не попал). Кватернион: 1-dot ≈ θ²/2; порог 1e-6 ≈ 0.05°/кадр,
+  // в покое без ввода ровно 0, медленный обзор превышает его на порядки.
+  const _q108=camera.quaternion;
+  let rot108=0;
+  if(REFL.lqw!==undefined){ const d108=Math.abs(_q108.x*REFL.lqx+_q108.y*REFL.lqy+_q108.z*REFL.lqz+_q108.w*REFL.lqw); rot108=1-d108; }
+  REFL.lqx=_q108.x; REFL.lqy=_q108.y; REFL.lqz=_q108.z; REFL.lqw=_q108.w;
   // P3-PERF: каденция граней настраиваема: в движении 6 (как было — round-robin давал дрожание, ФБ87k/p), в покое 1 вместо 2 (содержимому куба скакать нечему): -0.4 мс/кадр
-  const nf=REFL.syncTick?6:(dm>0.004?(REFL.nfMove||6):(REFL.nfRest||1));   // FB87r: на тике синка весь куб: round-robin nf=2 держал грани в разных синк-эпохах до 3 кадров — поворот сметал ступеньки пульса между гранями = дрожание (K×3 ФБ87p умножил заметку)
+  const nf=REFL.syncTick?6:((dm>0.004||rot108>1e-6)?(REFL.nfMove||6):(REFL.nfRest||1));   // ФБ108-1c: поворот в гейте движения   // FB87r: на тике синка весь куб: round-robin nf=2 держал грани в разных синк-эпохах до 3 кадров — поворот сметал ступеньки пульса между гранями = дрожание (K×3 ФБ87p умножил заметку)
   for(let q=0;q<nf;q++){
     const f=REFL.face; REFL.face=(REFL.face+1)%6;
     renderer.setRenderTarget(REFL.cube,f);
@@ -259,4 +269,5 @@ const _rf16=renderFrame;
 renderFrame=function(nightK){ reflFrame(nightK); return _rf16(nightK); };
 // ФБ101: старт прогрева после ПОСЛЕДНЕГО файла — compile-волна js/14 идёт уже после tilePrePatch
 // (одна волна компиляции вместо двух) и ярлык ПРОГРЕВ в лоадере стоит после всех файловых (бар не откатывается).
+window.__bootReady=1;   // ФБ108-3: ПОСЛЕДНИЙ файл обоих контуров — render-gate js/01 открывается
 prewarmStart();
