@@ -16,7 +16,7 @@
 // (стёкла, спрайты, дождь, брызги, конусы, лица педов) скрыты из G-buffer; фон = альбедо-RT
 // (небо skyMesh рендерится в пасс A и выходит как есть); спекуляр не считаем; z-кластеризации
 // глубины нет (только экранные тайлы).
-const TILE={on:false, uMode:{value:0}, uN:{value:0}, uMrt:{value:0}, TS:32, MAXL:24, NL:156,   // ФБ54s: 2D список слотов; ФБ60b: пул 128->156 (6 векторов uniform на источник; клейм по лимиту — в init); ФБ78-8c: MAXL 8->24 — тайл улицы пробивается лучом на многих глубинах (8+ фонарей дают gd~0), 8 слотов резали 33/68 ламп целиком; 24 = средняя заявка тайла (75к записей/3280 тайлов), цена шейдера по факту заполнения (break), память 315 КБ
+const TILE={on:true, uMode:{value:0}, uN:{value:0}, uMrt:{value:0}, TS:32, MAXL:24, NL:156,   // ФБ54s: 2D список слотов; ФБ60b: пул 128->156 (6 векторов uniform на источник; клейм по лимиту — в init); ФБ78-8c: MAXL 8->24 — тайл улицы пробивается лучом на многих глубинах (8+ фонарей дают gd~0), 8 слотов резали 33/68 ламп целиком; 24 = средняя заявка тайла (75к записей/3280 тайлов), цена шейдера по факту заполнения (break), память 315 КБ ФБ108-2: tile ПО УМОЛЧАНИЮ (команда юзера 2026-12-25): было false — режим жил за тумблером T/меню.
             VIRT_LAMPS:190, VIRT_CARS:40,   // ФБ60/ФБ78-9-REVERT: ВСЕ фонари в радиусе 220 м / ВСЕ машины в радиусе 120 м — ЗАМЫСЕЛ tile-движка (фидбек юзера: «tile задумывался ради 190 фонарей и фар у каждой машины»); паритет 20/12 (ФБ78-9) откачен; guard пула NL
             RTa:null, RTn:null, fxRT:null, nrmMat:null, compScene:null, compCam:null, comp:null,
             tiles:null, tileArr:null, tileCnt:null, hide:[], lights:[], blendPatched:[], tx:0, ty:0, w:0, h:0};   // ФБ93-33: [материал, исходный blending] прозрачных lit-материалов — blend-off в пасс A/B
@@ -956,6 +956,7 @@ function tileFrame(nightK){
   const mwi=camera.matrixWorldInverse;
   _tv.copy(sun.position).sub(sun.target.position).transformDirection(mwi); u.uSunDirV.value.copy(_tv);
   u.uSunI.value=sun.intensity; u.uSunCol.value.copy(sun.color); u.uWet.value=AIRF.wet;   // FB85
+  u.tEnvW.value=(TILE.nightK>0.55)?cityEnvNight:cityEnv;   // ФБ108-1: мокрый sheen ночью отражает ночной куб неба (порог как у tEnv выше-ниже по кадру) — дневной cityEnv ночью делал лужу голубым диском с вертикальным градиентом
   u.uEnvWI.value=(0.22+(1-TILE.nightK)*0.62)*1.5;
   u.uEnvS.value=0.22+(1-TILE.nightK)*0.62;   // ФБ95-1: паритет specS-env с forward (0.22+day*0.62), envI кузовов ~1.1 — та же кривая день/ночь   // FB87h2: зеркальность чуть тише паритета (фидбек «чуть чуть уменьшить»); 1.8 был паритетом с forward   // FB87g: паритет с forward envMapIntensity≈0.69 (ночь wet=1); 0.6 — эра ФБ85c с фейковым cityEnv   // FB85c: день/ночь как у forward-дорог (14_main:213), wet-буст в uWet
   _tv.copy(moon.position).sub(moon.target.position).transformDirection(mwi); u.uMoonDirV.value.copy(_tv);
@@ -1197,3 +1198,8 @@ function tilePrewarmNight(){
   }   /* прегрев не обязателен — но причину запоминаем (диагностика первого T); restore — ФБ78-8d */
 }
 requestAnimationFrame(function(){ requestAnimationFrame(function(){ tilePrewarmNight(); }); });
+// ФБ108-2: tile ПО УМОЛЧАНИЮ (команда юзера 2026-12-25): во время лоадера и прегрева tile ВЫКЛ (отработанный
+// путь: прегрев компилирует tile-программы при sTile=false, warm-фазы не натыкаются на запатченные
+// tileAuxPatch материалы); после finish() warmStep — ровно то же состояние, что mid-game тумблер T.
+requestAnimationFrame(function waitW108(){ if(!window.__warmDone){ requestAnimationFrame(waitW108); return; }
+  TILE.on=true; TILE_ACTIVE=true; });
