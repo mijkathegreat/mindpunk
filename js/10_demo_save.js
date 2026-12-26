@@ -511,6 +511,7 @@ function rkTrailPlace(pos){
 function updateRockets(dt){
   for(let i=rockets.length-1;i>=0;i--){
     const r=rockets[i]; r.t+=dt;
+    if(r.fl){ const fz3=1+0.14*Math.sin(r.t*47.0)+0.08*Math.sin(r.t*91.0); r.fl.scale.set(1+0.05*Math.sin(r.t*61.0),1+0.05*Math.cos(r.t*53.0),fz3); }   // ФБ109-3: мерцание языка ракеты
     // след: раз в ~40 мс полёта ставим один спрайт в позицию ракеты (деко-16)
     r.trT+=dt;
     while(r.trT>=0.04){ r.trT-=0.04; rkTrailPlace(r.m.position); }
@@ -1315,7 +1316,7 @@ function loadGame(){
   location.reload();   // чистый мир, сейв применяется на старте (см. хвост файла)
 }
 
-addEventListener('keydown',e=>{ initAudio(); keys[e.code]=true;
+addEventListener('keydown',e=>{ initAudio(); keys[e.code]=true; if(e.code==='KeyE'&&!e.repeat) ePulse=true;   // ФБ110-1: защёлка E до кадра-потребителя (js/14) — фронт E ловится покадрово, нажатие целиком между кадрами терялось
   if(e.ctrlKey&&e.code==='KeyS'){ e.preventDefault(); saveGame(); return; }   // раньше браузерного «сохранить страницу»; гейты диалога/boom теперь ВНУТРИ saveGame (аудит-11) — SAVE из меню зовёт ту же функцию
   if(e.ctrlKey&&e.code==='KeyL'){ e.preventDefault(); loadGame(); return; }   // и адресной строки
   if(MMENU.open){ if(e.code==='KeyQ'||e.code==='Escape'||e.code==='KeyM') menuClose(); return; }   // меню (11): только закрытие, остальное мимо
@@ -1365,7 +1366,7 @@ addEventListener('keyup',e=>{ keys[e.code]=false; if(e.code==='KeyH') hornSet(fa
 // аудит-18: Alt+Tab / смена окна — keyup до страницы не доходит, удержанные клавиши залипают навсегда
 // (герой бежит в стену). blur сбрасывает весь набор клавиш; кнопки мыши (shooting/zoomHold — 09_player)
 // и гудок — то же залипание, сбрасываются заодно.
-addEventListener('blur',()=>{ for(const k in keys) keys[k]=false;
+addEventListener('blur',()=>{ for(const k in keys) keys[k]=false; ePulse=false;
   shooting=false; zoomHold=false; hornSet(false); });
 let locked=false;
 canvas.addEventListener('click',()=>{ initAudio();
