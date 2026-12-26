@@ -3413,6 +3413,81 @@ function updateSay(dt){
     // (хук 14_main сразу после ELEV.carry/AELEV.carry; камера 14_main:822-859 использует ps).
     // player.g скрывается (прецедент 09:471/487); гейт 14_main не возвращает его видимым в полёте.
     STH.carry=function(ps){ ps.x=STH.rocketAt.x; ps.y=STH.rocket.position.y+2.5; ps.z=STH.rocketAt.z; ps.vy=0; player.g.visible=false; };
+    // ФБ117: ОБЛАКО плейма STARHAVEN — выделенный облак «огромных клубов» ОТДЕЛЬНО от
+    // городского пула SMOKE (170 точек, размер 1.35: на burn он насыщался и был
+    // мелким для масштаба запуска). Свой Points с ShaderMaterial: per-particle размер/
+    // альфа/оттенок, рост + плавучесть + drag; ОДИН draw call; CPU 420 частиц/кадр —
+    // микросекунды; цена кадра — fillrate мягких спрайтов с depthTest (gl_PointSize
+    // зажат 640 px — потолок fill). Туман ВРУЧНУЮ: чанки three для ShaderMaterial не
+    // обновляются(renderer'ом), а scene.fog (FogExp2) меняется погодой — цвет/плотность
+    // синкаются каждый тик. Видимость.points — гейт «есть живые» (r128 блендит и при
+    // альфа=0 — урок ФБ53).
+    const PLM={n:420,i:0,acc:0,alive:0};   // ФБ118: пул 260->420 — под удвоенную плотность и крупные клубы
+    PLM.pos=new Float32Array(PLM.n*3); PLM.vel=new Float32Array(PLM.n*3);
+    PLM.size=new Float32Array(PLM.n); PLM.grow=new Float32Array(PLM.n);
+    PLM.age=new Float32Array(PLM.n); PLM.max=new Float32Array(PLM.n); PLM.al=new Float32Array(PLM.n);
+    PLM.tint=new Float32Array(PLM.n*3);
+    (function(){
+      const g=new THREE.BufferGeometry();
+      g.setAttribute('position',new THREE.BufferAttribute(PLM.pos,3).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('aSize',new THREE.BufferAttribute(PLM.size,1).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('aAlpha',new THREE.BufferAttribute(PLM.al,1).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('aTint',new THREE.BufferAttribute(PLM.tint,3).setUsage(THREE.DynamicDrawUsage));
+      const m=new THREE.ShaderMaterial({
+        uniforms:{uMap:{value:glowT},uScale:{value:600},uFogColor:{value:new THREE.Color(0x0a121e)},uFogD:{value:0.003}},
+        vertexShader:[
+          'attribute float aSize;attribute float aAlpha;attribute vec3 aTint;',
+          'varying float vA;varying float vD;varying vec3 vT;',
+          'uniform float uScale;',
+          'void main(){',
+          ' vA=aAlpha; vT=aTint;',
+          ' vec4 mv=modelViewMatrix*vec4(position,1.0);',
+          ' vD=-mv.z;',
+          ' gl_PointSize=min(aSize*(uScale/-mv.z),640.0);',
+          ' gl_Position=projectionMatrix*mv;}'
+        ].join('\n'),
+        fragmentShader:[
+          'uniform sampler2D uMap;uniform vec3 uFogColor;uniform float uFogD;',
+          'varying float vA;varying float vD;varying vec3 vT;',
+          'void main(){',
+          ' vec4 tx=texture2D(uMap,gl_PointCoord);',
+          ' float a=tx.a*vA;',
+          ' if(a<0.012) discard;',
+          ' float f=1.0-exp(-uFogD*uFogD*vD*vD);',
+          ' gl_FragColor=vec4(mix(vT,uFogColor,f),a*(1.0-f*0.65));}'
+        ].join('\n'),
+        transparent:true,depthWrite:false});
+      const pts=new THREE.Points(g,m); pts.frustumCulled=false; pts.visible=true;   // ФБ117-3: visible С СОЗДАНИЯ — tileCollect режет скрытые поддеревья (ФБ68-2) и до первого спавна облако не классифицировалось (оставалось на layer 0 и пропадало в tile); мёртвые частицы отбрасывает фрагментный шейдер (discard a<0.012)
+      scene.add(pts); PLM.geo=g; PLM.mat=m; PLM.pts=pts;
+    })();
+    STH.plm=PLM;   // ФБ117: хук для проб (блочный PLM снаружи не виден)
+    function plumeSpawn(x,y,z,vx,vy,vz,s0,g0,life,t0,t1){
+      const i=PLM.i; PLM.i=(i+1)%PLM.n; const o=i*3;
+      PLM.pos[o]=x; PLM.pos[o+1]=y; PLM.pos[o+2]=z;
+      PLM.vel[o]=vx; PLM.vel[o+1]=vy; PLM.vel[o+2]=vz;
+      PLM.size[i]=s0; PLM.grow[i]=g0; PLM.age[i]=0; PLM.max[i]=life; PLM.al[i]=0;
+      const tn=R(t0,t1); PLM.tint[o]=tn; PLM.tint[o+1]=tn; PLM.tint[o+2]=tn*0.97+0.03;
+    }
+    function plumeTick(dt){
+      if(scene.fog){ PLM.mat.uniforms.uFogColor.value.copy(scene.fog.color); PLM.mat.uniforms.uFogD.value=scene.fog.density; }
+      PLM.mat.uniforms.uScale.value=renderer.domElement.height*0.5/Math.tan(camera.fov*0.5*Math.PI/180);
+      let any=0;
+      for(let i=0;i<PLM.n;i++){
+        if(PLM.max[i]<=0) continue;
+        PLM.age[i]+=dt;
+        if(PLM.age[i]>=PLM.max[i]){ PLM.max[i]=0; PLM.al[i]=0; PLM.pos[i*3+1]=-999; continue; }
+        const o=i*3;
+        const dr=1-1.05*dt;
+        PLM.vel[o]*=dr; PLM.vel[o+2]*=dr; PLM.vel[o+1]=PLM.vel[o+1]*(1-0.5*dt)+1.15*dt;   // drag + плавучесть
+        PLM.pos[o]+=PLM.vel[o]*dt; PLM.pos[o+1]+=PLM.vel[o+1]*dt; PLM.pos[o+2]+=PLM.vel[o+2]*dt;
+        PLM.size[i]+=PLM.grow[i]*dt;
+        const kk=PLM.age[i]/PLM.max[i];
+        PLM.al[i]=0.85*Math.min(1,PLM.age[i]/0.45)*Math.pow(1-kk,1.15);   // ФБ117-4: пик альфы — glowT мягкий (radial), 0.45 давала эффективные ~0.15 = бледный мазок
+        any++;
+      }
+      PLM.alive=any;   // ФБ117-3: гейт видимости НЕ ставим — см. комментарий у создания (tileCollect-прунинг до первого кадра со спавном); мёртвый пул отбрасывается discard
+      if(any){ PLM.geo.attributes.position.needsUpdate=true; PLM.geo.attributes.aSize.needsUpdate=true; PLM.geo.attributes.aAlpha.needsUpdate=true; PLM.geo.attributes.aTint.needsUpdate=true; }
+    }
     function updateStarhaven(dt,now){
       const gE=CL(1-skyMat.uniforms.dayAmt.value+skyMat.uniforms.sunsetAmt.value*0.25,0,1);   // glE — локальная frame, тут своя формула (13:357)
       for(const rv of STH.radars) rv.rotation.y+=dt*0.8;
@@ -3438,6 +3513,7 @@ function updateSay(dt){
       // FB46-4: хвостовой свет — позиция за ракетой каждый кадр; интенсивность по фазам
       STH.eng.position.set(759,rk.position.y-2.6,22);
       STH.eng.intensity=0;
+      plumeTick(dt);
       if(STH.st==='idle'){
         if(!STH.t) STH.t=now;
         if(now-STH.t>40000&&!STH.ride&&!STH.boarding){ STH.st='count'; STH.t=now; sthRedraw('count'); }
@@ -3452,10 +3528,16 @@ function updateSay(dt){
         rk.position.y=RKB+0.5*4.6*tt*tt;
         STH.fire.scale.set(1.5,1.5*(0.9+0.3*Math.sin(now*0.05)),1.5);   // D: факел крупнее — с земли не читался
         STH.smkT-=dt;
-        if(STH.smkT<=0){ STH.smkT=0.05;   // FB46-4: МНОГО дыма — наземное кольцо + хвостовая колонна, жизни х2.4
+        if(STH.smkT<=0){ STH.smkT=0.11;   // ФБ117: тонкий дым города — реже (пул 170 освободился под трафик): облака несёт PLUME
           const a1=R(0,6.283), r1=2.2+R(0,2.2);
-          spawnSmoke(759+Math.cos(a1)*r1,22+Math.sin(a1)*r1,Math.cos(a1)*6,Math.sin(a1)*6,false,2.3,2.4);
-          spawnSmoke(759+R(-1.6,1.6),22+R(-1.6,1.6),R(-0.8,0.8),R(-0.8,0.8),false,rk.position.y+1.5,2.4); }
+          spawnSmoke(759+Math.cos(a1)*r1,22+Math.sin(a1)*r1,Math.cos(a1)*6,Math.sin(a1)*6,false,2.3,1.7);
+          spawnSmoke(759+R(-1.6,1.6),22+R(-1.6,1.6),R(-0.8,0.8),R(-0.8,0.8),false,rk.position.y+1.5,1.7); }
+        PLM.acc-=dt;   // ФБ117: ОБЛАКО плейма — наземное кольцо + хвост, пока ракета низка
+        if(PLM.acc<=0){ PLM.acc=0.03;
+          const pa=R(0,6.283), pr=2.5+R(0,3.0);
+          plumeSpawn(759+Math.cos(pa)*pr,2.2+R(0,1.2),22+Math.sin(pa)*pr,Math.cos(pa)*R(3,6),R(1.2,2.6),Math.sin(pa)*R(3,6),R(3.6,5.4),R(2.6,3.8),R(3.2,5.0),0.55,0.85);
+          if(rk.position.y<45){ const pb=R(0,6.283);
+            plumeSpawn(759+Math.cos(pb)*1.6,rk.position.y-1.5,22+Math.sin(pb)*1.6,R(-0.6,0.6),R(1.5,3.0),R(-0.6,0.6),R(3.0,4.6),R(2.3,3.2),R(2.8,4.2),0.6,0.9); } }
         STH.eng.intensity=CL(tt/1.1,0,1)*(3.1+0.5*Math.sin(now*0.031)+0.28*Math.sin(now*0.073));   // FB46-4: хвост
         sthRoar(CL(1-d/240,0,1)*0.5);
         shake=Math.min(1.1,shake+dt*1.3*CL(1-d/180,0,1));
@@ -3467,16 +3549,24 @@ function updateSay(dt){
           STH.fire.scale.set(1.3,1.3*(0.9+0.3*Math.sin(now*0.05)),1.3);
           STH.eng.intensity=(1-tt/4)*(3.0+0.4*Math.sin(now*0.03));
           STH.smkA-=dt;
-          if(STH.smkA<=0){ STH.smkA=0.05;   // FB46-4: дым набора высоты — гуще и дольше
-            spawnSmoke(759+R(-1.5,1.5),22+R(-1.5,1.5),R(-0.7,0.7),R(-0.7,0.7),false,rk.position.y-1,2.0); }
+          if(STH.smkA<=0){ STH.smkA=0.11;   // ФБ117: тонкий дым — реже; облако несёт PLUME
+            spawnSmoke(759+R(-1.5,1.5),22+R(-1.5,1.5),R(-0.7,0.7),R(-0.7,0.7),false,rk.position.y-1,1.5); }
+          PLM.acc-=dt;
+          if(PLM.acc<=0&&rk.position.y<80){ PLM.acc=0.06;
+            const pa=R(0,6.283), pr=2.5+R(0,3.0);
+            plumeSpawn(759+Math.cos(pa)*pr,2.2+R(0,1.2),22+Math.sin(pa)*pr,Math.cos(pa)*R(2,4),R(1.0,2.2),Math.sin(pa)*R(2,4),R(3.8,5.6),R(2.3,3.4),R(3.5,5.5),0.55,0.85); }
         }
         else if(rk.position.y<520){   // ФБ76: набор высоты ПРОДОЛЖАЕТСЯ до точки исчезновения (было: скрытие на tt>=4 при ≈258 м — «исчезала слишком низко от земли»)
           rk.position.y+=dt*22;
           STH.fire.scale.set(1.3,1.3*(0.9+0.3*Math.sin(now*0.05)),1.3);
           STH.eng.intensity=CL(1-(tt-4)/14,0,1)*(3.0+0.4*Math.sin(now*0.03));   // факел гаснет к точке (14 с набора)
           STH.smkA-=dt;
-          if(STH.smkA<=0){ STH.smkA=0.05;
-            spawnSmoke(759+R(-1.5,1.5),22+R(-1.5,1.5),R(-0.7,0.7),R(-0.7,0.7),false,rk.position.y-1,2.0); }
+          if(STH.smkA<=0){ STH.smkA=0.11;
+            spawnSmoke(759+R(-1.5,1.5),22+R(-1.5,1.5),R(-0.7,0.7),R(-0.7,0.7),false,rk.position.y-1,1.5); }
+          PLM.acc-=dt;
+          if(PLM.acc<=0&&rk.position.y<80){ PLM.acc=0.06;
+            const pa=R(0,6.283), pr=2.5+R(0,3.0);
+            plumeSpawn(759+Math.cos(pa)*pr,2.2+R(0,1.2),22+Math.sin(pa)*pr,Math.cos(pa)*R(2,4),R(1.0,2.2),Math.sin(pa)*R(2,4),R(3.8,5.6),R(2.3,3.4),R(3.5,5.5),0.55,0.85); }
         }
         // ФБ76: точка исчезновения/возврата = 520 м (было: скрытие ≈258 м, появление перед посадкой 260 м — «появлялась там же»):
         // всадник заходит на посадку при достижении точки; зритель скрывается на точке и возвращается по истечении away
@@ -3497,10 +3587,16 @@ function updateSay(dt){
         const fs113=1.1+0.8*k;   // ФБ113: ретро-тяга нарастает к земле — пламя длиннее и шире на торможении
         STH.fire.scale.set(fs113,fs113*(0.7+0.25*Math.sin(now*0.045)),fs113);
         STH.smkT-=dt;
-        if(STH.smkT<=0){ STH.smkT=0.05;   // FB46-4: МНОГО дыма — ретро-кольцо + колонна, жизни х2.4
+        if(STH.smkT<=0){ STH.smkT=0.11;   // ФБ117: тонкий дым города — реже; облако несёт PLUME
           const a2=R(0,6.283), r2=2.2+R(0,2.2);
-          spawnSmoke(759+Math.cos(a2)*r2,22+Math.sin(a2)*r2,Math.cos(a2)*5,Math.sin(a2)*5,false,2.3,2.4);
-          spawnSmoke(759+R(-1.6,1.6),22+R(-1.6,1.6),R(-0.8,0.8),R(-0.8,0.8),false,rk.position.y+1,2.4); }
+          spawnSmoke(759+Math.cos(a2)*r2,22+Math.sin(a2)*r2,Math.cos(a2)*5,Math.sin(a2)*5,false,2.3,1.7);
+          spawnSmoke(759+R(-1.6,1.6),22+R(-1.6,1.6),R(-0.8,0.8),R(-0.8,0.8),false,rk.position.y+1,1.7); }
+        PLM.acc-=dt;   // ФБ117: ОБЛАКО плейма — ретро-кольцо у земли + хвост под ракетой
+        if(PLM.acc<=0&&rk.position.y<50){ PLM.acc=0.035;
+          const pa=R(0,6.283), pr=2.5+R(0,3.0);
+          plumeSpawn(759+Math.cos(pa)*pr,2.2+R(0,1.2),22+Math.sin(pa)*pr,Math.cos(pa)*R(3,6),R(1.2,2.6),Math.sin(pa)*R(3,6),R(3.6,5.4),R(2.6,3.8),R(3.2,5.0),0.55,0.85);
+          if(rk.position.y<60){ const pb=R(0,6.283);
+            plumeSpawn(759+Math.cos(pb)*1.6,rk.position.y+1,22+Math.sin(pb)*1.6,R(-0.6,0.6),R(0.5,1.5),R(-0.6,0.6),R(3.0,4.6),R(2.3,3.2),R(2.8,4.2),0.6,0.9); } }
         STH.eng.intensity=2.6+0.4*Math.sin(now*0.027);   // FB46-4: хвост на посадке
         sthRoar(CL(1-d/240,0,1)*0.42);
         shake=Math.min(1.1,shake+dt*1.1*CL(1-d/180,0,1));
