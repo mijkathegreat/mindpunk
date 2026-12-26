@@ -239,7 +239,9 @@ function updateUmbrellas(dt){
   // освобождаем: дождь кончился / пед мёртв / далеко / не виден
   for(let i=UMB.used.length-1;i>=0;i--){
     const u=UMB.used[i], p=u.userData.ped;
-    const far=!p||p.down>0||p.seated||p.idle||!RAIN.on||Math.hypot(p.g.position.x-playerState.x,p.g.position.z-playerState.z)>60;
+    // ФБ111-2: пед ЗАШЁЛ под перекрытие — зонт отбирается (та же rainCovered, по которой дождь не роняет капли)
+    const far=!p||p.down>0||p.seated||p.idle||!RAIN.on||Math.hypot(p.g.position.x-playerState.x,p.g.position.z-playerState.z)>60
+      ||rainCovered(p.g.position.x,p.g.position.y+0.3,p.g.position.z)>=0;
     if(far) umbrellaDetach(u);
   }
   if(!RAIN.on) return;
@@ -250,6 +252,9 @@ function updateUmbrellas(dt){
     const dx=p.g.position.x-playerState.x, dz=p.g.position.z-playerState.z;
     const d2=dx*dx+dz*dz;
     if(d2>3600||!pedVisible(p.g.position.x,p.g.position.z,PLAT_H,d2)) continue;
+    // ФБ111-2: под крышей (интерьер, козырёк, путепровод) дождя нет — зонт не выдаём. Дорогостоящую проверку
+    // держим ПОСЛЕ дистанции/видимости: кандидатов — десятки, не весь activePeds.
+    if(rainCovered(p.g.position.x,p.g.position.y+0.3,p.g.position.z)>=0) continue;
     const u=UMB.pool.pop();
     u.userData.ped=p; p.umb=u;
     u.position.set(0,0,0); u.rotation.y=0;   // зонт — РЕБЁНОК педа: поворот наследуется; старая строка удваивала его (2×yaw) — с асимметричным смещением зонт уезжал не на ту сторону
