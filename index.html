@@ -327,10 +327,16 @@
   const BOOT_FILES=['js/00_assets.js','js/01_core.js','js/02_map.js','js/03_cars.js','js/04_city_life.js','js/05_economy.js','js/06_jobs.js','js/07_police.js','js/08_tower.js','js/09_player.js','js/10_demo_save.js','js/11_ui_input.js','js/12_story.js','js/13_weather_fx.js','js/14_main.js','js/15_tilelight.js','js/16_refl.js'];   // ФБ87
   const BOOT_STEP={'00_assets':'ТЕКСТУРЫ','01_core':'РЕНДЕР','02_map':'СТРОИМ ГОРОД','03_cars':'ТАЧКИ','04_city_life':'ПЕШЕХОДЫ','05_economy':'ЭКОНОМИКА','06_jobs':'РАБОТЫ','07_police':'ПОЛИЦИЯ','08_tower':'БАШНИ','09_player':'ИГРОК','10_demo_save':'СЕЙВЫ','11_ui_input':'ИНТЕРФЕЙС','12_story':'СЮЖЕТ','13_weather_fx':'ПОГОДА','14_main':'ЗАПУСК','15_tilelight':'TILED-СВЕТ','16_refl':'ОТРАЖЕНИЯ'};
   window.__bootSteps=BOOT_FILES.length+1;   // №17: единый источник правды числа ступеней — 16 файлов + прогрев WARM (читается в js/14_main warmStep)
-  window.__BUILD='v1.6.0';   // ФБ96-7: semver-штамп — ЕДИНЫЙ источник правды (js/16 только читает); +minor на релизный раунд (v1.1.0, v1.2.0…), +patch на хотфикс между релизами (v1.0.1)
+  window.__BUILD='v1.7.0';   // ФБ96-7: semver-штамп — ЕДИНЫЙ источник правды (js/16 только читает); +minor на релизный раунд (v1.1.0, v1.2.0…), +patch на хотфикс между релизами (v1.0.1)
   (function(){ var bs=document.getElementById('bootsub'); if(bs) bs.textContent='СБОРКА '+window.__BUILD+' · процедурный город · three.js r128'; })();   // ФБ96-6: штамп на загрузочном экране с первой секунды (раньше js/16 писал его в конце boot, плюс showMsg-табличка после загрузки)
   const box=document.getElementById('boot'), fill=document.getElementById('bootfill'), lbl=document.getElementById('bootlbl');
   let i=0, done=false;
+  // ФБ109-1: ПАРАЛЛЕЛЬНАЯ ЗАГРУЗКА. Все файлы сразу уходят в <link rel=preload as=script> — браузер
+  // скачивает их одновременно (на сайте каждый из 17 последовательных запросов стоил ~155-240 мс
+  // ожидания = ~2.7 с из 6.65 с, замер temp/probe_boot_time.py). Исполняются они по-прежнему ПО ОДНОМУ и
+  // по порядку нижним staged-циклом: этапы и отрисовка лоадера между файлами сохранены, 00_assets
+  // стартует, как только приехал сам. Без preload (file:// в части стеков) <script src> качает сам — как раньше.
+  for(const f of BOOT_FILES){ const l=document.createElement('link'); l.rel='preload'; l.as='script'; l.href=f; document.head.appendChild(l); }
   window.__bootDone=function(){ if(done) return; done=true;
     fill.style.width='100%'; lbl.textContent='ГОТОВО';
     box.style.opacity='0'; setTimeout(function(){box.style.display='none';},500); };
