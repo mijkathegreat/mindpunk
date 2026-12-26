@@ -79,10 +79,20 @@ function tilePatchMat(m,wet){
     sh.uniforms.uNoTM={value:(m.toneMapped===false?1:0)};   // ФБ90: флаг «без тонмаппинга» для alpha RTn
     sh.uniforms.uNoTEnc={value:(m.toneMapped===false&&!(m.userData&&m.userData.noEncodeCut)?1:0)};   // ФБ105-1: toneMapped:false, но sRGB-энкод в форварде СОХРАНЁН (крест, постеры) — tile кодирует без тонмапа (паритет); rawColorMat (noEncodeCut) режет энкод сам — не его
     sh.uniforms.uFogOff={value:(m.fog===false?1:0)};   // ФБ98-3: fog:false -> вторая полоса alpha RTn (noTM+2*fogOff), композит гасит туман на таких пикселях (паритет с форвардом)
+    // ФБ109-5: (а) uCarE — материал семейства carEnv (кузова/стёкла машин: env-куб carEnv, как в forward);
+    // членство в carEnvMats проверяется КАЖДЫЙ кадр в tileFrame (05_economy добавляет paintMat в
+    // рантайме), поэтому юниформ — ОБЩИЙ объект на материал (WeakMap), а не literal. (б) uDM =
+    // 1-metalness: G-буфер не знал metalness, форвардный metal-диффуз albedo*(1-metalness)
+    // аппроксимировался (1-gloss*0.75) — стеклянный фасад (m 0.55) был в 1.5 раза светлее forward.
+    // Оба пишутся в alpha RTn: целая часть = флаги (+8 = carEnv), дробная = uDM.
+    let _ce5=TILE.ceMap5&&TILE.ceMap5.get(m);
+    if(!_ce5){ _ce5={value:0}; (TILE.ceMap5||(TILE.ceMap5=new WeakMap())).set(m,_ce5); (TILE.carE||(TILE.carE=[])).push([_ce5,m]); }
+    sh.uniforms.uCarE=_ce5;
+    sh.uniforms.uDM={value:Math.max(0,Math.min(1,1-(m.metalness||0)))};
     // ФБ88: строкой выше код-жертва комментария ФБ87s — uRB не попадал в sh.uniforms и
     // GL держал 0: gloss металлов = metalness вместо metalness*(1-roughness) (кузова
     // зеркальнее замысла). Перенос восстановлен.
-    sh.fragmentShader='uniform float uTileMode; uniform float uN; uniform float uRB; uniform float uNoTM; uniform float uFogOff; uniform float uWB; uniform float uMrt; uniform float uNoTEnc;\n'+(TILE_G3?TILE_SHIM:'')+sh.fragmentShader.replace(
+    sh.fragmentShader='uniform float uTileMode; uniform float uN; uniform float uRB; uniform float uNoTM; uniform float uFogOff; uniform float uWB; uniform float uMrt; uniform float uNoTEnc; uniform float uCarE; uniform float uDM;\n'+(TILE_G3?TILE_SHIM:'')+sh.fragmentShader.replace(
       '#include <emissivemap_fragment>',
       '#include <emissivemap_fragment>\n'+
       // ФБ61: alpha = gate эмиссии (hard step вместо partial clamp — partial смешался бы с gloss)
@@ -91,10 +101,10 @@ function tilePatchMat(m,wet){
       '  if(uTileMode>0.5){ float maxE=max(max(totalEmissiveRadiance.r,totalEmissiveRadiance.g),totalEmissiveRadiance.b);'+
       ' float gLoss=clamp(metalness*(1.0-uRB),0.0,1.0)*0.12;'+   // FB87t: uRB = базовая roughness материала (не пер-пиксельная после roughnessmap_fragment: texels grassRgh давали траве env-спекуляр = «каток» в tile при матовом forward)
       ' vec4 tAlb=vec4(diffuseColor.rgb+totalEmissiveRadiance, uWB*0.25+step(0.333,maxE)*0.5+gLoss);'+   // ПЕРФ-P4: в объединённом проходе нормаль — вторым выходом (normal уже с normalMap), alpha = флаг ФБ90
-      ' if(uMrt>0.5) gNrm=vec4(normal*0.5+0.5,uNoTM+2.0*uFogOff+4.0*uNoTEnc); gl_FragColor=tAlb; return; }');    // FB87s: пасс B (uN=1) выходит НОРМАЛЬЮ после normal_fragment_map: пер-пиксельная,
+      ' if(uMrt>0.5) gNrm=vec4(normal*0.5+0.5,uNoTM+2.0*uFogOff+4.0*uNoTEnc+8.0*uCarE+floor(uDM*250.0)/256.0); gl_FragColor=tAlb; return; }');    // FB87s: пасс B (uN=1) выходит НОРМАЛЬЮ после normal_fragment_map: пер-пиксельная,
     // с normalMap материала (асфальт в tile перестаёт быть плоской геометрией); до лайтинга — дёшево.
     sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_maps>',
-      '#include <normal_fragment_maps>\nif(uN>0.5){ gl_FragColor=vec4(normal*0.5+0.5,uNoTM+2.0*uFogOff+4.0*uNoTEnc); return; }');   // ФБ90: alpha = флаг toneMapped:false + ФБ98-3 вторая полоса fogOff
+      '#include <normal_fragment_maps>\nif(uN>0.5){ gl_FragColor=vec4(normal*0.5+0.5,uNoTM+2.0*uFogOff+4.0*uNoTEnc+8.0*uCarE+floor(uDM*250.0)/256.0); return; }');   // ФБ90: alpha = флаг toneMapped:false + ФБ98-3 вторая полоса fogOff
   };
   m.needsUpdate=true;
 }
@@ -177,7 +187,11 @@ function tileCollect(){
     // композита через альбедо-RT (пасс A рендерит его как есть)
     if(o===skyMesh) return;
     // ФБ54s-4: звёзды НЕ гасим в пассе A — пишут альбедо неба (точечный фон); в пассе B гасятся отдельно
-    if(o.isPoints&&window.__stars&&o.material===window.__stars) return;
+    // ФБ109-6: спец-случай ЗВЁЗД СНЯТ. На слое 0 они шли в объединённый MRT-пасс с aux-патчем, и их
+    // drawArrays(POINTS) падал с GL_INVALID_OPERATION каждый кадр (ANGLE D3D11, драйвер NVIDIA,
+    // замер temp/probe_fb109_stars3.py) — в tile ночное небо было БЕЗ звёзд (в forward есть).
+    // Теперь звёзды — обычные Points: kind 1, normal-blend -> слой 3 (over-пасс ФБ99, окклюзия по
+    // глубине G-буфера): 0 ошибок, звёзды видны. tileStarsPts()/скрытие в пассе B остались (WebGL1).
     // ФБ56b: луна/солнце+ореолы НЕ гасим в пассе A (пишут альбедо неба аддитивно, как звёзды); в пассе B гасятся отдельно
     if(o===sunSprite||o===sunHalo||o===moonSprite||o===moonHalo) return;
     // ПЕРФ-P5: кэш классификации по материалу (tileMatCache выше). Первый кадр с новым
@@ -238,6 +252,16 @@ function tileHide(v){ for(const h of TILE.hide) h[0].visible=v?false:h[1]; }
 let _starsPts=null;   // ФБ54s-4: объект Points звёзд (window.__stars — МАТЕРИАЛ, не объект)
 function tileStarsPts(){ if(!_starsPts&&window.__stars){ scene.traverse(o=>{ if(o.isPoints&&o.material===window.__stars) _starsPts=o; }); } return _starsPts; }
 // --- RT и текстура тайлов под размер буфера рендера ---
+// ФБ109-2: буфер нормалей — HALF-FLOAT на WebGL2 (RGBA16F). В RGBA8 нормаль квантуется 8 бит/канал:
+// при наклоне камеры view-нормаль плоской лужи ползла по сетке квантования ступенями 1/255 (замер
+// temp/probe_fb109_jit.py — чтение G-буфера в pitch-свипе 0.1 град/шаг: nq 179..167 целыми шагами),
+// и вектор отражения композита RwW=reflect(normalize(dv),N) скакал по вертикали на +-0.5 град
+// (+-3 px рывками туда-обратно при движении камеры 0.1 град/шаг) = «дрожание отражений в лужах».
+// Только tile: forward считает нормаль varying'ом, без квантования. Та же сетка на normalMap
+// асфальта давала «соль» отражений окон на мокрой дороге (в forward — гладкие мазки).
+// Потребители RTn.texture — только композит (tNrm) и MRT-подключение; флаги alpha (0..7) в
+// half-float точны. Без EXT_color_buffer_* и на WebGL1 остаётся UnsignedByte (как было).
+const TILE_NTYPE=((TILE_G3&&!!(renderer.getContext().getExtension('EXT_color_buffer_float')||renderer.getContext().getExtension('EXT_color_buffer_half_float')))?THREE.HalfFloatType:THREE.UnsignedByteType);
 function tileEnsureRT(w,h){
   if(TILE.RTa&&TILE.w===w&&TILE.h===h) return;
   TILE.w=w; TILE.h=h;
@@ -251,7 +275,7 @@ function tileEnsureRT(w,h){
   // неба): небо в RTa с alpha=255 -> gate=1 в композите -> дальняя полоса города = бледный
   // «лист» поверх силуэтов (ночь спасалась тёмным альбедо неба). Краи сглаживает FXAA выхода.
   TILE.RTa=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,format:THREE.RGBAFormat});
-  TILE.RTn=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.NearestFilter,magFilter:THREE.LinearFilter,format:THREE.RGBAFormat,/* ФБ89 п.1: 32F-глубина на WebGL2 — UnsignedIntType давал effective-квантование глубины, при котором вся земля дальше ~65 м читалась ветвью неба композита (day: бледный «лист», ночь: тёмное небо = дефект не виден); Nearest min/mag — глубинные текстуры не фильтруются */depthTexture:(function(){var d=new THREE.DepthTexture(w,h,(_wgl2post?THREE.FloatType:THREE.UnsignedIntType));d.minFilter=THREE.NearestFilter;d.magFilter=THREE.NearestFilter;return d;})()});   // ФБ65: magFilter Linear — нормали при апскейле капа (Nearest давал 2x2-блоки)   // ФБ59b: 16 бит по умолчанию квантовали глубину хуже 0.045 м на дистанции — FX-пасс терял пятна пулов
+  TILE.RTn=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.NearestFilter,magFilter:THREE.LinearFilter,format:THREE.RGBAFormat,type:TILE_NTYPE,/* ФБ89 п.1: 32F-глубина на WebGL2 — UnsignedIntType давал effective-квантование глубины, при котором вся земля дальше ~65 м читалась ветвью неба композита (day: бледный «лист», ночь: тёмное небо = дефект не виден); Nearest min/mag — глубинные текстуры не фильтруются */depthTexture:(function(){var d=new THREE.DepthTexture(w,h,(_wgl2post?THREE.FloatType:THREE.UnsignedIntType));d.minFilter=THREE.NearestFilter;d.magFilter=THREE.NearestFilter;return d;})()});   // ФБ65: magFilter Linear — нормали при апскейле капа (Nearest давал 2x2-блоки)   // ФБ59b: 16 бит по умолчанию квантовали глубину хуже 0.045 м на дистанции — FX-пасс терял пятна пулов
   // ФБ59: FX RT — поверх композита; depth SHARED с пасс B (окклюзия непрозрачной геометрией);
   // encoding sRGB — как B.rtA форварда: FX-материалы в fxRT получают ACES+кодирование как в сцене
   TILE.fxRT=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,format:THREE.RGBAFormat});
@@ -447,7 +471,21 @@ function tileVirtualLights(){
       TILE.lights.push(s);
     }
   }
+  for(let hx5=0;hx5<3;hx5++) for(let hz5=0;hz5<2;hz5++){
+    if(TILE.lights.length>=TILE.NL) break;
+    const s=tileVirtGet();
+    s.isPointLight=true; s.isSpotLight=false;
+    s.position.set(TILE_HOSP_X[hx5],PLAT_H+6.4,TILE_HOSP_Z[hz5]);
+    s.color=TILE_OFF_COL;
+    s.intensity=TILE_HOSP_INT*(glE>0.5?0.65:1.0); s.distance=18; s.decay=1.3; s.angle=0; s.penumbra=0;   // ФБ109-4
+    TILE.lights.push(s);
+  }
 }
+// ФБ109-4: больница — тот же приём, что офис (ФБ99-4): зал 273..299 × 169..185 (высота 7.2, js/04
+// buildHospital), сетка 3×2 point-источников под потолком. Стабильны день+ночь, ночь тише дня
+// (гейт glE — как у офиса, ФБ102). Потолочные планки — js/04 (officeLightMat).
+const TILE_HOSP_X=[279.5,286,292.5], TILE_HOSP_Z=[173,181];
+const TILE_HOSP_INT=0.6;   // офисная 0.45 висит в 2.4 м над полом (att 0.86); тут 6.4 м (att 0.57) — та же освещённость пола
 function tileCull(){
   const tx=TILE.tx, ty=TILE.ty, MAXL=TILE.MAXL;
   TILE.tileCnt.fill(0);
@@ -587,9 +625,15 @@ function tileBuildComp(){
       vec4 tnN=texture2D(tNrm, vUv);
       vec3 N=normalize(tnN.xyz*2.0-1.0);
       float ntW=tnN.w;   // ФБ90: alpha RTn = флаг toneMapped:false (пасс B пишет uNoTM) + ФБ98-3 вторая полоса fog:false
-      float noTM=step(0.5,mod(ntW,2.0))*step(mod(ntW,2.0),1.5);   // ФБ105-1: mod — 4-я полоса noTEnc не ломает 1-ю
-      float noTEnc=step(3.5,ntW);   // ФБ105-1: 4-я полоса — toneMapped:false пиксель С ЭНКОДОМ (крест/постеры): выход = сырой linear, прошедший sRGB-энкод, без тонмапа (паритет с форвардом)
-      float fogOff=step(1.5,mod(ntW,4.0));   // ФБ98-3: сырой неон (fog:false) НЕ туманится в композите — как в форварде
+      // ФБ109-5: alpha RTn = ЦЕЛАЯ часть — флаги (1 noTM + 2 fogOff + 4 noTEnc + 8 carEnv-семейство),
+      // ДРОБНАЯ — (1-metalness) материала; все декоды флагов — от целой части (дробь <= 250/256,
+      // 8-бит WebGL1 и half-float хранят её без переползания в следующий флаг).
+      float flW=floor(ntW+0.004);
+      float carE=step(7.5,flW);
+      float dmW=clamp((ntW-flW)*1.024,0.0,1.0);
+      float noTM=step(0.5,mod(flW,2.0))*step(mod(flW,2.0),1.5);   // ФБ105-1: mod — 4-я полоса noTEnc не ломает 1-ю
+      float noTEnc=step(3.5,mod(flW,8.0));   // ФБ105-1: 4-я полоса — toneMapped:false пиксель С ЭНКОДОМ (крест/постеры): выход = сырой linear, прошедший sRGB-энкод, без тонмапа (паритет с форвардом)
+      float fogOff=step(1.5,mod(flW,4.0));   // ФБ98-3: сырой неон (fog:false) НЕ туманится в композите — как в форварде
       vec3 base=alb.rgb;
       // позиция пикселя в view-space (луч из камеры) — ФБ54d: поднята до теней (тени используют dv)
       vec3 dv=vec3((vUv.x*2.0-1.0)*uTanHalf.x*vz, (vUv.y*2.0-1.0)*uTanHalf.y*vz, -vz);
@@ -664,7 +708,7 @@ function tileBuildComp(){
       if(gateS<0.5 && glossS>0.001 && wetS<0.5){   // ФБ105b: wet-флаг гасит specS — у лужи (metalness 1) gloss-полоса ~0.98 тащила сюда env-куб МАШИН carEnv (яркая полоса неба/случайные неоновые блобы) ПОВЕРХ specW с cityEnv/probe = «мутная лужа»; мокрая поверхность отражает ГОРОД через specW (паритет с forward, где у лужи один envMap cityEnv/probe); кузова/стёкла не в TILE_WET — wetS=0, не тронуты
         vec3 Rf=reflect(normalize(dv), N);
         float ndv=max(dot(N, -normalize(dv)), 0.0);
-        vec3 f0=mix(vec3(0.04), base, glossS);
+        vec3 f0=mix(vec3(0.04), base, mix(glossS,1.0-dmW,1.0-carE));   // ФБ109-5: не-кузова — F0 по metalness (как forward), кузова — как было
         vec3 fr=f0+(vec3(1.0)-f0)*pow(vec3(1.0-ndv), vec3(5.0));
         // ФБ63: вместо процедурных лобов — НАСТОЯЩИЙ куб carEnv (тот же, что у forward-материалов):
         // лобы ФБ62 (ночной земля-лоб 0.30 против кубовой 0.003) светили кузов в тёмном закрытом
@@ -674,7 +718,20 @@ function tileBuildComp(){
         // светлая полоса неба по панелям = форма, как в forward. envMapIntensity (0.6-1.3) свёрнут
         // в 1.25; MIP-блюр roughness forward пропущен (implicit lod композита чуть резче — в сторону GGX).
         vec3 Rw=normalize(mat3(uCamWorld)*Rf);
-        vec3 envS=textureCube(tEnv, vec3(-Rw.x, Rw.yz)).rgb;
+        vec3 envS;
+        if(carE>0.5) envS=textureCube(tEnv, vec3(-Rw.x, Rw.yz)).rgb;
+        else {
+          // ФБ109-5: не-кузова — куб НЕБА (cityEnv день/ночь; flip X — конвенция ручного куба) с
+          // примесью probe-куба реальной сцены по уровню отражений (вес uReflK). Прежде сюда шёл
+          // carEnv — краска машин: день давал ровную светлую полосу, ночь — случайные неоновые пятна
+          // (на стеклянных фасадах/хроме — «отражения не того»). Дорогая выборка probe — только
+          // реально глянцевым (gloss > 0.08): у прочих член и так < 8 %.
+          envS=textureCube(tEnvW, vec3(-Rw.x, Rw.yz)).rgb;
+          // ФБ109-5b: probe — только у земли (как ФБ88 для мокрого sheen): куб снят из-под земли, для
+          // вертикальных стен выше ~8 м он врёт высотой отражённого города; верхние этажи — куб неба.
+          if(uReflK>0.0 && glossS>0.08){ float wY5=uCamWorld[3].y+(mat3(uCamWorld)*dv).y; float k5=uReflK*(1.0-smoothstep(8.0,24.0,wY5));
+            if(k5>0.001){ vec3 rcW=textureCube(tRefl, Rw).rgb; float rlW=dot(rcW,vec3(0.299,0.587,0.114)); rcW=min(mix(vec3(rlW),rcW,0.72),vec3(3.0)); envS=mix(envS,rcW,k5); } }
+        }
         specS=envS*fr*glossS*uEnvS;   // ФБ95-1: было константой 1.25 — в 3-6x сильнее forward envMapIntensity ((0.22+day*0.62)*envI, 14_main:213): дневной витраж СТО/офиса белым зеркалом, ночью блобы carEnvNight на стёклах («отражают черт знает что»)
         specS+=uSunCol*uSunI*sunSh*pow(max(dot(Rf,uSunDirV),0.0),48.0)*fr*glossS*1.5;
         specS+=uMoonCol*uMoonI*pow(max(dot(Rf,uMoonDirV),0.0),64.0)*fr*glossS*1.5;
@@ -752,6 +809,10 @@ function tileBuildComp(){
       // ФБ61c: форвардный metal-диффуз = albedo*(1-metalness); композит metalness не знает —
       // глушим полный альбедо множителем (1-gloss*0.75) (gloss=m*(1-r) из alpha; диэлектрик=1)
       vec3 col=base*(accD+(vec3(1.0)-accD)*gateS)*(1.0-glossS*0.75);
+      // ФБ109-5: не-кузова — форвардный metal-диффуз albedo*(1-metalness) вместо (1-gloss*0.75)
+      // (gloss=m*(1-r): у стекла m 0.55 / r 0.25 давал 0.68 против 0.45 — фасад в 1.5 раза светлее);
+      // самосвечение (gate) металлом НЕ глушится — emissive в forward идёт целиком.
+      col=mix(col, base*(accD*mix(vec3(dmW),vec3(1.0),gateS)+(vec3(1.0)-accD)*gateS), 1.0-carE);
       // FB87u: паритет с forward: у растительности/почвы (альбедо с сильной желто-зелёной
       // насыщенностью: b << r,g) в forward envMap нет вовсе — композит не должен выдумывать
       // им env-спекуляр (зеркальные striки неба/заборов на газоне в tile при матовом forward).
@@ -893,6 +954,7 @@ function tileFrame(nightK){
   TILE.nightK=nightK;                                          // ФБ54s-2: glE форварда — локальная переменная frame(), из js/15 не видна; nightK и есть она (01_core:164)
   camera.updateMatrixWorld();                                   // ФБ54l: куллинг по матрице ТЕКУЩЕГО кадра (раньше — инверс прошлого рендера)
   camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+  if(TILE.carE){ const _cem=(typeof carEnvMats!=='undefined')?carEnvMats:null; for(let i=0;i<TILE.carE.length;i++){ const e=TILE.carE[i]; e[0].value=(_cem&&_cem.indexOf(e[1])>=0)?1:0; } }   // ФБ109-5: флаг carEnv-семейства — по ЧЛЕНСТВУ в carEnvMats каждый кадр
   tileCollect();
   tileCull();
   const cc=renderer.getClearColor(_ccCol);   // ФБ-r1-2: модульная цель; перезаписывается на входе tileFrame каждого кадра, читается ниже — stale нет
@@ -1158,6 +1220,7 @@ function tileBloomRelease(){
 // самподписка гаснет (js/14:1761), двойного цикла нет. При ошибке — молча pass (прегрев не обязателен).
 function tilePrewarmNight(){
   if(window.__tileWarmDone) return; window.__tileWarmDone=true;
+  let _umb110=null;   // ФБ110-2: пул зонтов, поднятый на время прогрева (возврат и в норме, и в catch)
   try{
     const sForce=window.__forceNight, sTile=TILE.on, sAct=TILE_ACTIVE, sWARM=WARM.on;
     const sPos=camera.position.clone(), sQuat=camera.quaternion.clone(), sFov=camera.fov;
@@ -1168,10 +1231,19 @@ function tilePrewarmNight(){
     frame();   // ночное состояние (lightsOn=1, glE=1) ГЛОБАЛЬНО + tile-рендер с текущей камеры
     camera.position.set(CX,430,CZ+2); camera.lookAt(CX,0,CZ); camera.fov=72;   // обзор: весь город в кадре (как WARM overview)
     camera.updateProjectionMatrix(); camera.updateMatrixWorld();
-    tileFrame(1);   // tile-рендер всего города ночью -> компилируются все night-only tile-программы
+    let _umb110=null;
+    // ФБ110-2: ЗОНТЫ — купол (canopyMat: MeshStandard + vertexColors + DoubleSide, tile-патч) впервые
+    // рисуется только с первым дождём, и обе его MRT-программы (с тенью/без) собирались В ИГРЕ: один
+    // дешёвый HLSL (7 мс в тихом лоадере) ждал очередь драйвера первого дождевого кадра 1.2-2.3 с =
+    // фриз первого R (temp/probe_fb110_links_all.py). Пул UMB (js/07) на время двух tileFrame-ов виден
+    // перед игроком, затем возвращается как был (позиция 0,0,0; invisible).
+    if(typeof UMB!=='undefined'&&UMB.pool){ _umb110=UMB.pool.map(function(u){ const p=u.position.clone(); const k=u.id%16;
+      u.position.set(playerState.x+(k%4)*0.6-0.9, playerState.y+0.9+Math.floor(k/8)*0.8, playerState.z+1.6+(k%8)*0.35); u.visible=true; return [u,p]; }); }
+    tileFrame(1);   // tile-рендер всего города ночью -> компилируются все night-only tile-программы (+ купол зонтов, ФБ110-2)
     const _cs78=sun.castShadow; sun.castShadow=true;   // ФБ78: день-вариант G-buffer —
     tileFrame(0);                                      // ФБ78 первый T днём компилировал
     sun.castShadow=_cs78;                              // ФБ78 заново (+36..70 программ, пик ~0.8 с): ночной прегрев давал только ключ без теней
+    if(_umb110){ for(const e of _umb110){ e[0].position.copy(e[1]); e[0].visible=false; } }   // ФБ110-2: пул зонтов как был
     WARM.on=sWARM; TILE.on=sTile; TILE_ACTIVE=sAct; window.__forceNight=sForce;
     if(!TILE.on) tileBloomRelease();   // ФБ-r1-3: прегрев гонял tileFrame — rtA уже диспознута; без релиза первый форвардный кадр упал бы на B.rtA.texture, так как B.w===w и реаллокации нет
     camera.position.copy(sPos); camera.quaternion.copy(sQuat); camera.fov=sFov;
@@ -1190,6 +1262,7 @@ function tilePrewarmNight(){
     // на каждом кадре, страница статична). Слои/sFx не трогаем — форвардный кадр сам разложит.
     try{
       WARM.on=false; TILE.on=false; TILE_ACTIVE=false; tileBloomRelease();
+    if(_umb110){ for(const e of _umb110){ e[0].position.copy(e[1]); e[0].visible=false; } }   // ФБ110-2: пул зонтов как был
       const sz78=renderer.getSize(new THREE.Vector2());
       renderer.setScissorTest(false); renderer.setScissor(0,0,sz78.x,sz78.y);
       renderer.setViewport(0,0,sz78.x,sz78.y);
@@ -1197,7 +1270,14 @@ function tilePrewarmNight(){
     }catch(e78f){}
   }   /* прегрев не обязателен — но причину запоминаем (диагностика первого T); restore — ФБ78-8d */
 }
-requestAnimationFrame(function(){ requestAnimationFrame(function(){ tilePrewarmNight(); }); });
+// ФБ110-2b: в МНОГОФАЙЛОВОМ контуре этот двойной rAF срабатывал РАНЬШЕ js/16 (лоадер вставляет следующий
+// файл через свой двойной rAF + onload) — render-gate js/01 (renderer.render пропускает кадры до
+// __bootReady, его ставит js/16) глушит tileFrame, и весь tile-прогрев был ПУСТЫМ на сайте: tile-программы
+// MRT (~36-70, в очереди драйвера по 0.1-1.2 с) собирались ПЕРВЫМИ КАДРАМИ ИГРЫ за лоадером. В бандле
+// файлы идут синхронно — там gating не мешал. Теперь ждём __bootReady, затем те же два rAF: фазы warmStep
+// идут своими rAF-тиками, прегрев включает TILE.on/WARM.on только вокруг своих вызовов и возвращает.
+(function tileWarmWait(){ if(!window.__bootReady){ requestAnimationFrame(tileWarmWait); return; }
+  requestAnimationFrame(function(){ requestAnimationFrame(function(){ tilePrewarmNight(); }); }); })();
 // ФБ108-2: tile ПО УМОЛЧАНИЮ (команда юзера 2026-12-25): во время лоадера и прегрева tile ВЫКЛ (отработанный
 // путь: прегрев компилирует tile-программы при sTile=false, warm-фазы не натыкаются на запатченные
 // tileAuxPatch материалы); после finish() warmStep — ровно то же состояние, что mid-game тумблер T.
