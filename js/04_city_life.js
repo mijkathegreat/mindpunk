@@ -626,6 +626,11 @@ crossMat.color.setRGB(0.7454,0.0060,0.0145);   // ФБ105-1: r128 кладёт h
     const winH=[];   // светлые «окна» на южной стене — зал не пещера
     for(const wx of [277.5,283.5,289.5]) winH.push(new THREE.PlaneGeometry(2.6,1.3).translate(wx,Y+4.4,Z0+0.02));   // панель на грани внутренней стороны: стена СНАРУЖИ footprint (168.5..169.0) — Z0+W/2+0.02 вешала панель в 0.27 м от неё в воздухе
     const mwH=new THREE.Mesh(mergeGeos(winH),new THREE.MeshBasicMaterial({color:0xcfe2ee,toneMapped:false})); mwH.castShadow=false; scene.add(mwH);
+    // ФБ109-4: потолочные световые планки — как в офисе (officeLightMat js/02: raw basic, тень не
+    // даёт). Свет под ними: tile — виртуальные point пула композита (15_tilelight), forward —
+    // лампа officeLights[0] (14_main). Низ планок Y+7.05 — под плитой кровли (7.2).
+    const lh=[]; for(const lz of [173,181]) lh.push(mkBox(20,0.06,0.6,286,Y+H-0.12,lz,2,2,false));
+    const mLh=new THREE.Mesh(mergeGeos(lh),officeLightMat); scene.add(mLh);
   }
   const furn=mergeGeos([
     mkBox(2.6,1.0,0.7,292,Y+0.5,177,1,1,false),                    // стойка
