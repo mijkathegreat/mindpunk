@@ -41,6 +41,12 @@ function tileAuxPatch(){   // ПЕРФ-P4: небо/звёзды/светила 
       let fs=TILE_SHIM+sh.fragmentShader;
       if(fs.indexOf('#include <dithering_fragment>')>=0) fs=fs.replace('#include <dithering_fragment>','#include <dithering_fragment>\ngNrm=vec4(0.5,0.5,1.0,1.0);');
       else fs=fs.replace('gl_FragColor = vec4(col,1.0);','gl_FragColor = vec4(col,1.0); gNrm=vec4(0.5,0.5,1.0,1.0);');
+      // ФБ111-1: у шейдера СПРАЙТОВ светил (SpriteMaterial) нет НИ одной из двух точек вставки — gNrm оставался
+      // объявленным, но незаписанным, и в MRT-пассе (два draw buffers) ANGLE D3D11 отклонял КАЖДЫЙ draw такого
+      // спрайта с GL_INVALID_OPERATION: солнце/луна/гало в tile не рисовались вовсе (в forward есть). Ошибка шла
+      // не «в сумерках», а всегда, пока светило в кадре (в тестовом Edge сутки = 60 с — отсюда иллюзия окна).
+      // Страховка: если gNrm так и не записан — пишем в конец main() (последняя '}' встроенного шейдера).
+      if(fs.indexOf('gNrm=vec4(0.5,0.5,1.0,1.0)')<0){ const i=fs.lastIndexOf('}'); if(i>0) fs=fs.slice(0,i)+' gNrm=vec4(0.5,0.5,1.0,1.0); '+fs.slice(i); }
       sh.fragmentShader=fs; };
     tileGlsl3(m); m.needsUpdate=true; };
   aux(skyMat); aux(window.__stars);
