@@ -161,7 +161,7 @@ function frame(){
   if(rawDt>0&&rawDt<500) fIvE=fIvE?fIvE*0.9+rawDt*0.1:rawDt;   // ФБ67: EMA интервала (пропуск пауз вкладки >500 мс)
   // БОЛЬШАЯ КАРТА (M, фидбек «почти на весь экран, игру паузить»): весь апдейт
   // мира скипается — живёт только отрисовка карты поверх застывшего кадра
-  if(BMAP.on){ bmapFrame(); if(bmapDirty){ bmapDirty=false; renderFrame(BLOOM.k); } requestAnimationFrame(frame); return; }   // renderFrame каждый кадр НЕ зовём: кадр под картой застывает
+  if(BMAP.on){ bmapFrame(); if(bmapDirty){ bmapDirty=false; renderFrame(BLOOM.k); } ePulse=false; requestAnimationFrame(frame); return; }   // ФБ110-1: E, тапнутый под картой, не стреляет взаимодействием после её закрытия   // renderFrame каждый кадр НЕ зовём: кадр под картой застывает
   // ----- FPS counter -----
   fpsN++;
   if(now-fpsT>=500){ const f=Math.round(fpsN*1000/(now-fpsT)); fpsEl.textContent=f+' FPS';
@@ -309,8 +309,18 @@ function frame(){
       officeLights[0].position.set(340,ARS.MB+2.8,236);                                         // Микоши (-1)
     else officeLights[0].position.set(338,PLAT_H+2.6,234);                                      // холл
   }
+  // ФБ109-4: больница — та же лампа (новых светов нет, число светов постоянно): гистерезис-
+  // ПРЯМОУГОЛЬНИК зала (273..299 × 169..185); круг 70/110 м от центра зала накрыл бы вход офиса
+  // (центры в 52 м). На крыше (y>PLAT_H+7) и вне зала — выкл. Позиция — ПОСЛЕ офиса/Arasaka:
+  // игрок не может быть в двух зданиях сразу.
+  {
+    const hx4=playerState.x-286, hz4=playerState.z-177, hy4=playerState.y<PLAT_H+7;
+    if(window.__hospLit){ if(!hy4||Math.abs(hx4)>21||Math.abs(hz4)>15) window.__hospLit=false; }
+    else if(hy4&&Math.abs(hx4)<13.5&&Math.abs(hz4)<8.5) window.__hospLit=true;
+    if(window.__hospLit) officeLights[0].position.set(286,PLAT_H+5.0,177);
+  }
   // днём тоже горит: кровля теперь закрывает солнце
-  for(const l of officeLights){ l.intensity=(nearOffice||nearAras)?((ELEV.playerIn()||AELEV.playerIn())?1.7:1)*(0.4+gl*0.7):0; }
+  for(const l of officeLights){ l.intensity=(nearOffice||nearAras||window.__hospLit)?((ELEV.playerIn()||AELEV.playerIn())?1.7:1)*(0.4+gl*0.7):0; }
   antennaBlinkMat.color.setRGB(1,0.1,0.2).multiplyScalar(CL(0.4+0.6*Math.abs(Math.sin(now*0.0022)),0.15,1)*Math.max(gl,0.2)+0.15);
   // неоновая аллея: две вывески мигают кадрами (visible, материалы константны)
   if(alleyBlink1) alleyBlink1.visible=((now*0.0037|0)%3)!==0;
@@ -537,7 +547,7 @@ function frame(){
   if(clubPoolMat){ const _ppv=clubPoolMat.opacity>0; if(clubPoolMat.visible!==_ppv)clubPoolMat.visible=_ppv; }   // ФБ53b: вдали/днём в стороне от клуба opacity ровно 0 — material.visible убирает объект из рендера (r128 при opacity=0 всё равно блендит); гало не тронуто: там opacity>=0.05 всегда, слабый дневной halo — осознанный дизайн
   clubDanceMat.color.setHSL(0.88+0.045*Math.sin(now*0.0013),0.9,CL(0.22+clubK*0.30+clubBeat*0.16,0.05,0.75));
   // enter / exit vehicle (E)
-  const eNow=!!keys['KeyE'];
+  const eNow=!!keys['KeyE']||ePulse;   // ФБ110-1: нажатие между кадрами держится защёлкой до сюда
   if(eNow&&!ePrev&&!STORY.dlgOn&&!ENDCAM.on&&!busted){   // WASTED/арест: интеракции запрещены (аудит-3)
     if(!driving){
       // E y dverey lifta: vyvoz kabiny na etazh igroka
@@ -632,7 +642,7 @@ function frame(){
       driving=null; carSpeed=0;
     }
   }
-  ePrev=eNow;
+  ePrev=eNow; ePulse=false;   // ФБ110-1: защёлка снята кадром-потребителем (ровно один фронт на нажатие)
 
   if(driving){
     if(driving.type==='heli'){
@@ -843,6 +853,8 @@ function frame(){
     if(window.STHAVEN&&window.STHAVEN.ride) window.STHAVEN.carry(ps);   // ФБ33: всадник ракеты — ps синкается с ракетой ДО камеры того же кадра (player.g скрыт, гейт ниже)
     if(window.STHAVEN&&window.STHAVEN.boarding) window.STHAVEN.boardTween(ps,dt);   // ФБ34: подъём по сервисному порталу — ПОСЛЕ физики игрока
     player.g.position.set(ps.x,ps.y,ps.z);
+    FLAME_U.uT.value=now*0.001;   // ФБ109-3: общий тик пламени (джетпак + ракеты)
+    if(jetFlame.visible){ const fk3=1+0.10*Math.sin(now*0.041)+0.07*Math.sin(now*0.077+1.3)+0.05*Math.sin(now*0.0133); jetFlame.scale.set(1,Math.max(0.6,fk3),1); }   // ФБ109-3: мерцание длины языков
     jetFlame.visible = jetpack && keys['Space'] && !ps.swim;   // в воде джетпак отключён (плавание)
     player.g.rotation.y=ps.yaw;
     if(playerFallT>=0){   // смерть: падение на бок/спину ровно как у педов (rotation.x 1.5 за 0.4 с)
@@ -2255,6 +2267,13 @@ function prewarmStart(){   // ФБ101: старт отложен на конец
   let k=0;   // ФБ101: индекс штампа; sl/sliceTick — тики слайсов обзорного прогона (на тике слайса k не движется)
   let sl=0, sliceTick=false;
   function finish(){
+    // ФБ110-2b: оверлей молнии (lflashEl, mix-blend-mode:screen): первый показ слоя в холодном процессе GPU
+    // стоит ~1 с остановки кадров (главный поток свободен; повторные вспышки чистые). За лоадером слой
+    // полностью перекрыт экраном загрузки и отсекается композитором — показываем его на ~50 мс ПОСЛЕ
+    // ухода экрана (opacity 0.02, невидим), если грозы нет. THUNDER.shown не трогаем: updateThunder сам
+    // пишет стили при первой настоящей вспышке.
+    setTimeout(function(){ try{ if(RAIN.on||THUNDER.shown) return; lflashEl.style.opacity='0.02'; lflashEl.style.display='block';
+      setTimeout(function(){ if(!THUNDER.shown){ lflashEl.style.display='none'; lflashEl.style.opacity='0'; } },50); }catch(e110){} },800);
     startTime=base; WARM.on=false; window.__warmDone=1; qHoldUntil=performance.now()+4000;   // ФБ108-2: флаг конца лоадера — js/15 включает tile по умолчанию
     if(window.__bootDone) setTimeout(window.__bootDone,80);   // FB43: экран гаснет по готовности
     requestAnimationFrame(frame);
@@ -2341,8 +2360,23 @@ function prewarmStart(){   // ФБ101: старт отложен на конец
         RAIN.pts.visible=true;
         renderer.setRenderTarget(null); overview();
         RAIN.pts.visible=false;   // RAIN.on=false — первый R лишь включит visible (звук — жест)
-        if(typeof reflBuild==='function'&&REFL.built!==2){ reflBuild(2); REFL.built=2; reflEnsureCube(reflSize(2));
-          try{ renderer.compile(REFL.scene, REFL.faces[0]); }catch(e101){} }
+        // ФБ110-2: цель компиляции — САМ КУБ (Linear-выход): compile() с null-целью (экран, sRGB) собирал
+        // НЕ ТЕ варианты программ (ключ содержит outputEncoding), и первое включение отражений в игре
+        // пересобирало их (0.8-6 с, temp/probe_fb110_rain2.py). Уровень прогрева = сохранённый, если это
+        // МАКС: его 29 программ иначе собирались на первом активном кадре. Ссылки в тихом лоадере стоят
+        // единицы-десятки мс (в игре их ждёт очередь драйвера). После compile — одна грань НАСТОЯЩИМ
+        // рендером из зеркальной точки камеры: программы + первые draw (состояния конвейера драйвера).
+        if(typeof reflBuild==='function'&&REFL.built<2){ const wl=(REFL.level===3)?3:2;
+          reflBuild(wl); REFL.built=wl; reflEnsureCube(reflSize(wl));
+          try{ renderer.setRenderTarget(REFL.cube,0); renderer.compile(REFL.scene, REFL.faces[0]);
+            reflPos.set(camera.position.x,-camera.position.y,camera.position.z);
+            for(const c of REFL.faces) c.position.copy(reflPos);
+            renderer.render(REFL.scene, REFL.faces[0]); }catch(e101){ }
+          renderer.setRenderTarget(null); }
+        // ФБ110-2: первый взрыв — материалы огня/вспышки/дыма/кольца/искр (0.24 с при первом bang):
+        // один холостой boomFx в 420 м (sk<0.02 — без тряски и звука); объекты доживают свои ~1.5 с
+        // в первых кадрах игры и уходят сами.
+        try{ if(typeof boomFx==='function') boomFx(new THREE.Vector3(playerState.x+420,0.5,playerState.z)); }catch(e110b){}
         say('РЕЖИМЫ', 97);
       }
     }catch(e){ startTime=base; window.__warmErr=String(e&&e.message||e); finish(); return; }   // прогрев не обязателен для игры; ФБ101: ошибка пишется — молчаливый обрыв стал виден
