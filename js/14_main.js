@@ -465,13 +465,13 @@ function frame(){
   // выше, но БЕЗ гейта высоты — на 2-м этаже потолок тоже есть; holes ПРИНАМЕРЕННО не
   // проверяем: кабина в шахте с дырами всё равно интерьер; на крыше f.h≈ps.y -> улица).
   // Три места floorRects молчит — явные зоны: кабины лифтов, Арасака-холл («крышка»-
-  // коллайдер hy=3.9 — не floorRect), пентхаус (кровля короны — ни floorRect, ни
-  // коллайдера). Микоши покрывается сканом сам: плита холла (h=PLAT_H) — «потолок»
+  // коллайдер hy=3.9 — не floorRect), пентхаус (пол 129.56; кровля короны topC+0.12=137.08
+  // — floorRect, но ВЫШЕ зоны (ФБ115). Микоши покрывается сканом сам: плита холла (h=PLAT_H) — «потолок»
   // над уровнем -4.2. Двор за забором НЕ интерьер: забор — тонкий коллайдер, не плита.
   let indoorT=0;
   if(ELEV.playerIn()||AELEV.playerIn()) indoorT=1;
   else if(ps.y<PLAT_H+ARS.LOBBY_H&&ps.x>ARS.SL0&&ps.x<ARS.SL1&&ps.z>ARS.SLZ0&&ps.z<ARS.SLZ1) indoorT=1;
-  else if(ps.y>ARS.RFLOOR-1.2&&ps.x>ARS.CR0&&ps.x<ARS.CR1&&ps.z>ARS.CRZ0&&ps.z<ARS.CRZ1) indoorT=1;
+  else if(ps.y>ARS.RFLOOR-1.2&&ps.y<ARS.RFLOOR+3.64&&ps.x>ARS.CR0&&ps.x<ARS.CR1&&ps.z>ARS.CRZ0&&ps.z<ARS.CRZ1) indoorT=1;   // ФБ115: верхняя граница RFLOOR+3.64 (полоса rainCovered) — иначе игрок НА кровле короны (137.08) читался бы интерьером
   else { for(const f of floorRects){
     if(ps.x>=f.x0&&ps.x<=f.x1&&ps.z>=f.z0&&ps.z<=f.z1&&f.h>ps.y+1.5){ indoorT=1; break; } } }
   indoorsK+=(indoorT-indoorsK)*Math.min(1,dt*5);
