@@ -1458,10 +1458,10 @@ function buildArasaka(bx0,bz0,bx1,bz1){
   gIn.push(mkBox(ARS.SH0+0.05-ARS.CR0,0.12,ARS.CRZ1-ARS.CRZ0-0.65,(ARS.CR0+ARS.SH0+0.05)/2,ARS.RFLOOR-0.06,(ARS.CRZ0+ARS.CRZ1)/2,1,1,false));
   gIn.push(mkBox(ARS.CR1-0.25-(ARS.SH0-0.2),0.12,ARS.CRZ1-(ARS.SHZ1+0.3),(ARS.SH0-0.2+ARS.CR1-0.25)/2,ARS.RFLOOR-0.06,(ARS.SHZ1+0.3+ARS.CRZ1)/2,1,1,false));
   gIn.push(mkBox(ARS.CR1-ARS.CR0,0.14,ARS.CRZ1-ARS.CRZ0,(ARS.CR0+ARS.CR1)/2,RFT,(ARS.CRZ0+ARS.CRZ1)/2,1,1,false));
-  arasaka.crownFloor={x0:ARS.CR0,z0:ARS.CRZ0,x1:ARS.CR1,z1:ARS.CRZ1,h:RFT+0.07};   // ФБ72-4: крыша короны Арасаки —
+  arasaka.crownFloor={x0:ARS.CR0,z0:ARS.CRZ0,x1:ARS.CR1,z1:ARS.CRZ1,h:topC+0.12};   // ФБ115: крыша короны Арасаки — было RFT+0.07=133.27 (ВЕРХ ПОТОЛКА пентхауса, на 3.7 м НИЖЕ визуальной кровли topC=136.96; плита кровли без коллайдера — приземление роняло внутрь короны). Теперь верх бокса +0.12 — конвенция wingRoof/slabRoof (ФБ95-2)
   floorRects.push(arasaka.crownFloor);   // АУДИТ-25a: ссылка сохранена — arasakaDetonate (10_demo_save) снимает и эту плиту,
   // иначе после сноса башни над руинами остаётся НЕВИДИМЫЙ пол на высоте ~133 м (приземление/крыша от дождя/groundY)
-  // приземление на джетпаке/ход сверху; верх плиты RFT+0.07≈133.27 — ВЫШЕ полосы indoorsK (RFLOOR+3.64=133.2),
+  // приземление на джетпаке/ход сверху; верх плиты topC+0.12≈137.08 — ВЫШЕ полосы indoorsK (RFLOOR+3.64=133.2) и верхНЕЙ границы зоны indoorT (ФБ115),
   // дождь на крыше не гасится
   const RCY=ARS.RFLOOR+1.8;
   for(const [sx,sz,sw,sd] of [[342,233.6,13.4,0.1],[342,246.05,19.6,0.1],[350.05,240,0.1,12.4],[329.95,240,0.1,12.7]])
