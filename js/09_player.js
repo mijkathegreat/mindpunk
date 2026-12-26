@@ -378,7 +378,7 @@ const rocketBodyGeo=new THREE.ConeGeometry(0.09,0.42,8).rotateX(Math.PI/2);
 // updateRockets: scene.remove без dispose) держал запись программы в кэше шейдеров.
 // Материал после создания нигде не мутируется — sharing идентичен; glowT общая — НЕ диспозить.
 const rocketFlameMat=flameMat;   // ФБ109-3: язык огня — общий шейдер пламени (была emissive-сфера)   // ФБ105-8: emissive HDR в G-buffer (bloom в обоих режимах); был аддитивный SpriteMaterial — bright-pass его не берёт
-const rocketFlameGeo=new THREE.ConeGeometry(0.085,0.62,10,8,true).rotateX(-Math.PI/2);   // ФБ109-3: открытый конус назад (вершина -z), общая геометрия на все залпы
+const rocketFlameGeo=new THREE.ConeGeometry(0.19,1.15,10,8,true).rotateX(-Math.PI/2);   // ФБ114: было 0.085x0.62 — игла, язык не читался (см. гало); как у сопел джетпака x1.6   // ФБ109-3: открытый конус назад (вершина -z), общая геометрия на все залпы
 function fireRocket(){
   const mp=muzzle.getWorldPosition(new THREE.Vector3());
   ray.setFromCamera(aimV2,camera);
@@ -386,8 +386,8 @@ function fireRocket(){
   const m=new THREE.Group();
   m.add(new THREE.Mesh(rocketBodyGeo,gunMetal));
   const fl=new THREE.Mesh(rocketFlameGeo,rocketFlameMat); // ФБ53/ФБ105-8: факел на ОБЩЕМ материале — был свой материал на залп; меш вместо спрайта — bloom bright-pass (ФБ105-8)
-  fl.scale.setScalar(1.0); fl.position.z=-0.52; fl.userData.noHit=true;
-  const fh=new THREE.Sprite(flameHaloMat); fh.position.z=-0.26; fh.scale.set(0.55,0.55,1); fh.userData.noHit=true; m.add(fh);   // ФБ109-3: гало у среза   // ФБ109-3: основание конуса у среза корпуса (z=-0.21), язык до -0.83
+  fl.scale.setScalar(1.0); fl.position.z=-0.785; fl.userData.noHit=true;   // ФБ114: центр конуса 0.21+1.15/2 — основание у среза корпуса, язык до -1.36
+  const fh=new THREE.Sprite(flameHaloMat); fh.position.z=-0.26; fh.scale.set(0.85,0.85,1); fh.userData.noHit=true; m.add(fh);   // ФБ114: гало 0.55 -> 0.85 под широкий факел   // ФБ109-3: гало у среза   // ФБ109-3: основание конуса у среза корпуса (z=-0.21), язык до -0.83
   m.add(fl);
   m.position.copy(mp);
   m.lookAt(mp.clone().add(dir));
