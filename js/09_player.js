@@ -33,8 +33,72 @@ function makePlayer(){
 const player=makePlayer(); scene.add(player.g);
 const playerState={x:234, z:217, y:0, vy:0, yaw:0, pitch:0.16, spd:0, vx:0, vz:0, walkPhase:0, sprinting:false, flashOn:false};
 player.g.position.set(playerState.x,0,playerState.z);
-const jetFlame=new THREE.Mesh(new THREE.ConeGeometry(0.16,0.45,8), new THREE.MeshStandardMaterial({color:0x000000,emissive:0xff9a40,emissiveIntensity:3.2,toneMapped:false}));   // ФБ105-8: emissive HDR в G-buffer — bright-pass bloom (порог 0.78) его берёт в обоих режимах; аддитивный basic с luminance ~0.6 не блинцевал
-jetFlame.rotation.x=Math.PI; jetFlame.position.set(0,0.72,0); jetFlame.visible=false;
+// ФБ109-3: «красивые языки огня из джетпака и ракеты». До сих пор факелы были статичными
+// emissive-конусом/сферой (ФБ105-8 дал им только bloom). Теперь процедурное пламя: открытый конус
+// (DoubleSide, чистый аддитив One/One) с шейдером огня — три слоя бесшовного value-noise бегут ОТ
+// сопла к кончику с разной скоростью (рваный край, языки), продольный профиль жгута, мягкий силуэт
+// (|N·V|), цветовая лестница красный -> оранжевый -> жёлтый и белое HDR-ядро у сопла (sRGB-выход
+// >= 1.0 — bright-pass порога 0.78 берёт его в bloom в обоих режимах). Материал ОДИН на все факелы
+// (урок ФБ53: без per-залпных материалов), uT — общий тик (14_main). В tile это transparent/
+// additive ShaderMaterial -> kind 1 -> FX-пасс поверх композита с окклюзией по глубине G-буфера.
+// Шум: канва 128² с периодичным value-noise (3 октавы, wrap по обеим осям — UV-масштабы целые).
+const FLAME_U={uT:{value:0}, uI:{value:0.78}, tN:{value:null}};   // ФБ109-3b: тело пламени громче (было 0.62 — шипы выходили белыми)   // uI: DoubleSide складывает переднюю и заднюю грань (×2 в центре силуэта)
+(function(){
+  const S=128, cvN=document.createElement('canvas'); cvN.width=cvN.height=S;
+  const cxN=cvN.getContext('2d'), img=cxN.createImageData(S,S);
+  const sm=function(t){ return t*t*(3-2*t); };
+  const oct=[8,16,32].map(function(n){ const g=new Float32Array(n*n); for(let i=0;i<n*n;i++) g[i]=Math.random(); return {n:n,g:g}; });
+  for(let j=0;j<S;j++) for(let i=0;i<S;i++){
+    let v=0, a=0.5;
+    for(const o of oct){ const fx=i/S*o.n, fy=j/S*o.n, x0=Math.floor(fx), y0=Math.floor(fy), tx=sm(fx-x0), ty=sm(fy-y0);
+      const x1=(x0+1)%o.n, y1=(y0+1)%o.n, g=o.g, n=o.n;
+      v+=a*((g[y0*n+x0]*(1-tx)+g[y0*n+x1]*tx)*(1-ty)+(g[y1*n+x0]*(1-tx)+g[y1*n+x1]*tx)*ty); a*=0.5; }
+    v=Math.max(0,Math.min(1,(v-0.18)/0.55)); const p4=(j*S+i)*4, b=Math.round(v*255);
+    img.data[p4]=img.data[p4+1]=img.data[p4+2]=b; img.data[p4+3]=255; }
+  cxN.putImageData(img,0,0);
+  const tn=new THREE.CanvasTexture(cvN); tn.wrapS=tn.wrapT=THREE.RepeatWrapping; tn.minFilter=THREE.LinearFilter; tn.magFilter=THREE.LinearFilter;
+  FLAME_U.tN.value=tn;
+})();
+const flameMat=new THREE.ShaderMaterial({uniforms:FLAME_U,
+  vertexShader:`varying vec2 vUv; varying vec3 vNf; varying vec3 vVf;
+void main(){ vUv=uv; vec4 mv=modelViewMatrix*vec4(position,1.0); vNf=normalize(normalMatrix*normal); vVf=normalize(-mv.xyz); gl_Position=projectionMatrix*mv; }`,
+  fragmentShader:`uniform sampler2D tN; uniform float uT; uniform float uI;
+varying vec2 vUv; varying vec3 vNf; varying vec3 vVf;
+// своя sRGB-энкод-функция: LinearTosRGB из encodings_pars_fragment есть в префиксе three r128
+// ТОЛЬКО когда outputEncoding/текстуры не Linear (в Linear-таргет ее нет — шейдер падал)
+vec3 flameSRGB(vec3 c){ return mix(pow(c,vec3(0.41666))*1.055-vec3(0.055), c*12.92, step(c,vec3(0.0031308))); }
+void main(){
+  float v=vUv.y;   // 0 = сопло, 1 = кончик
+  float n1=texture2D(tN, vec2(vUv.x*3.0,       v*2.0-uT*2.6)).r;
+  float n2=texture2D(tN, vec2(vUv.x*5.0+0.41,  v*3.6-uT*4.3)).r;
+  float n3=texture2D(tN, vec2(vUv.x*9.0+0.73,  v*6.5-uT*7.1)).r;
+  float heat=n1*0.62+n2*0.34+n3*0.20;
+  float prof=pow(1.0-v,0.9);
+  float body=smoothstep(0.15,0.75,heat*1.5*prof+prof*0.85-0.35);   // у среза сплошное, к кончику — рваные языки
+  float h=clamp(heat*prof*2.2,0.0,1.0);
+  vec3 c=mix(vec3(0.75,0.09,0.01),vec3(1.0,0.36,0.04),smoothstep(0.0,0.45,h));
+  c=mix(c,vec3(1.0,0.80,0.34),smoothstep(0.55,0.9,h));
+  float rim=pow(abs(dot(normalize(vNf),normalize(vVf))),1.3);
+  float core=smoothstep(0.6,0.95,h)*smoothstep(0.30,0.0,v);   // белое ядро — только у среза сопла (ФБ109-3b: короче — было 0.42)
+  vec3 lin=c*body*rim*uI+vec3(1.0,0.96,0.88)*core*0.85;   // ФБ109-3b: ядро тише (было 1.25) — оранжево-жёлтый язык, белое только у среза
+  gl_FragColor=vec4(flameSRGB(lin),1.0);
+}`,
+  blending:THREE.CustomBlending, blendEquation:THREE.AddEquation, blendSrc:THREE.OneFactor, blendDst:THREE.OneFactor,
+  transparent:true, depthWrite:false, side:THREE.DoubleSide, fog:false, toneMapped:false});
+// тёплое гало у среза сопла — спрайт на общей glowT (аддитивный): днём bloom выключен (k=0),
+// гало даёт «свечение» факела и в светлое время; в tile спрайт = kind 1 (FX-пасс)
+const flameHaloMat=new THREE.SpriteMaterial({map:glowT,color:0xffa24a,transparent:true,opacity:0.5,blending:THREE.AdditiveBlending,depthWrite:false,fog:false,toneMapped:false});
+const jetFlame=new THREE.Group();   // ФБ105-8: emissive HDR в G-buffer — bright-pass bloom (порог 0.78) его берёт в обоих режимах; аддитивный basic с luminance ~0.6 не блинцевал
+// ФБ109-3: два сопла (низ спины, x=+-0.18), конусы вниз-назад с развалом наружу; у правого шум
+// сдвинут по uv.x — языки не зеркалят друг друга. Группа: .visible держит прежний контракт 14_main.
+jetFlame.position.set(0,0.80,-0.24); jetFlame.visible=false;
+for(const sx of [-0.18,0.18]){
+  const fg=new THREE.ConeGeometry(0.115,0.85,10,8,true), uv=fg.attributes.uv;
+  if(sx>0) for(let i=0;i<uv.count;i++) uv.setX(i,uv.getX(i)+0.47);
+  const f=new THREE.Mesh(fg,flameMat); f.rotation.x=Math.PI+0.22; f.rotation.z=-sx*1.8; f.position.x=sx; f.userData.noHit=true;
+  jetFlame.add(f);
+  const hs=new THREE.Sprite(flameHaloMat); hs.position.set(sx,0.02,0); hs.scale.set(0.62,0.62,1); hs.userData.noHit=true; jetFlame.add(hs);
+}
 player.g.add(jetFlame);
 // player blob shadow
 const blobTex=(function(){ const [c,x]=cv(64); const g=x.createRadialGradient(32,32,2,32,32,30);
@@ -313,8 +377,8 @@ const rocketBodyGeo=new THREE.ConeGeometry(0.09,0.42,8).rotateX(Math.PI/2);
 // 07_police:606): был new SpriteMaterial на каждую ракету, а демонтаж (10_demo_save
 // updateRockets: scene.remove без dispose) держал запись программы в кэше шейдеров.
 // Материал после создания нигде не мутируется — sharing идентичен; glowT общая — НЕ диспозить.
-const rocketFlameMat=new THREE.MeshStandardMaterial({color:0x000000,emissive:0xff8830,emissiveIntensity:3.2,toneMapped:false});   // ФБ105-8: emissive HDR в G-buffer (bloom в обоих режимах); был аддитивный SpriteMaterial — bright-pass его не берёт
-const rocketFlameGeo=new THREE.SphereGeometry(0.16,8,6);
+const rocketFlameMat=flameMat;   // ФБ109-3: язык огня — общий шейдер пламени (была emissive-сфера)   // ФБ105-8: emissive HDR в G-buffer (bloom в обоих режимах); был аддитивный SpriteMaterial — bright-pass его не берёт
+const rocketFlameGeo=new THREE.ConeGeometry(0.085,0.62,10,8,true).rotateX(-Math.PI/2);   // ФБ109-3: открытый конус назад (вершина -z), общая геометрия на все залпы
 function fireRocket(){
   const mp=muzzle.getWorldPosition(new THREE.Vector3());
   ray.setFromCamera(aimV2,camera);
@@ -322,12 +386,13 @@ function fireRocket(){
   const m=new THREE.Group();
   m.add(new THREE.Mesh(rocketBodyGeo,gunMetal));
   const fl=new THREE.Mesh(rocketFlameGeo,rocketFlameMat); // ФБ53/ФБ105-8: факел на ОБЩЕМ материале — был свой материал на залп; меш вместо спрайта — bloom bright-pass (ФБ105-8)
-  fl.scale.setScalar(0.8); fl.position.z=-0.32;
+  fl.scale.setScalar(1.0); fl.position.z=-0.52; fl.userData.noHit=true;
+  const fh=new THREE.Sprite(flameHaloMat); fh.position.z=-0.26; fh.scale.set(0.55,0.55,1); fh.userData.noHit=true; m.add(fh);   // ФБ109-3: гало у среза   // ФБ109-3: основание конуса у среза корпуса (z=-0.21), язык до -0.83
   m.add(fl);
   m.position.copy(mp);
   m.lookAt(mp.clone().add(dir));
   scene.add(m);
-  rockets.push({m,v:dir.multiplyScalar(34),t:0,trT:0});   // trT — тик следа ракеты (деко-16)
+  rockets.push({m,v:dir.multiplyScalar(34),t:0,trT:0,fl:fl});   // trT — тик следа ракеты (деко-16)
   rocketSound();
 }
 // ---------- красивый взрыв: огненный шар, вспышка, дым, ударная волна ----------
