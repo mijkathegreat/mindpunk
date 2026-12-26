@@ -1045,7 +1045,7 @@ function updateCopCars(dt,now){
 }
 
 // driving (E to enter/exit the nearest car)
-let driving=null, carSpeed=0, ePrev=false;
+let driving=null, carSpeed=0, ePrev=false, ePulse=false;   // ФБ110-1: ePulse — защёлка «E нажали с прошлого кадра» (keydown ставит, кадр-потребитель снимает): нажатие между кадрами не теряется
 let playerFallT=-1;
 let fpOn=false;          // вид от первого лица (V): пешком и за рулём
 let playerLightsOn=false;// свои фары (F в машине): ближний свет
