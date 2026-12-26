@@ -392,99 +392,109 @@ function tileVirtGet(){
   _virtN++;
   return s;
 }
+// ФБ116 (фидбек юзера: «А мы можем в тайл режиме приоретизацию сделать не фонари-больница, а по расстоянию
+// до игрока? И раз в несколько секунд пересчитывать»): ВЫБОР пула света — единый по расстоянию до игрока
+// вместо порядка категорий (фонари->фары->офис->больница с гвардами NL). Было (ФБ60/ФБ112-1): фонари шли
+// первыми и на малом пуле (мобильные NL 24-63) съедали слоты, фары/офис/больница теряли всё — ФБ112-1
+// чинил это резервом 24 слотов возле зданий; теперь резерв НЕ нужен: близкий к игроку интерьер сам выходит
+// в топ по расстоянию. КЭШ выбора: пересчёт раз в 2.5 с ИЛИ при смещении игрока >10 м (скан кандидатов +
+// сортировка — раз в несколько секунд, а не каждый кадр). Позиции фар машин — ЖИВЫЕ каждый кадр (машины
+// едут 20-50 м/с), динамические гейты (dead/raceHideCar/lightsOn/driving/realHl ФБ93-35) перепроверяются
+// при каждой материализации — машина, вставшая на реальный спот между пересчётами, не даёт двойной яркости.
+// Радиусы кандидатов не тронуты (фонари 220 м, фары 120 м — ФБ60/78-9-REVERT); капы VIRT_LAMPS/VIRT_CARS
+// сняты: под общим сортом по расстоянию избыточны (дальний кандидат и так проигрывает отбор по NL).
+// ДЕСКТОП (NL=156): днём и вне плотных мест пул не полон — отбор не режется, кадр побитово прежний (итоговая
+// сортировка по камере в tileCollect не меняется); В ПЛОТНУЮ НОЧЬ кандидаты упираются в NL (замер ФБ116:
+// 114 фонарей в 220 м у офиса + машины + 24 интерьера = ~156) — отбор по расстоянию снимает самые дальние
+// (5 ламп ~217 м в тумане, невидимы; A/B-дамп P2-P4 побитово равен старой сборке).
+const _tlSel={t:-1e9, px:1e9, pz:1e9, items:null};
 function tileVirtualLights(){
   _virtN=0;   // ФБ-r1-2: сброс счётчика пула шеллов
   const glE=TILE.nightK||0;   // ФБ54s-2: nightK = glE форварда
-  // фонари: кандидаты как в 14_main:270 (lampGlowArr; сбитый y<0 не светит), сверх пула
-  if(glE>0.1 && typeof lampGlowArr!=='undefined'){
-    _vcand.length=0; const cand=_vcand;   // ФБ-r1-2: модульный контейнер вместо new [] на кадр
-    for(let k=0;k<lampGlowArr.length;k+=3){
-      if(lampGlowArr[k+1]<0) continue;
-      const lx=lampGlowArr[k], lz=lampGlowArr[k+2];
-      const ddx=lx-playerState.x, ddz=lz-playerState.z;
-      if(ddx*ddx+ddz*ddz<48400) cand.push([ddx*ddx+ddz*ddz,lx,lz]);   // ФБ60/ФБ78-9-REVERT: 220 м — «все фонари»: за радиусом fog и дистанция скрывают расклад света, pool-декали остаются
+  const _now=performance.now();
+  const _mdx=playerState.x-_tlSel.px, _mdz=playerState.z-_tlSel.pz;
+  if(_tlSel.items===null||_now-_tlSel.t>2500||_mdx*_mdx+_mdz*_mdz>100){   // ФБ116: пересчёт выбора раз в 2.5 с / >10 м
+    _tlSel.t=_now; _tlSel.px=playerState.x; _tlSel.pz=playerState.z;
+    const items=[];   // ФБ116: [d2, kind, x, y, z, (ref)] — kind 0 фонарь, 1 машина, 2 офис, 3 больница
+    if(glE>0.1&&typeof lampGlowArr!=='undefined'){
+      for(let k=0;k<lampGlowArr.length;k+=3){
+        if(lampGlowArr[k+1]<0) continue;
+        const lx=lampGlowArr[k], lz=lampGlowArr[k+2];
+        const ddx=lx-playerState.x, ddz=lz-playerState.z, d2=ddx*ddx+ddz*ddz;
+        if(d2<48400) items.push([d2,0,lx,6.2,lz]);   // 220 м — ФБ60/78-9-REVERT
+      }
     }
-    cand.sort((a,b)=>a[0]-b[0]);
-    const poolN=0;   // ФБ66/78-9-REVERT: реальный пул в tile intensity=0 (lampGate !TILE_ACTIVE), виртуальные покрывают ВСЕХ кандидатов сверх него (замысел tile — весь город освещён)
-    const n=Math.min(cand.length,poolN+TILE.VIRT_LAMPS);
-    for(let k=poolN;k<n;k++){
-      if(TILE.lights.length>=TILE.NL) break;   // ФБ60: guard пула — юниформ-массив ровно NL
-      const s=tileVirtGet();
-      s.isPointLight=true; s.isSpotLight=false;
-      s.position.set(cand[k][1],6.2,cand[k][2]);
-      s.color=TILE_LAMP_COL;
-      s.intensity=glE*1.4; s.distance=16; s.decay=1.9; s.angle=0; s.penumbra=0;
-      TILE.lights.push(s);
+    if(glE>0.12&&typeof cars!=='undefined'){
+      for(const c of cars){
+        if(c.dead||raceHideCar(c)) continue;
+        if(c.lightsOn===false) continue;
+        if(c===driving&&!playerLightsOn) continue;
+        let realHl=false;
+        for(let hi=0;hi<headLights.length;hi++){
+          const hl=headLights[hi];
+          if(hl.intensity>0.01){
+            const hdx=hl.position.x-c.g.position.x, hdz=hl.position.z-c.g.position.z;
+            if(hdx*hdx+hdz*hdz<9){ realHl=true; break; }
+          }
+        }
+        if(realHl) continue;
+        const cdx=c.g.position.x-playerState.x, cdz=c.g.position.z-playerState.z;
+        if(cdx*cdx+cdz*cdz<14400) items.push([cdx*cdx+cdz*cdz,1,0,0,0,c]);   // 120 м — ФБ60/78-9-REVERT
+      }
     }
+    for(let i=0;i<OFFICE_FLOORS;i++){   // ФБ99-4: офис 2 x 9 этажей (всегда в кандидатах, расстояние 3D)
+      const CY=(i===0?PLAT_H:OFFICE_LVL[i]+0.15)+2.85-0.45;
+      for(const ox of TILE_OFF_OX){
+        const odx=ox-playerState.x, odz=234-playerState.z, ody=CY-playerState.y;
+        items.push([odx*odx+odz*odz+ody*ody,2,ox,CY,234]);
+      }
+    }
+    for(let hx5=0;hx5<3;hx5++) for(let hz5=0;hz5<2;hz5++){   // ФБ109-4: больница 3x2
+      const hdx=TILE_HOSP_X[hx5]-playerState.x, hdz=TILE_HOSP_Z[hz5]-playerState.z, hdy=PLAT_H+6.4-playerState.y;
+      items.push([hdx*hdx+hdz*hdz+hdy*hdy,3,TILE_HOSP_X[hx5],PLAT_H+6.4,TILE_HOSP_Z[hz5]]);
+    }
+    items.sort((a,b)=>a[0]-b[0]);
+    if(items.length>TILE.NL) items.length=TILE.NL;   // ФБ116: отбор по расстоянию до игрока (было: порядок категорий с гвардами)
+    _tlSel.items=items;
   }
-  // фары машин: сверх реальных прожекторов (выбор как в 14_main:311)
-  if(glE>0.12 && typeof cars!=='undefined'){
-    _vcand.length=0; const cand=_vcand;   // ФБ-r1-2: модульный контейнер вместо new [] на кадр
-    for(const c of cars){
-      if(c.dead||raceHideCar(c)) continue;
-      // ФБ93-35: F гасит фары угнанной машины — едущая гейтится по playerLightsOn (14_main
-      // headCand гейтит лишь showcar: угнанная трафик-машина в гейт виртуалок не попадала);
-      // плюс машины с явно выключенными фарами (lightsOn===false — showcar/брошенная после F)
-      if(c.lightsOn===false) continue;
-      if(c===driving&&!playerLightsOn) continue;
-      // ФБ93-35: НЕ давать виртуальный спот машине, у которой уже есть реальный headLight
-      // (два ближайших ночью + форс-машина при F): реальный спот попадает в пул тайлов
-      // (tileCollect), виртуальный сверху = ДВОЙНАЯ яркость (аудит-35). Проверка по
-      // позиции (userData.car у headLights устаревает между тиками и при force/aim).
+  // ФБ116: материализация — шеллы из пула каждый кадр; позиции фар живые, гейты перепроверяются
+  const items=_tlSel.items;
+  for(let k=0;k<items.length;k++){
+    if(TILE.lights.length>=TILE.NL) break;
+    const it=items[k], kind=it[1];
+    if(kind===1){
+      if(glE<=0.12) continue;
+      const c=it[5];
+      if(c.dead||raceHideCar(c)||c.lightsOn===false||(c===driving&&!playerLightsOn)) continue;
       let realHl=false;
       for(let hi=0;hi<headLights.length;hi++){
         const hl=headLights[hi];
         if(hl.intensity>0.01){
           const hdx=hl.position.x-c.g.position.x, hdz=hl.position.z-c.g.position.z;
-          if(hdx*hdx+hdz*hdz<9){ realHl=true; break; }
+            if(hdx*hdx+hdz*hdz<9){ realHl=true; break; }
         }
       }
       if(realHl) continue;
-      const dx=c.g.position.x-playerState.x, dz=c.g.position.z-playerState.z;
-      if(dx*dx+dz*dz<14400) cand.push([dx*dx+dz*dz,c]);   // ФБ60/ФБ78-9-REVERT: 120 м — «все фары» в радиусе (замысел tile)
-    }
-    cand.sort((a,b)=>a[0]-b[0]);
-    // ФБ89 п.4: офсет k=headLights.length (=2 реальных спота игрока) лишал ДВУХ
-    // ближайших машин виртуальных спотов — «у некоторых машин на дороге в tile
-    // режиме не горит свет». Цикл с 0; кап VIRT_CARS и guard пула NL сохранены.
-    const n=Math.min(cand.length,TILE.VIRT_CARS);
-    for(let k=0;k<n;k++){
-      if(TILE.lights.length>=TILE.NL) break;   // ФБ60: guard пула
-      const c=cand[k][1];
-      const ry=c.g.rotation.y, hl=c.L*0.5-0.15;
-      const fx=Math.cos(ry), fz=-Math.sin(ry);
       const s=tileVirtGet();
+      const ry=c.g.rotation.y, hl2=c.L*0.5-0.15;
+      const fx=Math.cos(ry), fz=-Math.sin(ry);
       s.isPointLight=false; s.isSpotLight=true;
-      s.position.set(c.g.position.x+fx*hl,0.82,c.g.position.z+fz*hl);
+      s.position.set(c.g.position.x+fx*hl2,0.82,c.g.position.z+fz*hl2);
       s.color=TILE_HEAD_COL;
       s.intensity=glE*3.3; s.distance=34; s.decay=1.4; s.angle=0.5; s.penumbra=0.55;
-      s.tgtV.set(c.g.position.x+fx*(hl+26),0.15,c.g.position.z+fz*(hl+26));
+      s.tgtV.set(c.g.position.x+fx*(hl2+26),0.15,c.g.position.z+fz*(hl2+26));
       TILE.lights.push(s);
-    }
-  }
-  // ФБ99-4: офисный свет — настоящие источники в пуле композита: по две point-light на этаж
-  // под подвесным потолком (x=228/240, z=234 — центр комнаты 28x24). Стабильны день+ночь
-  // (без гейта glE); forward шеллы не видят — цена кадра форварда не меняется
-  for(let i=0;i<OFFICE_FLOORS;i++){
-    const CY=(i===0?PLAT_H:OFFICE_LVL[i]+0.15)+2.85;
-    for(const ox of TILE_OFF_OX){
-      if(TILE.lights.length>=TILE.NL) break;
+    } else {
+      if(kind===0&&glE<=0.1) continue;
       const s=tileVirtGet();
       s.isPointLight=true; s.isSpotLight=false;
-      s.position.set(ox,CY-0.45,234);
-      s.color=TILE_OFF_COL;
-      s.intensity=TILE_OFF_INT*(glE>0.5?0.65:1.0); s.distance=22; s.decay=1.3; s.angle=0; s.penumbra=0;   // ФБ102: ночь тише дня (гейт glE, вариант 3)
+      s.position.set(it[2],it[3],it[4]);
+      s.angle=0; s.penumbra=0;
+      if(kind===0){ s.color=TILE_LAMP_COL; s.intensity=glE*1.4; s.distance=16; s.decay=1.9; }
+      else if(kind===2){ s.color=TILE_OFF_COL; s.intensity=TILE_OFF_INT*(glE>0.5?0.65:1.0); s.distance=22; s.decay=1.3; }   // ФБ102: ночь тише дня
+      else { s.color=TILE_OFF_COL; s.intensity=TILE_HOSP_INT*(glE>0.5?0.65:1.0); s.distance=18; s.decay=1.3; }   // ФБ109-4
       TILE.lights.push(s);
     }
-  }
-  for(let hx5=0;hx5<3;hx5++) for(let hz5=0;hz5<2;hz5++){
-    if(TILE.lights.length>=TILE.NL) break;
-    const s=tileVirtGet();
-    s.isPointLight=true; s.isSpotLight=false;
-    s.position.set(TILE_HOSP_X[hx5],PLAT_H+6.4,TILE_HOSP_Z[hz5]);
-    s.color=TILE_OFF_COL;
-    s.intensity=TILE_HOSP_INT*(glE>0.5?0.65:1.0); s.distance=18; s.decay=1.3; s.angle=0; s.penumbra=0;   // ФБ109-4
-    TILE.lights.push(s);
   }
 }
 // ФБ109-4: больница — тот же приём, что офис (ФБ99-4): зал 273..299 × 169..185 (высота 7.2, js/04
