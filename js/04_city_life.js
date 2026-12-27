@@ -3422,7 +3422,7 @@ function updateSay(dt){
     // обновляются(renderer'ом), а scene.fog (FogExp2) меняется погодой — цвет/плотность
     // синкаются каждый тик. Видимость.points — гейт «есть живые» (r128 блендит и при
     // альфа=0 — урок ФБ53).
-    const PLM={n:420,i:0,acc:0,alive:0};   // ФБ118: пул 260->420 — под удвоенную плотность и крупные клубы
+    const PLM={n:640,i:0,acc:0,alive:0};   // ФБ118: пул 260->420 — под удвоенную плотность и крупные клубы; ФБ119: 420->640 — общий эмиттер (ракета + пожары + взрывы + ядерка)
     PLM.pos=new Float32Array(PLM.n*3); PLM.vel=new Float32Array(PLM.n*3);
     PLM.size=new Float32Array(PLM.n); PLM.grow=new Float32Array(PLM.n);
     PLM.age=new Float32Array(PLM.n); PLM.max=new Float32Array(PLM.n); PLM.al=new Float32Array(PLM.n);
@@ -3460,12 +3460,25 @@ function updateSay(dt){
       const pts=new THREE.Points(g,m); pts.frustumCulled=false; pts.visible=true;   // ФБ117-3: visible С СОЗДАНИЯ — tileCollect режет скрытые поддеревья (ФБ68-2) и до первого спавна облако не классифицировалось (оставалось на layer 0 и пропадало в tile); мёртвые частицы отбрасывает фрагментный шейдер (discard a<0.012)
       scene.add(pts); PLM.geo=g; PLM.mat=m; PLM.pts=pts;
     })();
+    // ФБ119: plume — ОБЩИЙ эмиттер объёмного дыма (ракета STARHAVEN + пожары машин + взрывы + ядерка Арасаки).
+    // plumePuff = plumeSpawn с явным ЦВЕТОМ rgb и пик. альфой a0 (ракета зовёт plumeSpawn напрямую: у неё оттенок серым t0..t1).
+    // Снаружи блока доступен только через window.STHAVEN.plume (STH.plm — сам пул, для проб).
+    PLM.a0=new Float32Array(PLM.n); PLM.a0.fill(0.85);   // пик альфы на частицу (ракета — прежние 0.85)
+    PLM.base=new Float32Array(PLM.n*3); PLM.lit=new Uint8Array(PLM.n); PLM.hold=new Uint8Array(PLM.n);   // ФБ119b: base — конечный цвет клубa из огня, lit=1 — клуб рождается в пламени; ФБ119c: hold=1 — клуб держит плотность до 55% жизни (пожар/взрыв), ракета — прежний тающий профиль
+    function plumePuff(x,y,z,vx,vy,vz,s0,g0,life,r,g,b,a0,lit){
+      plumeSpawn(x,y,z,vx,vy,vz,s0,g0,life,0.5,0.5);
+      const i=(PLM.i+PLM.n-1)%PLM.n, o=i*3;   // только что записанный слот (plumeSpawn уже сдвинул кольцо)
+      PLM.tint[o]=r; PLM.tint[o+1]=g; PLM.tint[o+2]=b; PLM.a0[i]=a0; PLM.lit[i]=lit?1:0; PLM.hold[i]=1;
+      // ФБ119b: клуб из огня первые ~0.7 с подсвечен пламенем (тёплый), затем темнеет до базового цвета — иначе чёрный дым ночью невидим
+      if(lit){ PLM.base[o]=r; PLM.base[o+1]=g; PLM.base[o+2]=b; PLM.tint[o]=0.80; PLM.tint[o+1]=0.34; PLM.tint[o+2]=0.10; }
+    }
+    STH.plume=plumePuff;
     STH.plm=PLM;   // ФБ117: хук для проб (блочный PLM снаружи не виден)
     function plumeSpawn(x,y,z,vx,vy,vz,s0,g0,life,t0,t1){
       const i=PLM.i; PLM.i=(i+1)%PLM.n; const o=i*3;
       PLM.pos[o]=x; PLM.pos[o+1]=y; PLM.pos[o+2]=z;
       PLM.vel[o]=vx; PLM.vel[o+1]=vy; PLM.vel[o+2]=vz;
-      PLM.size[i]=s0; PLM.grow[i]=g0; PLM.age[i]=0; PLM.max[i]=life; PLM.al[i]=0;
+      PLM.size[i]=s0; PLM.grow[i]=g0; PLM.age[i]=0; PLM.max[i]=life; PLM.al[i]=0; PLM.a0[i]=0.85; PLM.lit[i]=0; PLM.hold[i]=0;
       const tn=R(t0,t1); PLM.tint[o]=tn; PLM.tint[o+1]=tn; PLM.tint[o+2]=tn*0.97+0.03;
     }
     function plumeTick(dt){
@@ -3482,7 +3495,9 @@ function updateSay(dt){
         PLM.pos[o]+=PLM.vel[o]*dt; PLM.pos[o+1]+=PLM.vel[o+1]*dt; PLM.pos[o+2]+=PLM.vel[o+2]*dt;
         PLM.size[i]+=PLM.grow[i]*dt;
         const kk=PLM.age[i]/PLM.max[i];
-        PLM.al[i]=0.85*Math.min(1,PLM.age[i]/0.45)*Math.pow(1-kk,1.15);   // ФБ117-4: пик альфы — glowT мягкий (radial), 0.45 давала эффективные ~0.15 = бледный мазок
+        if(PLM.lit[i]){ const k0=Math.min(1,PLM.age[i]/0.7);   // ФБ119b: остывание огненного клубa к базовому цвету
+          PLM.tint[o]=PLM.base[o]+(0.80-PLM.base[o])*(1-k0); PLM.tint[o+1]=PLM.base[o+1]+(0.34-PLM.base[o+1])*(1-k0); PLM.tint[o+2]=PLM.base[o+2]+(0.10-PLM.base[o+2])*(1-k0); }
+        PLM.al[i]=PLM.a0[i]*Math.min(1,PLM.age[i]/0.45)*(PLM.hold[i]?(kk<0.55?1.0:Math.pow(1.0-(kk-0.55)/0.45,1.2)):Math.pow(1-kk,1.15));   // ФБ117-4: пик альфы — glowT мягкий (radial); ФБ119c: клубы пожара/взрыва не тают сразу — плато до 55% жизни, ракета — прежний профиль
         any++;
       }
       PLM.alive=any;   // ФБ117-3: гейт видимости НЕ ставим — см. комментарий у создания (tileCollect-прунинг до первого кадра со спавном); мёртвый пул отбрасывается discard
