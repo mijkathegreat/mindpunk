@@ -154,6 +154,23 @@ const _laneB=new Map();   // ФБ52b: вёдра полос для «паров�
 const PEDG=16, _PEDGW=Math.ceil((MAXX-MINX+80)/PEDG), _PEDGH=Math.ceil((MAXZ-MINZ+80)/PEDG);
 const _pedGrid=(function(){ const a=new Array(_PEDGW*_PEDGH); for(let i=0;i<a.length;i++)a[i]=[]; return a; })();   // ФБ52b: сетка видимых педов для дав machines
 function _pedGIdx(x,z){ let gi=Math.floor((x-MINX+32)/PEDG), gj=Math.floor((z-MINZ+32)/PEDG); if(gi<0)gi=0; else if(gi>=_PEDGW)gi=_PEDGW-1; if(gj<0)gj=0; else if(gj>=_PEDGH)gj=_PEDGH-1; return gi*_PEDGH+gj; }
+// ФБ120: НОЧНАЯ ТЕНЬ ОТ БЛИЖАЙШЕГО ФОНАРЯ («герой»). В сцену тень отбрасывало только солнце — ночью
+// персонаж, машины и мебель стояли без теней. Герой — SpotLight-НОСИТЕЛЬ ТЕНЕВОЙ КАРТЫ, В СЦЕНУ НЕ
+// ДОБАВЛЕН: число светов и теней в основных рендерах не меняется, ключи программ r128 те же (урок
+// ФБ53d — ни рекомпиляций, ни потяжелевших шейдеров). Ночью он встаёт на ближайший к игроку фонарь;
+// js/15 сам рисует его depth-карту (renderer.shadowMap.render([HERO],…)) и композит tile умножает
+// вклад виртуального дубля этого фонаря на выборку из карты. Forward не тронут (там 20 реальных
+// фонарей без теней). Замер ФБ103-4: один depth-пасс ~10% кадра на SwiftShader; spot = 1 грань.
+// На тач-устройствах карта 512. userData.dis — ручной запрет (пробы). Хук: window.__HERO.
+const HERO=new THREE.SpotLight(0xffd9a0,0,16,1.15,0.4,1.9);
+HERO.castShadow=true;
+HERO.shadow.mapSize.set((document.body&&document.body.classList.contains('touch'))?512:1024,(document.body&&document.body.classList.contains('touch'))?512:1024);
+HERO.shadow.camera.near=1.2; HERO.shadow.camera.far=18;   // near 1.2 — плафон/кронштейн фонаря не отбрасывают тень на фасад (ФБ120-fix2: near 0.5 давал тёмную полусферу на стене); far = distance + запас
+HERO.shadow.bias=-0.0004; HERO.shadow.normalBias=0.04;
+HERO.shadow.autoUpdate=true;   // частоту задаёт js/15 (heroShadowPass) — сам three героя не видит
+HERO.position.set(0,-200,0); HERO.target.position.set(0,-201,0);
+window.__HERO=HERO;
+window.NIGHTSHADOW={on:true};   // ФБ122: настройка «улучшенные тени ночью» (меню) — при ВЫКЛ герой-фонарь полностью гаснет: userData.on=false ниже + ранний выход heroShadowPass в js/15; по умолчанию ВКЛ
 function frame(){
   const now=performance.now();
   _pcStamp++;   // ФБ69: штамп кадра для мемоизации pedCulled
@@ -342,6 +359,10 @@ function frame(){
     cand.sort((a,b)=>a[0]-b[0]);
     const pool=lampAllOn?lampAllLights:lampRealLights;
     for(let k=0;k<pool.length;k++){
+      // ФБ120: ближайший фонарь — «герой» ночной тени (HERO): ночь (glE>0.12) и не дальше 24 м. Герой —
+      // не свет сцены (только носитель теневой карты для tile), реальный пул ламп не затрагивает.
+      HERO.userData.on=!!(cand[0]&&cand[0][0]<576&&glE>0.12)&&!HERO.userData.dis&&window.NIGHTSHADOW.on;   // ФБ122: гейт настройки «ночные тени»
+      if(HERO.userData.on){ HERO.userData.lx=cand[0][1]; HERO.userData.lz=cand[0][2]; HERO.position.set(cand[0][1],6.2,cand[0][2]); HERO.target.position.set(cand[0][1],0,cand[0][2]); }   // ФБ124: гистерезис fix4b убран (no-op — probe_fb121_lamp: 8 смен и с ним, и без); прямой переезд к ближайшему фонарю
       const l=pool[k], c=cand[k];
       if(c){ l.position.set(c[1],6.2,c[2]); l.userData.on=true; }
       else l.userData.on=false;
@@ -364,6 +385,9 @@ function frame(){
   lampAllVis=true;
   const lampGate=lampAllOn&&glE>0.1&&!inCab&&!TILE_ACTIVE;   // tile по-прежнему не платит за пул в композите — виртуальные покрывают (js/15 poolN=0)
   for(const l of lampAllLights) l.intensity=(lampGate&&l.userData.on)?glE*1.4:0;
+  // ФБ120: интенсивность героя — каждый кадр (glE плывёт); в кабинах лифта и на низком качестве (q>=3,
+  // слабые телефоны) тень выключена ценой — на программы это не влияет (герой вне сцены)
+  HERO.intensity=(HERO.userData.on&&glE>0.12&&!inCab&&qLevel<3)?glE*1.4:0;
   lampPoolMat.opacity=glE*0.78;
   lampPoolMat.visible=glE>0.02;   // дневной гейт тёплых пятен фонарей (см. lampGlowMat)
   if(rivPoolMat){ rivPoolMat.opacity=glE*0.78; rivPoolMat.visible=glE>0.02; }   // шаг 2b: пятна набережной — тот же гейт
@@ -1056,10 +1080,13 @@ function frame(){
         c.fireT-=dt;
         if(c.fireSpr){ c.fireSpr.scale.setScalar(1.15+Math.random()*0.3);
           c.fireSpr.position.y=Math.max(0,groundY(c.g.position.x,c.g.position.z,c.g.position.y+2)+0.05-c.g.position.y); }   // диск-залив не проваливается под плиту двора
-        if((c._smT-=dt)<=0){ c._smT=0.09;
+        if((c._smT=(c._smT||0)-dt)<=0){ c._smT=0.09;   // ФБ119c: мгновенный поджог (hp>40 -> 0 одним ударом) оставлял _smT undefined — NaN гасил дым всего пожара
           const fx2=Math.sin(c.yv||0), fz2=Math.cos(c.yv||0);
-          spawnSmoke(c.g.position.x+fx2*1.8, c.g.position.z+fz2*1.8, (c.vx||0)*0.2, (c.vz||0)*0.2, true);   // пожар — чёрный столб
-          spawnSmoke(c.g.position.x+fx2*1.2, c.g.position.z+fz2*1.2, (c.vx||0)*0.1, (c.vz||0)*0.1, true);
+          const pl=window.STHAVEN;   // ФБ119: чёрный столб пожара — клубы ОБЩЕГО облака plume (ФБ117, js/04); плоский SMOKE остался запасным путём
+          if(pl&&pl.plume){ const P=pl.plume, hx=c.g.position.x, hy=c.g.position.y, hz=c.g.position.z;   // ФБ119b: два клуба за тик (перед и середина капота), крупнее и медленнее — плотный столб; на низком качестве один
+            P(hx+fx2*1.7+R(-0.4,0.4),hy+R(0.5,1.0),hz+fz2*1.7+R(-0.4,0.4),(c.vx||0)*0.2+R(-0.6,0.6),R(2.2,3.6),(c.vz||0)*0.2+R(-0.6,0.6),R(1.5,2.2),R(1.5,2.3),R(2.4,3.4),0.09,0.09,0.10,0.95,1);
+            if(qLevel<3) P(hx+fx2*0.7+R(-0.5,0.5),hy+R(0.6,1.2),hz+fz2*0.7+R(-0.5,0.5),(c.vx||0)*0.2+R(-0.8,0.8),R(2.6,4.2),(c.vz||0)*0.2+R(-0.8,0.8),R(1.3,2.0),R(1.4,2.1),R(2.2,3.2),0.09,0.09,0.10,0.95,1); }
+          else spawnSmoke(c.g.position.x+fx2*1.8, c.g.position.z+fz2*1.8, (c.vx||0)*0.2, (c.vz||0)*0.2, true);
         }
         if(c.fireT<=0) carBurnOut(c);
       } else if(c.carHp<40&&(c._smT=(c._smT||0.3)-dt)<=0){
@@ -1068,8 +1095,10 @@ function frame(){
         if(c.fireSpr){ c.fireSpr.scale.setScalar(0.7+Math.random()*0.22);   // язычки предпожара
           c.fireSpr.position.y=Math.max(0,groundY(c.g.position.x,c.g.position.z,c.g.position.y+2)+0.05-c.g.position.y); }
         const fx2=Math.sin(c.yv||0), fz2=Math.cos(c.yv||0);
-        spawnSmoke(c.g.position.x+fx2*1.8, c.g.position.z+fz2*1.8, (c.vx||0)*0.15, (c.vz||0)*0.15, dark);
-        if(dark) spawnSmoke(c.g.position.x+fx2*1.2, c.g.position.z+fz2*1.2, (c.vx||0)*0.1, (c.vz||0)*0.1, true);
+        const pl2=window.STHAVEN;   // ФБ119: дым из-под капота — мелкие клубы общего облака plume (<22% hp — чёрный масляный)
+        if(pl2&&pl2.plume) pl2.plume(c.g.position.x+fx2*1.8,c.g.position.y+R(0.5,0.9),c.g.position.z+fz2*1.8,(c.vx||0)*0.15+R(-0.3,0.3),R(1.2,2.2),(c.vz||0)*0.15+R(-0.3,0.3),R(0.7,1.1),R(0.7,1.1),R(1.4,2.0),dark?0.16:0.50,dark?0.16:0.50,dark?0.17:0.52,0.6,0);
+        else { spawnSmoke(c.g.position.x+fx2*1.8, c.g.position.z+fz2*1.8, (c.vx||0)*0.15, (c.vz||0)*0.15, dark);
+          if(dark) spawnSmoke(c.g.position.x+fx2*1.2, c.g.position.z+fz2*1.2, (c.vx||0)*0.1, (c.vz||0)*0.1, true); }
       }
     }
     c.g.visible=!hideExterior&&!raceHideCar(c);   // в шахте лифта машины снаружи не видны вовсе
@@ -2169,6 +2198,7 @@ function drawMapDynamic(g,size,src,cxm,czm,mapR,labels){
   playerState.vy=0; playerState.spd=0;
   startTime=d.startT;
   if(d.rain&&!RAIN.on) rainToggle(); else if(!d.rain&&RAIN.on) rainToggle();
+  if(typeof d.nshadow==='number') window.NIGHTSHADOW.on=!!d.nshadow;   // ФБ122: «ночные тени» из сейва
   if(d.story){
     const st=d.story, s0=st.state;
     if(st.finished||s0==='boom'||s0==='epilogue'||s0==='done'){
