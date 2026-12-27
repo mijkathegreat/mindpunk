@@ -170,6 +170,7 @@ function menuRender(){
     '<div class="mrow" data-act="refl">ОТРАЖЕНИЯ: '+(window.REFL?window.REFL_NAMES[window.REFL.level]:'НЕТ')+'</div>'+
     '<div class="mrow'+((window.tileState&&window.tileState())?' mon':'')+'" data-act="tile">TILED LIGHT: '+((window.tileState&&window.tileState())?'ВКЛ':'ВЫКЛ')+'</div>'+
 '<div class="mrow'+((window.__ULTRA&&window.__ULTRA.on)?' mon':'')+'" data-act="ultra">УЛЬТРА-ПАСТ: '+((window.__ULTRA&&window.__ULTRA.on)?'ВКЛ':'ВЫКЛ')+'</div>'+
+    '<div class="mrow'+((window.NIGHTSHADOW&&window.NIGHTSHADOW.on)?' mon':'')+'" data-act="nshad">НОЧНЫЕ ТЕНИ: '+((window.NIGHTSHADOW&&window.NIGHTSHADOW.on)?'ВКЛ':'ВЫКЛ')+'</div>'+
     '<div class="msec">ЧИТЫ</div>'+
     '<div class="mrow'+(jetpack?' mon':'')+'" data-act="jet">ДЖЕТПАК: '+(jetpack?'ВКЛ':'ВЫКЛ')+'</div>'+
     '<div class="mrow" data-act="wanted">СНЯТЬ РОЗЫСК</div>'+
@@ -192,6 +193,7 @@ function menuAct(el){
   else if(a==='refl'&&window.reflSet) window.reflSet(((window.REFL?window.REFL.level:0)+1)%4);   // ФБ87b: window-прокси по идиоме 'q'
   else if(a==='tile'&&window.tileToggle) window.tileToggle();   // ФБ103-1: tile-режим из меню — то же тело, что и KeyT
   else if(a==='ultra'&&window.__ultraToggle) window.__ultraToggle();   // ФБ97: мастер «тяжёлой графики» (клавиша U)
+  else if(a==='nshad'){ if(window.NIGHTSHADOW){ window.NIGHTSHADOW.on=!window.NIGHTSHADOW.on; showMsg(window.NIGHTSHADOW.on?'НОЧНЫЕ ТЕНИ: ВКЛ':'НОЧНЫЕ ТЕНИ: ВЫКЛ',1.5); } }   // ФБ122: настройка «ночные тени» — полное отключение героя-фонаря
   else if(a==='jet') pk('Digit8');
   else if(a==='wanted') pk('Digit9');
   else if(a==='invy') pk('Digit0');
