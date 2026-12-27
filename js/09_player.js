@@ -454,6 +454,13 @@ function boomFx(pos){
     ring.position.set(pos.x,0.06,pos.z); scene.add(ring);
     explosions.push({m:ring,kind:'ring',t:0,life:0.45});
   }
+  // ФБ119: объёмные клубы + наземное кольцо пыли — общий облак plume (ФБ117, js/04); спрайты выше оставлены (быстрая фаза)
+  if(window.STHAVEN&&window.STHAVEN.plume){ const P=window.STHAVEN.plume;
+    for(let i=0;i<26;i++){ const a=R(0,6.283), core=i<16, sp=core?R(0.5,2.5):R(2.5,5.0);   // ФБ119c: 16 клубов «сердца» + 10 разлёт — плотная масса, а не разреженные пятна
+      P(pos.x+Math.cos(a)*R(0.2,1.1),pos.y+R(0.2,1.4),pos.z+Math.sin(a)*R(0.2,1.1),Math.cos(a)*sp,core?R(1.5,3.5):R(2.5,5.0),Math.sin(a)*sp,R(1.6,2.6),R(2.2,3.4),R(2.6,3.6),0.10,0.095,0.09,0.9,1); }
+    if(pos.y<2.5){ for(let i=0;i<18;i++){ const a=i/18*6.283+R(-0.17,0.17), sp=R(4,8);   // наземное кольцо пыли
+      P(pos.x+Math.cos(a)*R(0.6,1.0),pos.y+R(0.1,0.5),pos.z+Math.sin(a)*R(0.6,1.0),Math.cos(a)*sp,R(0.3,1.2),Math.sin(a)*sp,R(1.6,2.4),R(2.6,3.8),R(1.6,2.4),0.42,0.38,0.33,0.8,0); } }
+  }
   boomLight.position.set(pos.x,pos.y+0.6,pos.z);
   boomLight.intensity=8;
   addSparks(pos,null,0xffaa44,70); addSparks(pos,null,0xff5522,40);
