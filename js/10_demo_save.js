@@ -371,6 +371,18 @@ function writeArbInst(){
 function updateArasakaBoom(dt){
   if(!ARB.on) return;
   ARB.t+=dt; const T=ARB.t;
+  // ФБ119: пылевое основание гриба — клубы ОБЩЕГО облака plume (js/04). Инвариант «ни одной генерации
+  // в кадре взрыва» держится: объект/шейдер plume существуют с загрузки, тут только запись в готовые массивы.
+  if(T<3.2&&window.STHAVEN&&window.STHAVEN.plume){ const P=window.STHAVEN.plume, bx=arasaka.boxes[1], EX2=bx.cx, EZ2=bx.cz;
+    ARB.plA=(ARB.plA||0)+dt;
+    while(ARB.plA>0.07){ ARB.plA-=0.07;
+      // кольцо пыли по земле: радиус растёт вместе с ударной волной
+      const pa=R(0,6.283), pr=5+T*15+R(-3,3), pv=R(7,11);
+      P(EX2+Math.cos(pa)*pr,PLAT_H+R(0.3,1.5),EZ2+Math.sin(pa)*pr,Math.cos(pa)*pv,R(0.8,2.2),Math.sin(pa)*pv,R(4,7),R(3,5),R(2.6,4.2),0.34,0.29,0.25,0.72);
+      // нога гриба
+      P(EX2+R(-5,5),PLAT_H+R(1,14),EZ2+R(-5,5),R(-1.5,1.5),R(12,20),R(-1.5,1.5),R(5,8),R(2.5,4),R(4.5,6.5),0.20,0.19,0.18,0.8);
+    }
+  }
   // --- очередь волны: до цели дошла ударная волна — вот теперь горим (1-2 объекта за кадр,
   //     а не все машины/педы разом: re-merge припаркованных тяжёлый) ---
   for(let i=ARB.carQ.length-1;i>=0;i--){ const q=ARB.carQ[i];
@@ -1300,7 +1312,7 @@ function saveGame(){
     curWeapon:WEAPONS[curWeapon].owned?curWeapon:0,
     owned:WEAPONS.map(w=>!!w.owned), grenades:WEAPONS[6].ammo||0,
     x:playerState.x,y:playerState.y,z:playerState.z,yaw:playerState.yaw,pitch:playerState.pitch,
-    startT:startTime,rain:RAIN.on?1:0,story:st,refl:(window.REFL?window.REFL.level:0),ultra:(window.__ULTRA?window.__ULTRA.on:1),   // ФБ87b: window-прокси — saveGame не зависит от порядка загрузки; ultra — ФБ97
+    startT:startTime,rain:RAIN.on?1:0,story:st,refl:(window.REFL?window.REFL.level:0),ultra:(window.__ULTRA?window.__ULTRA.on:1),nshadow:(window.NIGHTSHADOW?window.NIGHTSHADOW.on:1)?1:0,   // ФБ122: «ночные тени» (0/1; отсутствие поля в старом сейве = по умолчанию ВКЛ)   // ФБ87b: window-прокси — saveGame не зависит от порядка загрузки; ultra — ФБ97
     garage:{pinned:garage.pinned,paint:garage.paint,glow:garage.glow,nitro:!!garage.nitro,coupe:!!garage.coupe},
     stash:stashes.map(s=>s.opened?1:0),   // AUDIT-MP-21: вскрытые тайники — иначе после Ctrl+L они СНОВА дают деньги (открытость жила только в сессии; мир при загрузке свежий)
     home:{owned:HOME.owned,car:(HOME.car&&!HOME.car.dead)?{paint:HOME.car.paintHex||0,glow:(HOME.car.glowIdx===undefined?-1:HOME.car.glowIdx),nitro:!!HOME.car.nitro,bike:!!HOME.car.bike,sport:!!HOME.car.sport,truck:!!HOME.car.truck}:null}};   // AUDIT-MP-21: sport/truck — идентичность своей тачки (иначе купе/грузовик из домашнего гаража возвращались СЛУЧАЙНЫМ трафиком)
