@@ -333,21 +333,26 @@ const skyMat = new THREE.ShaderMaterial({
       vec3 dxz = vec3(d.x,0.0,d.z); float dl = length(dxz);
       float cA = max(dot(dxz/max(dl,0.001), cityDir),0.0);
       col += vec3(0.15,0.10,0.05) * pow(max(1.0-d.y*3.4,0.0),3.0) * (0.5+0.5*cA) * (1.0-dayAmt);
-      // облака: слой на «бесконечной» высоте, дрейф по ветру; у горизонта растворены.
-      // uCloud — гейт качества (applyQuality ставит 0 при qLevel>=2): fbm не считается вовсе
+      // ФБ123: облака — кучево-дождевой слой на «бесконечной» высоте; дешёвый domain-warp (два vn 1-октавных)
+      // гнёт fbm-сетку в тянущиеся массы вместо «шумящих квадратов»; у горизонта растворены.
+      // uCloud — гейт качества (applyQuality ставит 0 при qLevel>=2): fbm не считается вовсе.
+      // Старый масштаб *0.15 сжимал небо меньше чем в одну ячейку шума — форм не было; здесь pp*0.55.
       if (d.y > 0.004 && uCloud > 0.5) {
-        vec2 uv = d.xz/(d.y+0.14)*0.15 + vec2(time*0.004, time*0.0021);
-        float n = fbm(uv);
-        float cover = clamp(smoothstep(0.40,0.64,n) + smoothstep(0.58,0.90,n)*0.45, 0.0, 1.0)
-                    * smoothstep(0.004,0.11,d.y); // плотнее: живое небо, не пустой градиент
-        float sunlit = pow(sdot,2.0);
-        float thick = smoothstep(0.40,0.82,n);
-        vec3 cDay = mix(vec3(0.50,0.60,0.78), vec3(0.98,0.99,1.0), 0.22+0.78*n); // ядра почти белые, низ серо-голубой
-        vec3 cSet = mix(vec3(0.40,0.17,0.18), vec3(1.0,0.52,0.26), 0.20+0.80*sunlit); // закатные — огненные
-        vec3 cNight = mix(vec3(0.030,0.042,0.075), vec3(0.16,0.20,0.30), 0.25+0.75*n);
-        vec3 cloud = mix(cNight, mix(cDay,cSet,sunsetAmt), dayAmt);
-        cloud *= mix(0.45,1.25,clamp(0.26+0.60*sunlit+0.30*(1.0-thick),0.0,1.0)); // контрастнее: теневая часть темнее
-        col = mix(col, cloud, cover*clamp(0.30+dayAmt*0.6+sunsetAmt*0.18,0.0,1.0));
+        vec2 pp = d.xz/(d.y+0.12);                                          // планарная проекция облачного слоя
+        vec2 drift = vec2(time*0.005, time*0.0026);                         // дрейф по ветру
+        vec2 w = vec2(vn(pp*0.30+drift), vn(pp*0.30+drift+vec2(5.2,1.7))) - 0.5;  // поле смещения (domain warp)
+        float n = fbm(pp*0.55 + w*0.85 + drift*1.6);                        // искривлённое облачное поле
+        float body = smoothstep(0.44,0.63,n);                               // плотное ядро кучевого
+        float edge = smoothstep(0.40,0.50,n)*(1.0-smoothstep(0.50,0.64,n)); // рваный освещённый край
+        float cover = clamp(body+edge*0.5, 0.0, 1.0) * smoothstep(0.004,0.12,d.y);
+        float sunlit = pow(sdot,1.6);
+        vec3 cDay   = mix(vec3(0.55,0.62,0.76), vec3(1.0,1.0,1.0), clamp(0.20+n*1.1,0.0,1.0)); // днище серо-голубое, верх белый
+        vec3 cSet   = mix(vec3(0.42,0.18,0.20), vec3(1.0,0.58,0.28), clamp(0.20+0.80*sunlit,0.0,1.0)); // закатные огненные
+        vec3 cNight = mix(vec3(0.045,0.055,0.095), vec3(0.18,0.22,0.32), n);
+        vec3 cloud  = mix(cNight, mix(cDay,cSet,sunsetAmt), dayAmt);
+        cloud += vec3(1.0,0.97,0.90)*edge*(0.55*dayAmt+0.75*sunsetAmt)*(0.35+0.80*sunlit); // серебряная кромка у солнца
+        cloud *= mix(0.55,1.15,clamp(0.35+0.55*sunlit+0.25*(1.0-body),0.0,1.0));           // контраст: днище темнее вершины
+        col = mix(col, cloud, cover*clamp(0.35+dayAmt*0.6+sunsetAmt*0.2,0.0,1.0));
       }
       // пыльная буря пустыни (п.5): небо уходит в песок, плотнее к горизонту
       col = mix(col, vec3(0.82,0.66,0.44)*(0.30+0.70*dayAmt), sandAmt*(0.50+0.50*clamp(1.0-d.y,0.0,1.0)));
