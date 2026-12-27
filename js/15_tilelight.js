@@ -389,6 +389,7 @@ function tileVirtGet(){
     s.target={ getWorldPosition:function(v){ return v.copy(s.tgtV); } };
     VIRT_POOL.push(s);
   }
+  s.__hero=0;   // ФБ120: метка героя-фонаря ставится только в ветке фонаря tileVirtualLights (шеллы переиспользуются — сброс при каждой выдаче)
   _virtN++;
   return s;
 }
@@ -489,6 +490,7 @@ function tileVirtualLights(){
       const s=tileVirtGet();
       s.isPointLight=true; s.isSpotLight=false;
       s.position.set(it[2],it[3],it[4]);
+      { const h=window.__HERO; s.__hero=(kind===0&&h&&h.userData.on&&h.intensity>0.01&&it[2]===h.userData.lx&&it[4]===h.userData.lz)?1:0; }   // ФБ120: это виртуальный дубль героя-фонаря — его вклад в композите умножается на тень героя
       s.angle=0; s.penumbra=0;
       if(kind===0){ s.color=TILE_LAMP_COL; s.intensity=glE*1.4; s.distance=16; s.decay=1.9; }
       else if(kind===2){ s.color=TILE_OFF_COL; s.intensity=TILE_OFF_INT*(glE>0.5?0.65:1.0); s.distance=22; s.decay=1.3; }   // ФБ102: ночь тише дня
@@ -591,7 +593,8 @@ function tileBuildComp(){
     uSunSS:{value:new THREE.Vector2()}, uMoonSS:{value:new THREE.Vector2()},   // ФБ97: экранная позиция светила (uv)
     uShadowMap:{value:null}, uShadowMat:{value:new THREE.Matrix4()}, uCamWorld:{value:new THREE.Matrix4()},
     uShadowTexel:{value:new THREE.Vector2(1/2048,1/2048)}, uShadowBias:{value:0}, uShadowNB:{value:0},
-    uShadowOn:{value:0}
+    uShadowOn:{value:0},
+    uHeroIdx:{value:-1}, uHeroOn:{value:0}, uHeroMap:{value:null}, uHeroMat:{value:new THREE.Matrix4()}, uHeroTexel:{value:new THREE.Vector2(1/1024,1/1024)}, uHeroNB:{value:0}   // ФБ120: тень героя-фонаря
   };
   const frag=`
     precision highp float;
@@ -614,8 +617,21 @@ function tileBuildComp(){
     uniform int uLN;
     uniform sampler2D uShadowMap; uniform mat4 uShadowMat, uCamWorld; uniform vec2 uShadowTexel;
     uniform float uShadowBias, uShadowNB, uShadowOn;
+    uniform int uHeroIdx; uniform float uHeroOn; uniform sampler2D uHeroMap; uniform mat4 uHeroMat; uniform vec2 uHeroTexel; uniform float uHeroNB;   // ФБ120
     varying vec2 vUv;
     float linZ(float d){ float z=d*2.0-1.0; return (2.0*uNear*uFar)/(uFar+uNear-z*(uFar-uNear)); }
+    // ФБ120: тень героя-фонаря (ближайший к игроку уличный фонарь; SpotLight с castShadow — js/14 HERO).
+    // Карта — та же упаковка RGBA-глубины, что у солнца; 4 тапа = мягкая кромка. Вне конуса героя тени нет.
+    float heroShadow(vec3 wp, vec3 wn){
+      vec4 sc=uHeroMat*vec4(wp+wn*uHeroNB,1.0); sc/=sc.w;
+      if(sc.x<=0.0||sc.x>=1.0||sc.y<=0.0||sc.y>=1.0||sc.z>=1.0) return 1.0;
+      float z=sc.z-0.0018; vec2 te=uHeroTexel;
+      float s=(unpackRGBAToDepth(texture2D(uHeroMap,sc.xy+vec2(-te.x,-te.y)))>=z?1.0:0.0);
+      s+=(unpackRGBAToDepth(texture2D(uHeroMap,sc.xy+vec2( te.x,-te.y)))>=z?1.0:0.0);
+      s+=(unpackRGBAToDepth(texture2D(uHeroMap,sc.xy+vec2(-te.x, te.y)))>=z?1.0:0.0);
+      s+=(unpackRGBAToDepth(texture2D(uHeroMap,sc.xy+vec2( te.x, te.y)))>=z?1.0:0.0);
+      return s*0.25;
+    }
     void main(){
       vec4 alb=texture2D(tAlbedo, vUv);
       float vz=linZ(texture2D(tDepth, vUv).x);
@@ -689,6 +705,9 @@ function tileBuildComp(){
       }
       if(uSunI>0.0) acc+=uSunCol*uSunI*sunSh*max(dot(N,uSunDirV),0.0);
       if(uMoonI>0.0) acc+=uMoonCol*uMoonI*max(dot(N,uMoonDirV),0.0);
+      // ФБ120: мировая позиция/нормаль для тени героя; пока герой не светит, ветка ничего не стоит
+      vec3 wpH=vec3(0.0), wnH=vec3(0.0,0.0,1.0);
+      if(uHeroOn>0.5){ wpH=(uCamWorld*vec4(dv,1.0)).xyz; wnH=normalize(mat3(uCamWorld)*N); }
       // по-тайловый цикл по списку тайла
       vec2 tile=vec2(floor(gl_FragCoord.x/uTilePx), floor((uRes.y-gl_FragCoord.y)/uTilePx));
       // ФБ54s: 2D список слотов — слот k тайла (x,y) лежит в строке y*MAXL+k; a=занят, r=индекс
@@ -702,7 +721,9 @@ function tileBuildComp(){
         float att=clamp(1.0-dist/uLVPar[li].x,0.0,1.0);   // ФБ54c: не квадрат; ФБ54d: decay-экспонента источника (фонари 1.9)
         att=pow(att,max(uLVDecay[li],0.0));
         if(uLVType[li]>0.5) att*=smoothstep(uLVPar[li].z,uLVPar[li].w,dot(normalize(dv-uLVPos[li]),uLVDir[li]));   // ФБ54n: края конуса в порядке three.js (cosOuter<cosInner); было w,z — маска инвертирована (1 везде, кроме ядра луча)
-        acc+=uLVCol[li]*uLVPar[li].y*att*max(dot(N,L),0.0);
+        float hs=1.0;   // ФБ120: вкладу виртуального дубля героя-фонаря — тень из карты героя
+        if(uHeroOn>0.5&&li==uHeroIdx) hs=heroShadow(wpH,wnH);
+        acc+=uLVCol[li]*uLVPar[li].y*att*max(dot(N,L),0.0)*hs;
       }
       // ФБ61: спекуляр/env-аппроксимация для glossy (gloss из alpha пасс A): Fresnel + hemi-градиент
       // по отражёжному вектору + блики солнца/луны + по-тайловый блик от источников. Матовое (gloss=0)
@@ -953,6 +974,31 @@ function tileEnsureFXAA(w,h){
 }
 
 // --- замена renderFrame при TILE.on ---
+// ФБ120: теневой пасс героя. Герой не в сцене — three сам его карту не рисует; зовём штатный
+// WebGLShadowMap.render только для него. Место в кадре — ПОСЛЕ проходов G-buffer (глобальный needsUpdate
+// рендерера к этому моменту уже потрачен солнцем; autoUpdate подменяем на время вызова) и ДО композита
+// (юниформы карты/матрицы снимаются ниже). Частота — через кадр, как у солнца; смена фонаря и самый
+// первый вызов (аллокация карты) — сразу. renderObject внутри фильтрует по object.castShadow и слоям
+// ГЛАВНОЙ камеры (маска слоёв здесь уже восстановлена). Цель рендера восстанавливает сам shadowMap.render.
+let _heroFlip120=0; let _heroLx120=null, _heroLz120=null;
+function heroShadowPass(){
+  const H=window.__HERO; if(!H) return;
+  if(window.NIGHTSHADOW&&!window.NIGHTSHADOW.on) return;   // ФБ122: настройка «ночные тени» ВЫКЛ — карта тени героя не рисуется вовсе (дешевле любого гейта по intensity)
+  const fresh=!H.shadow.map||H.userData.lx!==_heroLx120||H.userData.lz!==_heroLz120;
+  const active=H.intensity>0.01;
+  if(!active&&!fresh) return;
+  if(active&&!fresh){ _heroFlip120=(_heroFlip120+1)%3; if(_heroFlip120) return; }   // ФБ120-fix5: раз в 3 кадра, как солнце (shEvery=3 на q0); «через кадр» давал 0.28 мс/кадр на 120-Гц бюджете
+  const warm=!H.shadow.map;   // ФБ120-fix2: самый первый вызов (загрузочный tileFrame)
+  if(warm){ H.position.set(234,6.2,222); H.target.position.set(234,0,222); }   // ...с реальной точки у Mindbox: depth-программы «без света» (инстансы/карты/alphaTest) компилируются ЗА ЭКРАНОМ ЗАГРУЗКИ, а не в первую ночь
+  H.updateMatrixWorld(); H.target.updateMatrixWorld();   // вне сцены — матрицы никто не соберёт за нас
+  const keep=renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate=true;
+  renderer.compile(window.__warmScene||(window.__warmScene=new THREE.Scene()),camera);   // ФБ120-fix2: renderState нужен лишь как носитель для getProgram (r128 обнуляет его на выходе render() — прямой shadowMap.render вне рендера падал «reading 'state'», поймано johnny v2). ПОЛНАЯ сцена здесь стоила 14.6 мс CPU на вызов (initMaterial по всем объектам, temp/probe_fb120_accept.py); пустая — бесплатна, а depth-программы получают ключ «без света» и компилируются один раз — прогрев в ветке warm ниже
+  renderer.shadowMap.render([H],scene,camera);
+  renderer.shadowMap.autoUpdate=keep;
+  if(warm&&H.userData.on&&H.userData.lx!==undefined){ H.position.set(H.userData.lx,6.2,H.userData.lz); H.target.position.set(H.userData.lx,0,H.userData.lz); }   // позиция настоящего фонаря — сразу, не ждя тика js/14
+  _heroLx120=warm?null:H.userData.lx; _heroLz120=warm?null:H.userData.lz;   // после прогревочного кадра следующий — fresh: карта перерисуется с настоящего фонаря
+}
+
 function tileFrame(nightK){
   updateWorldPruned(scene,false);   // ФБ68: отсечка скрытых поддеревьев (было scene.updateMatrixWorld — ФБ67);
   // при scene.autoUpdate=false ни один renderer.render не запечёт заново (обход = 23.8% CPU до ФБ67)
@@ -1017,6 +1063,7 @@ function tileFrame(nightK){
   sunSprite.visible=smWasS; sunHalo.visible=smWasH; moonSprite.visible=smWasMs; moonHalo.visible=smWasMh;   // ФБ56b
   }   // ПЕРФ-P4: конец ветки двух проходов (WebGL1)
   tileBlendOn();   // ФБ93-33: блендинг восстановлен — FX-пасс и форвард рисуют как прежде
+  heroShadowPass();   // ФБ120: карта тени героя — после пассов G-buffer, до композита (функция над tileFrame)
   // пасс C: композит
   camera.updateMatrixWorld();                                    // ФБ54j: матрица камеры на момент копии
   camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
@@ -1079,6 +1126,13 @@ function tileFrame(nightK){
     }
     u.uLVType.value[i]=L.isSpotLight?1:0;
     u.uLVDecay.value[i]=L.decay||1;   // ФБ54d: экспонента затухания источника (фонари 1.9)
+  }
+  // ФБ120: юниформы тени героя: карта/матрица + индекс его виртуального дубля в пуле (метка __hero).
+  { const H=window.__HERO; let hi=-1;
+    if(H&&H.shadow.map&&H.intensity>0.01){ for(let i=0;i<n;i++){ if(TILE.lights[i].__hero){ hi=i; break; } } }
+    u.uHeroOn.value=(hi>=0)?1:0; u.uHeroIdx.value=hi;
+    if(hi>=0){ u.uHeroMap.value=H.shadow.map.texture; u.uHeroMat.value.copy(H.shadow.matrix);
+      u.uHeroTexel.value.set(1/H.shadow.mapSize.x,1/H.shadow.mapSize.y); u.uHeroNB.value=H.shadow.normalBias||0; }
   }
   // ФБ56: композит -> пост-цепь форварда (bloom+grade), а не прямо на экран. Рендерер форварда
   // не тронут: та же логика, что renderFrame (01_core:165), только источником служит композит.
