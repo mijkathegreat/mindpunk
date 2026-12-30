@@ -18,6 +18,7 @@ const MINX=-ROAD-4, MAXX=N*P+ROAD+4, MINZ=-ROAD-4, MAXZ=N*P+ROAD+4;
 // тронуты: асфальтовая сеть кончается на x=468, грунтовки пустыни — x<=712 (MAXX+18).
 const EASTX=852, MAPX=852;
 const PLAT_H=0.16;
+const PLAYER_BODY_H=1.8;   // feet-to-head height used by swept vertical collision
 const CX=(N*P)/2, CZ=(N*P)/2;
 // Ярусы застройки считаются от центра СТАРОГО города 9x9: расширение карты не должно
 // превращать даунтаун в окраину (офис/башня на 234,234 остаются центром мира)
@@ -454,6 +455,7 @@ const OFFICE_LVL=[0]; for(let i=1;i<OFFICE_FLOORS;i++) OFFICE_LVL.push(PLAT_H+3.
 const colliderRects=[];   // building footprints
 const platRects=[];       // walkable raised ground
 const floorRects=[];      // raised floors (special building)
+const slabRects=[];       // solid horizontal slabs for swept vertical collision (not walkable floors)
 // ---- Пространственный хеш коллайдеров: линейный скан всех colliderRects на каждый
 // вызов collide/blocked/segBlocked не переживает расширения карты (13x13 = ~900
 // прямоугольников против ~500). Ячейки 64 м: запрос берёт горсть ячеек, дедуп по
@@ -498,7 +500,7 @@ const roofBucket=[], parapetBucket=[];
 const arasakaBucket=[], arasakaRedBucket=[], arasakaInBucket=[], arasakaInRedBucket=[]; // корпус + красные кромки + интерьеры (холл/пентхаус: своё merged-геометрия, взлетает вместе с башней)
 // Реестр башни для срыва (кнопка 6): коллайдеры, меши, баннеры, габариты коробок —
 // без них при детонации не убрать башню сцены/коллизий/рейкастов, и маяк остался бы висеть
-const arasaka={dead:false,boxes:null,cols:[],banners:[],mesh:null,redMesh:null,inMesh:null,inRedMesh:null,extraMeshes:[],mmEntries:[]};
+const arasaka={dead:false,boxes:null,cols:[],slabs:[],banners:[],mesh:null,redMesh:null,inMesh:null,inRedMesh:null,extraMeshes:[],mmEntries:[]};
 // Раскладка башни (квартал (6,4), см. buildArasaka). Константы нужны и билдеру, и AELEV,
 // и главному циклу. Порядок линии кварталов по z=234: Mindbox (4,4) — дача Жоры (5,4) —
 // Arasaka (6,4) (просил пользователь: офис, справа пруд Жоры, ещё правей башня).
@@ -515,7 +517,8 @@ const ARS={
   SH0:344.6,SH1:349.8,SHZ0:233,SHZ1:239,     // шахта AELEV — восточная полоса плиты
   DZ0:235,DZ1:237,                           // дверной проём шахты (западная грань)
   CR0:329,CR1:350.6,CRZ0:233,CRZ1:246.6,     // корона = пентхаус Адама (северная полоса)
-  SHTOP:133.36,                              // верх шахты: пол пентхауса + высота кабины
+  SHTOP:133.36,                              // верх штатной шахты: пол пентхауса + высота кабины
+  CROWN_ROOF:PLAT_H+38*3.6+0.12,             // верх короны; upper shaft walls заканчиваются здесь
   RFLOOR:PLAT_H+129.4,                       // пол пентхауса (потолок 133.2)
   MB:-4.2,MCEIL:-0.15,                       // уровень -1 («Микоши»): пол и потолок (чуть ниже земли)
   MK0:330.6,MK1:344.65,MKZ0:222.6,MKZ1:245.4,// комната Микоши под западной половиной плиты; восток — дверь шахты
@@ -1298,9 +1301,16 @@ function buildArasaka(bx0,bz0,bx1,bz1){
     {w:21.6,d:13.6,f:38, cx:cx+1.8,cz:cz+5.8},  // корона ≈137 м — северная полоса плиты (пентхаус)
   ];
   arasaka.boxes=boxes;
+  const addSlab=(x0,z0,x1,z1,bottom,top,holes)=>{
+    const s={x0,z0,x1,z1,bottom,top,holes:holes||null,open:false};
+    slabRects.push(s); arasaka.slabs.push(s); arasaka.cols.push(s); return s;
+  };
   for(let bi=0;bi<3;bi++){
     const b=boxes[bi], h=b.f*3.6, top=PLAT_H+h;
-    if(bi===0) arasakaBucket.push(mkBox(b.w,h,b.d,b.cx,PLAT_H+h/2,b.cz,7.2,14.4,true));
+    if(bi===0){
+      arasakaBucket.push(mkBox(b.w,h,b.d,b.cx,PLAT_H+h/2,b.cz,7.2,14.4,true));
+      arasakaBucket.push(mkBox(b.w,0.12,b.d,b.cx,top+0.06,b.cz,7.2,14.4,true)); // cap: visual top = wingRoof.h
+    }
     else if(bi===1){ // плита поднята над холлом: 1-й этаж — настоящий зал со стенами-плитами,
                      // силуэт башни не меняется (текстура без окон, сдвиг не виден).
                      // Ствол шахты ПРОРЕЗАН насквозь (грань выреза — по внешним граням
@@ -1313,6 +1323,12 @@ function buildArasaka(bx0,bz0,bx1,bz1){
       arasakaBucket.push(mkBox(ARS.SL1-350.0,ph,b.d,(350.0+ARS.SL1)/2,py0+ph/2,b.cz,7.2,14.4,true));    // восток от шахты
       arasakaBucket.push(mkBox(350.0-344.28,ph,hz0-ARS.SLZ0,hxy,py0+ph/2,ARS.SLZ0+(hz0-ARS.SLZ0)/2,7.2,14.4,true)); // север
       arasakaBucket.push(mkBox(350.0-344.28,ph,ARS.SLZ1-hz1,hxy,py0+ph/2,hz1+(ARS.SLZ1-hz1)/2,7.2,14.4,true));     // юг
+      // matching roof cap, with the same shaft cutout as the slab below
+      arasakaBucket.push(mkBox(344.28-ARS.SL0,0.12,b.d,(ARS.SL0+344.28)/2,top+0.06,b.cz,7.2,14.4,true));
+      arasakaBucket.push(mkBox(ARS.SL1-350.0,0.12,b.d,(350.0+ARS.SL1)/2,top+0.06,b.cz,7.2,14.4,true));
+      arasakaBucket.push(mkBox(350.0-344.28,0.12,hz0-ARS.SLZ0,hxy,top+0.06,ARS.SLZ0+(hz0-ARS.SLZ0)/2,7.2,14.4,true));
+      arasakaBucket.push(mkBox(350.0-344.28,0.12,ARS.SLZ1-hz1,hxy,top+0.06,hz1+(ARS.SLZ1-hz1)/2,7.2,14.4,true));
+      addSlab(ARS.SL0,ARS.SLZ0,ARS.SL1,ARS.SLZ1,py0,top+0.12,[{x0:344.28,z0:hz0,x1:350.0,z1:hz1}]); // solid main slab, lobby ceiling and roof
       const lh=ARS.LOBBY_H+0.2, ly=PLAT_H+lh/2;
       arasakaBucket.push(mkBox(0.6,lh,ARS.WG0-ARS.SLZ0,ARS.SL0+0.3,ly,ARS.SLZ0+(ARS.WG0-ARS.SLZ0)/2,1,1,false));  // запад ниже входа
       arasakaBucket.push(mkBox(0.6,lh,ARS.SLZ1-ARS.WG1,ARS.SL0+0.3,ly,ARS.WG1+(ARS.SLZ1-ARS.WG1)/2,1,1,false));   // запад выше входа
@@ -1321,15 +1337,15 @@ function buildArasaka(bx0,bz0,bx1,bz1){
       arasakaBucket.push(mkBox(ARS.SL1-ARS.SL0-1.2,lh,0.6,(ARS.SL0+ARS.SL1)/2,ly,ARS.SLZ1-0.3,1,1,false));        // север
     }
     // красная кромка по периметру верха ящика — глубокий «зловещий» красный
-    const ny=top+0.18, kx=b.w/2+0.05, kz=b.d/2+0.05;
+    const ny=top+0.27, kx=b.w/2+0.05, kz=b.d/2+0.05; // trim sits on the matching roof cap
     arasakaRedBucket.push(mkBox(b.w+0.7,0.3,0.42,b.cx,ny,b.cz-kz,1,1,false));
     arasakaRedBucket.push(mkBox(b.w+0.7,0.3,0.42,b.cx,ny,b.cz+kz,1,1,false));
     arasakaRedBucket.push(mkBox(0.42,0.3,b.d-0.8,b.cx-kx,ny,b.cz,1,1,false));
     arasakaRedBucket.push(mkBox(0.42,0.3,b.d-0.8,b.cx+kx,ny,b.cz,1,1,false));
     if(bi===2){ // красные вертикальные рёбра по углам верха — от кровли плиты до шпиля
-      const topB=PLAT_H+boxes[1].f*3.6, ribH=top-topB;
+      const topB=PLAT_H+boxes[1].f*3.6, ribH=top-topB, ribY0=topB+0.12, ribOff=0.04;
       for(const [sx,sz] of [[1,1],[1,-1],[-1,1],[-1,-1]])
-        arasakaRedBucket.push(mkBox(0.34,ribH,0.34,b.cx+sx*(b.w/2-0.17),topB+ribH/2,b.cz+sz*(b.d/2-0.17),1,1,false));
+        arasakaRedBucket.push(mkBox(0.34,ribH,0.34,b.cx+sx*(b.w/2-0.17+ribOff),ribY0+ribH/2,b.cz+sz*(b.d/2-0.17+ribOff),1,1,false)); // outward offset prevents coplanar z-fighting
     }
     // Коллайдеры: крыло (b0) — конверт (интерьера нет), главная плита (b1) — периметр
     // с проёмом двери лифта в западном фасаде на оси линии z=234; корона (b2) —
@@ -1363,12 +1379,13 @@ function buildArasaka(bx0,bz0,bx1,bz1){
       arasakaBucket.push(mkBox(0.6,top-cy0,ARS.CRZ1-ARS.CRZ0-0.6,ARS.CR1-0.3,cy0+(top-cy0)/2,(ARS.CRZ0+ARS.CRZ1)/2,1,1,false));
       arasakaBucket.push(mkBox(0.6,top-cy0,ARS.CRZ1-ARS.CRZ0-0.6,ARS.CR0+0.3,cy0+(top-cy0)/2,(ARS.CRZ0+ARS.CRZ1)/2,1,1,false));
       arasakaBucket.push(mkBox(ARS.CR1-ARS.CR0,0.3,ARS.CRZ1-ARS.CRZ0,(ARS.CR0+ARS.CR1)/2,top-0.15,(ARS.CRZ0+ARS.CRZ1)/2,1,1,false)); // кровля
+      arasakaBucket.push(mkBox(ARS.CR1-ARS.CR0,0.12,ARS.CRZ1-ARS.CRZ0,(ARS.CR0+ARS.CR1)/2,top+0.06,(ARS.CRZ0+ARS.CRZ1)/2,1,1,false)); // cap: visual top = crownFloor.h
       for(const c of [
         {x0:ARS.CR0,z0:ARS.CRZ0,x1:ARS.SH0,z1:ARS.CRZ0+0.6},                 // юг (запад шахты)
         {x0:ARS.CR0,z0:ARS.CRZ1-0.6,x1:ARS.CR1,z1:ARS.CRZ1},                 // север
         {x0:ARS.CR1-0.6,z0:ARS.CRZ0,x1:ARS.CR1,z1:ARS.CRZ1},                 // восток
         {x0:ARS.CR0,z0:ARS.CRZ0,x1:ARS.CR0+0.6,z1:ARS.CRZ1},                 // запад
-      ]){ const col=Object.assign(c,{h:top+0.7,hy:cy0-0.2}); colliderRects.push(col); arasaka.cols.push(col); }
+      ]){ const col=Object.assign(c,{h:top+0.12,hy:cy0}); colliderRects.push(col); arasaka.cols.push(col); }
     }
     const mmr=[b.cx-b.w/2,b.cz-b.d/2,b.w,b.d];
     drawBuild.push(mmr); arasaka.mmEntries.push(mmr);
@@ -1441,6 +1458,15 @@ function buildArasaka(bx0,bz0,bx1,bz1){
   gIn.push(mkBox(0.2,ARS.SHTOP,6.4,ARS.SH1+0.1,ARS.SHTOP/2,SCZ,1,1,false));
   gIn.push(mkBox(6.4,ARS.SHTOP,0.2,(ARS.SH0+ARS.SH1)/2,ARS.SHTOP/2,ARS.SHZ1+0.1,1,1,false));
   gIn.push(mkBox(6.4,ARS.SHTOP,0.2,(ARS.SH0+ARS.SH1)/2,ARS.SHTOP/2,ARS.SHZ0-0.1,1,1,false));
+  // upper shaft extension: closes the gap between the cabin top and the crown roof
+  const upperShaftH=ARS.CROWN_ROOF-ARS.SHTOP;
+  if(upperShaftH>0){
+    gIn.push(mkBox(0.2,upperShaftH,2,XF-0.1,ARS.SHTOP+upperShaftH/2,234,1,1,false));
+    gIn.push(mkBox(0.2,upperShaftH,2,XF-0.1,ARS.SHTOP+upperShaftH/2,238,1,1,false));
+    gIn.push(mkBox(0.2,upperShaftH,6.4,ARS.SH1+0.1,ARS.SHTOP+upperShaftH/2,SCZ,1,1,false));
+    gIn.push(mkBox(6.4,upperShaftH,0.2,(ARS.SH0+ARS.SH1)/2,ARS.SHTOP+upperShaftH/2,ARS.SHZ1+0.1,1,1,false));
+    gIn.push(mkBox(6.4,upperShaftH,0.2,(ARS.SH0+ARS.SH1)/2,ARS.SHTOP+upperShaftH/2,ARS.SHZ0-0.1,1,1,false));
+  }
   // шахта уходит под землю к Микоши: те же грани на диапазоне MB..0 (выше кабина уже закрыта стенами 0..SHTOP)
   gIn.push(mkBox(0.2,-ARS.MB,2,XF-0.1,ARS.MB/2,234,1,1,false));
   gIn.push(mkBox(0.2,-ARS.MB,2,XF-0.1,ARS.MB/2,238,1,1,false));
@@ -1458,9 +1484,14 @@ function buildArasaka(bx0,bz0,bx1,bz1){
   gIn.push(mkBox(ARS.SH0+0.05-ARS.CR0,0.12,ARS.CRZ1-ARS.CRZ0-0.65,(ARS.CR0+ARS.SH0+0.05)/2,ARS.RFLOOR-0.06,(ARS.CRZ0+ARS.CRZ1)/2,1,1,false));
   gIn.push(mkBox(ARS.CR1-0.25-(ARS.SH0-0.2),0.12,ARS.CRZ1-(ARS.SHZ1+0.3),(ARS.SH0-0.2+ARS.CR1-0.25)/2,ARS.RFLOOR-0.06,(ARS.SHZ1+0.3+ARS.CRZ1)/2,1,1,false));
   gIn.push(mkBox(ARS.CR1-ARS.CR0,0.14,ARS.CRZ1-ARS.CRZ0,(ARS.CR0+ARS.CR1)/2,RFT,(ARS.CRZ0+ARS.CRZ1)/2,1,1,false));
+  addSlab(ARS.CR0,ARS.CRZ0,ARS.CR1,ARS.CRZ1,RFT-0.07,RFT+0.07); // penthouse ceiling, underside = RFT-0.07
   arasaka.crownFloor={x0:ARS.CR0,z0:ARS.CRZ0,x1:ARS.CR1,z1:ARS.CRZ1,h:topC+0.12};   // ФБ115: крыша короны Арасаки — было RFT+0.07=133.27 (ВЕРХ ПОТОЛКА пентхауса, на 3.7 м НИЖЕ визуальной кровли topC=136.96; плита кровли без коллайдера — приземление роняло внутрь короны). Теперь верх бокса +0.12 — конвенция wingRoof/slabRoof (ФБ95-2)
   floorRects.push(arasaka.crownFloor);   // АУДИТ-25a: ссылка сохранена — arasakaDetonate (10_demo_save) снимает и эту плиту,
   // иначе после сноса башни над руинами остаётся НЕВИДИМЫЙ пол на высоте ~133 м (приземление/крыша от дождя/groundY)
+  // vertical slabs close the upper cavity without turning ceilings into walkable floorRects
+  addSlab(ARS.CR0,ARS.CRZ0,ARS.CR1,ARS.CRZ1,topC-0.3,arasaka.crownFloor.h);
+  addSlab(ARS.CR0,ARS.CRZ0,ARS.CR1,ARS.CRZ1,PLAT_H+boxes[1].f*3.6,PLAT_H+boxes[1].f*3.6+0.12,
+    [{x0:344.28,z0:232.8,x1:350.0,z1:239.2}]); // crown base around the lift shaft
   // приземление на джетпаке/ход сверху; верх плиты topC+0.12≈137.08 — ВЫШЕ полосы indoorsK (RFLOOR+3.64=133.2) и верхНЕЙ границы зоны indoorT (ФБ115),
   // дождь на крыше не гасится
   const RCY=ARS.RFLOOR+1.8;
@@ -1480,6 +1511,7 @@ function buildArasaka(bx0,bz0,bx1,bz1){
   arasaka.roomFloor={x0:ARS.CR0+0.65,z0:ARS.CRZ0+0.3,x1:ARS.CR1-0.25,z1:ARS.CRZ1-0.25,h:ARS.RFLOOR,
     holes:[{x0:ARS.SH0+0.05,z0:ARS.SHZ0-0.2,x1:ARS.CR1-0.25,z1:ARS.SHZ1+0.3}]};
   floorRects.push(arasaka.roomFloor);
+  addSlab(arasaka.roomFloor.x0,arasaka.roomFloor.z0,arasaka.roomFloor.x1,arasaka.roomFloor.z1,ARS.RFLOOR-0.12,ARS.RFLOOR,arasaka.roomFloor.holes);
   // ФБ95-2: крыши боковых пристроек — walkable-плиты (фидбек «крыша в арасаке работает только
   // самая верхняя, крыши боковых пристроек - всё ещё некорректные»): раньше floorRect был только
   // у короны (crownFloor/roomFloor) и МИКОШИ — крыша крыла-подиума (f14) и полка кровли главной
