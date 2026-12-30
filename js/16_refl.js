@@ -80,8 +80,11 @@ function reflBuild(lvl){
     reflAdd(headGlowP); reflAdd(tailGlowP);   // общая геометрия Points — позиции фар синкаются сами
     // света для статичных чанков (standard-материалы без света = чёрные): клоны hemi/sun/moon
     const lh=hemi.clone(); REFL.scene.add(lh); REFL.syncs.push({a:lh, b:hemi});
-    const ls=sun.clone(); ls.castShadow=false; REFL.scene.add(ls); REFL.syncs.push({a:ls, b:sun});
-    const lm=moon.clone(); REFL.scene.add(lm); REFL.syncs.push({a:lm, b:moon});
+    // Target клона не входит в REFL.scene: без него его matrixWorld остаётся
+    // на нуле/старой позиции, и направленный свет светит не туда. Добавляем цель
+    // рядом с клоном — renderer обновит её вместе с proxy-сценой.
+    const ls=sun.clone(); ls.castShadow=false; REFL.scene.add(ls,ls.target); REFL.syncs.push({a:ls, b:sun});
+    const lm=moon.clone(); REFL.scene.add(lm,lm.target); REFL.syncs.push({a:lm, b:moon});
   }
 }
 // Динамика синкается раз за обновление куба (раз в <=6 кадров): конусы фонарей, фаза светофоров,
@@ -101,7 +104,11 @@ function reflSync(){
     if(!a||!b) continue;
     if(a.isSprite){ a.position.copy(b.position); a.scale.copy(b.scale); a.material.opacity=b.material.opacity; }
     else if(a.isHemisphereLight){ a.color.copy(b.color); a.groundColor.copy(b.groundColor); a.intensity=b.intensity; }
-    else if(a.isDirectionalLight){ a.color.copy(b.color); a.intensity=b.intensity; a.position.copy(b.position); }
+    else if(a.isDirectionalLight){
+      a.color.copy(b.color); a.intensity=b.intensity; a.position.copy(b.position);
+      if(b.target&&a.target){ a.target.position.copy(b.target.position); a.target.updateMatrixWorld(); }
+      a.updateMatrixWorld();
+    }
   }
 }
 function reflEnsureCube(size){
@@ -211,7 +218,7 @@ function reflFrame(nightK){
       // тон эмиссии («в отражении окна цветнее»). x3 ночью доводит strik до интенсивности
       // прямого окна (whiteout ACES); днём коэффициент 1 (окна не горят). MeshBasic (неон/вывески)
       // без emissive не тронут.
-      if(o.emissiveIntensity!==undefined)c.emissiveIntensity=o.emissiveIntensity*(TILE.nightK>0.5?3:1);
+      if(o.emissiveIntensity!==undefined)c.emissiveIntensity=o.emissiveIntensity*(nightK>0.5?3:1);
       // FB94-12: opacity и material.visible огней анимируются у оригинала КАЖДЫЙ кадр
       // (lampGlowMat 14_main:260-261, clubHaloMat/clubPoolMat 14:523-525), а клон
       // получал только цвет — огни в отражениях застывали на значении момента
@@ -243,7 +250,7 @@ function reflFrame(nightK){
     renderer.setRenderTarget(null);
   }
   REFL.syncTick=false;
-  reflSwaps(wet);
+  reflSwaps(wet,nightK);
 }
 function reflSet(n){
   n=Math.max(0,Math.min(3,n|0));
@@ -262,7 +269,7 @@ window.REFL=REFL;
 window.REFL_NAMES=REFL_NAMES;
 window.addEventListener('keydown',e=>{ if(e.code!=='KeyY'||e.repeat) return; reflSet((REFL.level+1)%4); });
 // сейв применяется в 14_main ДО загрузки этого файла — уровень приезжает через __reflPending
-if(typeof window.__reflPending==='number'&&window.__reflPending>=0) reflSet(window.__reflPending);
+if(typeof window.__reflPending==='number'&&window.__reflPending>=0) reflSet(window.__reflPending);
 if(typeof window.__ultraPending==='number'&&window.__ultraPending>=0&&window.__ULTRA){ window.__ULTRA.on=window.__ultraPending?1:0; if(typeof applyQuality==='function') applyQuality(); }   // ФБ97: ULTRA из сейва
 // Хук ПОСЛЕ tile-обёртки renderFrame (15:769-772): цепочка 16->15->orig
 const _rf16=renderFrame;
