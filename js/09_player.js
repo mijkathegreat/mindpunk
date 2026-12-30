@@ -113,6 +113,21 @@ blob.rotateX(-Math.PI/2); scene.add(blob);
 const gunG=new THREE.Group();
 const gunMetal=new THREE.MeshStandardMaterial({color:0x2b2e35,roughness:0.35,metalness:0.75});
 const gunDark=new THREE.MeshStandardMaterial({color:0x15171c,roughness:0.6,metalness:0.4});
+// Твердый ранец джетпака: виден при оснащении, а не только во время тяги.
+const jetPackModel=new THREE.Group(); jetPackModel.visible=false;
+{
+  const back=new THREE.Mesh(new THREE.BoxGeometry(0.46,0.52,0.08),gunDark); back.position.set(0,1.08,-0.19); jetPackModel.add(back);
+  for(const sx of [-0.18,0.18]){
+    const tank=new THREE.Mesh(new THREE.CylinderGeometry(0.095,0.095,0.58,10),gunMetal); tank.position.set(sx,1.08,-0.27); jetPackModel.add(tank);
+    // Лямка идёт от ранца через плечо к груди — без неё ранец визуально висит в воздухе.
+    const rearStrap=new THREE.Mesh(new THREE.BoxGeometry(0.055,0.74,0.035),gunDark); rearStrap.position.set(sx,1.20,-0.235); jetPackModel.add(rearStrap);
+    const shoulderStrap=new THREE.Mesh(new THREE.BoxGeometry(0.055,0.035,0.42),gunDark); shoulderStrap.position.set(sx,1.57,-0.025); jetPackModel.add(shoulderStrap);
+    const frontStrap=new THREE.Mesh(new THREE.BoxGeometry(0.055,0.44,0.03),gunDark); frontStrap.position.set(sx,1.35,0.158); jetPackModel.add(frontStrap);
+    const buckle=new THREE.Mesh(new THREE.BoxGeometry(0.075,0.07,0.025),gunMetal); buckle.position.set(sx,1.25,0.183); jetPackModel.add(buckle);
+  }
+}
+jetPackModel.traverse(o=>{ if(o.isMesh){ o.castShadow=true; o.userData.noHit=true; } });
+player.g.add(jetPackModel);
 const slide=new THREE.Mesh(new THREE.BoxGeometry(0.055,0.07,0.22),gunMetal); slide.position.set(0,0.05,0.05);
 const grip=new THREE.Mesh(new THREE.BoxGeometry(0.05,0.11,0.06),gunDark); grip.position.set(0,-0.03,-0.01);
 const barrel=new THREE.Mesh(new THREE.CylinderGeometry(0.016,0.016,0.06,8),gunDark); barrel.rotation.x=Math.PI/2; barrel.position.set(0,0.05,0.19);
