@@ -215,6 +215,7 @@ function makeHuman(male,forceF,forceBik){
 const peds=[];
 let SPEC=null;         // спецперсонаж (лысый в очках) — он стреляет в игрока
 const activePeds=[];   // педы в радиусе видимости — пересчитываются каждый кадр
+const pedrExtra=[];   // видимые seated/idle/down, которые не попадают в activePeds; порядок — pedIdx
 const blocksForPeds=[];
 for(const pr of platRects){
   if(pr.x0===215&&pr.z0===163) continue; // квартал клуба
@@ -4214,8 +4215,10 @@ const FACE_SLOT=9;   // ФБ70: индекс faceGeo в GEOS — бакеты л
     for(const im of BUCKETS.values()) im.count=0;
     stats.a=0; stats.b=0; stats.skip=0; stats.of=0;
     const px=playerState.x, pz=playerState.z;
-    for(let i=0;i<peds.length;i++){
-      const p=peds[i];
+    let _ai=0,_ei=0;   // activePeds и pedrExtra отсортированы по pedIdx — merge сохраняет исходный порядок педов
+    while(_ai<activePeds.length||_ei<pedrExtra.length){
+      const _a=activePeds[_ai],_e=pedrExtra[_ei];
+      const p=(_ei>=pedrExtra.length||(_ai<activePeds.length&&_a.g.userData.pedIdx<=_e.g.userData.pedIdx))?activePeds[_ai++]:pedrExtra[_ei++];
       if(p.boss||p.dance) continue;              // Адам / танцовщицы — вне инстансинга (своя геометрия/ chrome)
       if(!p.g.visible||!p.g.parent) continue;    // не в сцене / скрыт (далеко >100м) — рендера нет
       if(p._pedr===undefined) p._pedr=pedrBuild(p);
