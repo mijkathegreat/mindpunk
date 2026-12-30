@@ -146,8 +146,8 @@ const KNOCK_PROP={knock:knockProp,brake:0.93,push:0.12,relMin:1.0,relD:0.35,spin
 // двустрочное обнуление headGlowPos/tailGlowPos дублировалось в трёх местах.
 function hideCarGlows(ci){ for(let k=0;k<2;k++){ headGlowPos[(ci*2+k)*3+1]=-100; tailGlowPos[(ci*2+k)*3+1]=-100; } }
 
-let hudClkMq=-1, hudClkHh=-1;   // ФБ52: гейт пересбора строки часов (fmtClock квантует минуты)
-let _heliPrev=false;   // Аудит-23: состояние полицейского вертолёта предыдущего кадра (heliSpotHide — один раз на переход)
+let hudClkMq=-1, hudClkHh=-1;   // ФБ52: гейт пересбора строки часов (fmtClock квантует минуты)
+let _heliPrev=false;   // Аудит-23: состояние полицейского вертолёта предыдущего кадра (heliSpotHide — один раз на переход)
 let qLowN=0, qHiN=0;   // ФБ53g: подряд окна fps для гистерезиса лестницы качества
 window.__qLog=[];   // ФБ53g: лог шагов качества (фриз-корреляция)
 const _laneB=new Map();   // ФБ52b: вёдра полос для «паровозика» (пересобирается в кадре)
@@ -179,6 +179,7 @@ function frame(){
   // БОЛЬШАЯ КАРТА (M, фидбек «почти на весь экран, игру паузить»): весь апдейт
   // мира скипается — живёт только отрисовка карты поверх застывшего кадра
   if(BMAP.on){ bmapFrame(); if(bmapDirty){ bmapDirty=false; renderFrame(BLOOM.k); } ePulse=false; requestAnimationFrame(frame); return; }   // ФБ110-1: E, тапнутый под картой, не стреляет взаимодействием после её закрытия   // renderFrame каждый кадр НЕ зовём: кадр под картой застывает
+  const moveKeys=(MMENU.open||mission.open||CRUN.open||casino.open||shop.open||sto.open)?{}:keys;
   // ----- FPS counter -----
   fpsN++;
   if(now-fpsT>=500){ const f=Math.round(fpsN*1000/(now-fpsT)); fpsEl.textContent=f+' FPS';
@@ -240,7 +241,8 @@ function frame(){
   skyMesh.position.copy(camera.position);
 
   sun.intensity=SM(-0.06,0.25,sy)*1.3; sun.color.copy(suncol);
-  sun.castShadow=sy>0.04;
+  const sunCastNow=sy>0.04, sunCastChanged=sunCastNow!==sun.castShadow;
+  sun.castShadow=sunCastNow;
   sun.position.set(playerState.x+sunDir.x*90, sunDir.y*90, playerState.z+sunDir.z*90);
   sun.target.position.set(playerState.x,0,playerState.z);
   moon.intensity=lightsOn*0.10;
@@ -504,7 +506,7 @@ function frame(){
   updateLoops();
   updateRock();            // рок «Сильверхенда» — зона башни + lookahead-планировщик нот
   updateRadio();           // радио «NEON FM» в машине (N)
-  updateStory(dt);         // сюжет «Стальной дождь»: время сцены/фьюз/эпилог
+  if(!WARM.on) updateStory(dt);   // сюжет «Стальной дождь»: прогрев не должен мутировать восстановленное состояние
   updateRain(dt);          // демо-дождь (тумблер R)
   updateSplash(dt);        // брызги дождя о землю (гейт RAIN.on — внутри)
   updateThunder(dt);       // гроза: вспышка молнии + гром (только в дождь)
@@ -556,11 +558,11 @@ function frame(){
   const cdx=ps.x-233, cdz=ps.z-181, cbd=Math.sqrt(cdx*cdx+cdz*cdz);
   const clubK=CL(1.15-cbd/26,0,1);
   const clubBeat=0.5+0.5*Math.sin(now*0.0062)*Math.sin(now*0.0017+1.3);
-  // Аудит-2 (доктрина ФБ53d): visible-гейт clubLights менял число светов при первом отходе
-  // от клуба дальше 42 м = волна рекомпиляции шейдеров (заморозка на секунды). Свет ВСЕГДА
-  // visible; дальность гейтится интенсивностью — за 42 м (дальность лампы 40 м) ровно 0:
-  // цена постоянная (посимвольный проход пикселя), вместо фризов число светов постоянно.
-  clubLights[0].intensity=cbd<42?(0.30+clubK*4.0)*(0.5+clubBeat*0.7):0;
+  // Аудит-2 (доктрина ФБ53d): visible-гейт clubLights менял число светов при первом отходе
+  // от клуба дальше 42 м = волна рекомпиляции шейдеров (заморозка на секунды). Свет ВСЕГДА
+  // visible; дальность гейтится интенсивностью — за 42 м (дальность лампы 40 м) ровно 0:
+  // цена постоянная (посимвольный проход пикселя), вместо фризов число светов постоянно.
+  clubLights[0].intensity=cbd<42?(0.30+clubK*4.0)*(0.5+clubBeat*0.7):0;
   const clubEm=(0.01+gl*0.035)+clubK*clubK*(0.16+clubBeat*0.22);
   for(const m of clubGlowMats) m.emissiveIntensity=clubEm;
   const nk=Math.min(1,(0.14+gl*0.26)*(0.5+clubBeat*0.9)+clubK*0.55);
@@ -657,11 +659,11 @@ function frame(){
       // шоу-кар после поездки просто возвращается в «припаркованное» состояние;
       // севшую в полёт паркованную ставим на землю (parkLand) в том месте, где вышли
       if(car.parkedDyne){ car.player=false; parkLand(car); }
-      // Аудит-8: оставленная машина НЕ возвращается в трафик (раньше «уезжала сама», в т.ч.
-      // из домашнего гаража) — остаётся «припаркованной»: player=true (кинематический трафик
-      // её не подхватывает, аварии/полиция/LOD её исключают). Миссионная — как раньше:
-      // player=false, но mission исключает её из трафика; байк/шоу-кар остаются «своими» (п.11)
-      if(car.mission) car.player=false;
+      // Аудит-8: оставленная машина НЕ возвращается в трафик (раньше «уезжала сама», в т.ч.
+      // из домашнего гаража) — остаётся «припаркованной»: player=true (кинематический трафик
+      // её не подхватывает, аварии/полиция/LOD её исключают). Миссионная — как раньше:
+      // player=false, но mission исключает её из трафика; байк/шоу-кар остаются «своими» (п.11)
+      if(car.mission) car.player=false;
       if(car.copPursuit){ car.copPursuit=false; if(!car.coastT) resyncCarToLane(car); }   // угнали копскую — она не гонится сама за собой; в выбеге ресинк отложен до его конца (иначе снап на полосу рвал бы инерцию)
       driving=null; carSpeed=0;
     }
@@ -671,12 +673,12 @@ function frame(){
   if(driving){
     if(driving.type==='heli'){
       const car=driving;
-      if(keys['KeyA']) ps.yaw+=1.7*dt;
-      if(keys['KeyD']) ps.yaw-=1.7*dt;
+      if(moveKeys['KeyA']) ps.yaw+=1.7*dt;
+      if(moveKeys['KeyD']) ps.yaw-=1.7*dt;
       let th=0;
-      if(keys['KeyW']) th+=1; if(keys['KeyS']) th-=1;
-      let upT=(keys['Space']?1:0)-((keys['ShiftLeft']||keys['ShiftRight'])?1:0);
-      if(keys['KeyV']) upT=-2.5;
+      if(moveKeys['KeyW']) th+=1; if(moveKeys['KeyS']) th-=1;
+      let upT=(moveKeys['Space']?1:0)-((moveKeys['ShiftLeft']||moveKeys['ShiftRight'])?1:0);
+      if(moveKeys['KeyV']) upT=-2.5;
       const hx=Math.sin(ps.yaw), hz=Math.cos(ps.yaw);
       car.g.position.x += hx*th*13*dt;
       car.g.position.z += hz*th*13*dt;
@@ -709,16 +711,16 @@ function frame(){
     // В машине руль — ТОЛЬКО A/D: мышь мешает клавиатуре, поэтому она крутит
     // лишь камеру (обзор по сторонам, прицел), а кузов от взгляда не поворачивается.
     let steerT=0;
-    if(keys['KeyA']) steerT=1;
-    if(keys['KeyD']) steerT=-1;
-    const sprint=keys['ShiftLeft']||keys['ShiftRight'];
+    if(moveKeys['KeyA']) steerT=1;
+    if(moveKeys['KeyD']) steerT=-1;
+    const sprint=moveKeys['ShiftLeft']||moveKeys['ShiftRight'];
     const inCount=race.state==='count'&&race.pc===car; // на «три-два-три» руки от руля
     let thr=0;
     if(!inCount){
-      if(keys['KeyW']) thr=sprint?(car.nitro?2.6:2):1;    // Shift — спринт; с нитро (СТО) — ×1.3
-      if(keys['KeyS']) thr=-1;            // S: тормоз на ходу, задний ход в стой
+      if(moveKeys['KeyW']) thr=sprint?(car.nitro?2.6:2):1;    // Shift — спринт; с нитро (СТО) — ×1.3
+      if(moveKeys['KeyS']) thr=-1;            // S: тормоз на ходу, задний ход в стой
     }
-    const hb=!!keys['Space']&&!inCount;   // ручник: grip падает — занос/дрейф
+    const hb=!!moveKeys['Space']&&!inCount;   // ручник: grip падает — занос/дрейф
     // Паркованные — не стены: при полноценном ударе вышибаются из merged-меша и
     // улетают как трафик (knockParked). Проверяем ДО vehStep, чтобы ветка
     // «упёрлась» не успела загнать машину в тупик у её коллайдера.
@@ -823,11 +825,11 @@ function frame(){
   } else {
     // в диалоге сюжета игрок не ходит и не стреляет — только обзор мышью/свайпом
     const boardB=!!(window.STHAVEN&&window.STHAVEN.boarding);   // ФБ34: загрузка у вышки — ps пишет boardTween, ввод/физика молчат
-    const sprint=!STORY.dlgOn&&!ENDCAM.on&&!boardB&&(keys['ShiftLeft']||keys['ShiftRight']);
+    const sprint=!STORY.dlgOn&&!ENDCAM.on&&!boardB&&(moveKeys['ShiftLeft']||moveKeys['ShiftRight']);
     let mx=0,mz=0;
     if(!STORY.dlgOn&&!ENDCAM.on&&!busted&&!boardB){   // WASTED: лежишь, не ходишь
-      if(keys['KeyW']) mz+=1; if(keys['KeyS']) mz-=1;
-      if(keys['KeyA']) mx+=1; if(keys['KeyD']) mx-=1;
+      if(moveKeys['KeyW']) mz+=1; if(moveKeys['KeyS']) mz-=1;
+      if(moveKeys['KeyA']) mx+=1; if(moveKeys['KeyD']) mx-=1;
     }
     if((ps.stun||0)>0){ ps.stun-=dt; mx=0; mz=0; }   // оглушение после выброса с байка (п.11)
     const moving=(mx!==0||mz!==0);
@@ -866,9 +868,12 @@ function frame(){
       if(ps.y>gyC-0.06) ps.riseT=0; else ps.riseT=1.5;   // ФБ49-3: непрерывность подъёма; на цели гаснет
     } else {
       ps.riseT=Math.max(0,(ps.riseT||0)-dt);   // ФБ49-3: таймаут непрерывности подъёма
-      if(ps.y<=gy+0.001){ ps.y=gy; ps.vy=0; if(keys['Space']&&!STORY.dlgOn&&!ENDCAM.on&&!busted) ps.vy=jetpack?9:5.4; }
-      else { if(jetpack&&keys['Space']&&!STORY.dlgOn&&!ENDCAM.on&&!busted) ps.vy=CL(ps.vy+22*dt,-15,12); else ps.vy-=15.5*dt; }
+      if(ps.y<=gy+0.001){ ps.y=gy; ps.vy=0; if(moveKeys['Space']&&!STORY.dlgOn&&!ENDCAM.on&&!busted) ps.vy=jetpack?9:5.4; }
+      else { if(jetpack&&moveKeys['Space']&&!STORY.dlgOn&&!ENDCAM.on&&!busted) ps.vy=CL(ps.vy+22*dt,-15,12); else ps.vy-=15.5*dt; }
+      const yBeforeVertical=ps.y;
       ps.y+=ps.vy*dt;
+      const verticalHit=verticalCollide(ps.x,ps.z,yBeforeVertical,ps.y,0.38,PLAYER_BODY_H);
+      if(verticalHit!==null){ ps.y=verticalHit; ps.vy=0; }
       if(ps.y<gy){ ps.y=gy; ps.vy=0; }
     }
     ps.swimPrev=ps.swim;
@@ -879,7 +884,7 @@ function frame(){
     player.g.position.set(ps.x,ps.y,ps.z);
     FLAME_U.uT.value=now*0.001;   // ФБ109-3: общий тик пламени (джетпак + ракеты)
     if(jetFlame.visible){ const fk3=1+0.10*Math.sin(now*0.041)+0.07*Math.sin(now*0.077+1.3)+0.05*Math.sin(now*0.0133); jetFlame.scale.set(1,Math.max(0.6,fk3),1); }   // ФБ109-3: мерцание длины языков
-    jetFlame.visible = jetpack && keys['Space'] && !ps.swim;   // в воде джетпак отключён (плавание)
+    jetFlame.visible = jetpack && moveKeys['Space'] && !ps.swim;   // в воде джетпак отключён (плавание)
     player.g.rotation.y=ps.yaw;
     if(playerFallT>=0){   // смерть: падение на бок/спину ровно как у педов (rotation.x 1.5 за 0.4 с)
       playerFallT+=dt;
@@ -1036,6 +1041,8 @@ function frame(){
     blob.position.set(ps.x, gy+0.02, ps.z);
     blob.material.opacity=0.4*day+0.15;
   }
+  jetPackModel.visible=jetpack&&!driving&&!(window.STHAVEN&&window.STHAVEN.ride);   // hardware follows equipped state in both branches
+  if(driving) jetFlame.visible=false;
   // flashlight
   const on=ps.flashOn?1:0;
   flash.intensity=LP(flash.intensity,on*2.2,CL(dt*8,0,1));
@@ -1189,10 +1196,10 @@ function frame(){
         if(gap>0&&gap<c.L+9){ target=Math.min(target,o.spd*0.94); if(gap<c.L+2.4) target=0; }
       }
       // машина игрока — тоже препятствие (её lane/line устарели, берём живые координаты)
-      // Аудит-1: вертолёт исключён из препятствия трафику — у officeHeli нет yv/spd,
-      // sin/cos(undefined)=NaN просачивается в target/spd/t трафика вертикальных полос:
-      // машина на пути вертолёта получала координаты NaN (случайная авария на NaN роняет кадр)
-      if(driving&&driving.type!=='heli'&&!driving.dead&&driving!==c){
+      // Аудит-1: вертолёт исключён из препятствия трафику — у officeHeli нет yv/spd,
+      // sin/cos(undefined)=NaN просачивается в target/spd/t трафика вертикальных полос:
+      // машина на пути вертолёта получала координаты NaN (случайная авария на NaN роняет кадр)
+      if(driving&&driving.type!=='heli'&&!driving.dead&&driving!==c){
         const dh=Math.abs(Math.sin(driving.yv))>Math.abs(Math.cos(driving.yv));
         if(dh===c.horiz){
           const pl=c.horiz?driving.g.position.z:driving.g.position.x;
@@ -1267,14 +1274,14 @@ function frame(){
         const nx=hit.nx, nz=hit.nz, ov=hit.ov;
         driving.g.position.x+=nx*ov*0.5; driving.g.position.z+=nz*ov*0.5;
         c.g.position.x-=nx*ov*0.5; c.g.position.z-=nz*ov*0.5;
-        // Аудит-16: у погонного копа horiz/dirIdx фиктивны (line=-999, курс любой — vehStep
-        // гоняет куда угодно): относительную скорость берём из ЖИВЫХ c.vx/c.vz (пишет
-        // vehStep/startPursuit); у кинематического трафика vx/vz нет или они нули — там
-        // полосовая формула работает как прежде
-        const _ovl=(c.vx||c.vz)?1:0;
-        const ovx=_ovl?c.vx:(c.horiz?(c.dirIdx>0?c.spd:-c.spd):0);
-        const ovz=_ovl?c.vz:(c.horiz?0:(c.dirIdx>0?c.spd:-c.spd));
-        const rel=(driving.vx-ovx)*nx+(driving.vz-ovz)*nz; // <0 — сближаются
+        // Аудит-16: у погонного копа horiz/dirIdx фиктивны (line=-999, курс любой — vehStep
+        // гоняет куда угодно): относительную скорость берём из ЖИВЫХ c.vx/c.vz (пишет
+        // vehStep/startPursuit); у кинематического трафика vx/vz нет или они нули — там
+        // полосовая формула работает как прежде
+        const _ovl=(c.vx||c.vz)?1:0;
+        const ovx=_ovl?c.vx:(c.horiz?(c.dirIdx>0?c.spd:-c.spd):0);
+        const ovz=_ovl?c.vz:(c.horiz?0:(c.dirIdx>0?c.spd:-c.spd));
+        const rel=(driving.vx-ovx)*nx+(driving.vz-ovz)*nz; // <0 — сближаются
         if(rel<-1.2&&(c.knockT||0)<=0){
           const mo=c.truck?1.4:(c.mission?1.6:1);          // массы близки — чтобы «отлетали» обе
           const J=-1.15*rel;                               // суперупругий аркадный импульс (энергию добавляем — это NFS)
@@ -1329,12 +1336,12 @@ function frame(){
   // — контакт не превращается в поток урона.
   if(!driving&&playerFallT<0&&!PHOTO.on&&!ENDCAM.on&&!STORY.dlgOn){
     for(const c of cars){
-      if(c.dead||c.player) continue;
-      // Аудит-19: высота — игрок на джетпаке (выше крыши) машиной не сбивается: хитбокс
-      // был только по xz, машина под летающим игроком «сбивала» его. Верх: крыша грузовика
-      // 2.2 м + запас; низ: машина на эстакаде не достаёт до игрока под ней
-      const _dy19=ps.y-(c.g.position.y||0);
-      if(_dy19>2.5||_dy19<-0.4) continue;
+      if(c.dead||c.player) continue;
+      // Аудит-19: высота — игрок на джетпаке (выше крыши) машиной не сбивается: хитбокс
+      // был только по xz, машина под летающим игроком «сбивала» его. Верх: крыша грузовика
+      // 2.2 м + запас; низ: машина на эстакаде не достаёт до игрока под ней
+      const _dy19=ps.y-(c.g.position.y||0);
+      if(_dy19>2.5||_dy19<-0.4) continue;
       const s=Math.abs(c.spd||0); if(s<3) continue;
       if((c._pHitT||0)>now) continue;
       const dx=ps.x-c.g.position.x, dz=ps.z-c.g.position.z;
@@ -1371,7 +1378,7 @@ function frame(){
   updateStreetProps(dt,now); // сбитая уличная мебель летит/ложится/возвращается, фонтаны гидрантов
 
   // ----- pedestrians -----
-  activePeds.length=0;
+  activePeds.length=0; pedrExtra.length=0;
   // ПЕРФ-P2: выборочная обработка дальних невидимых педов в хвосте цикла; индексный цикл
   // нужен, чтобы дать педу его индекс для фазы слайса. Счётчик кадров — _pcStamp: инкрементируется
   // без условий ровно один раз за frame() (начало frame()), ДО этой петли.
@@ -1391,12 +1398,14 @@ function frame(){
       }
       if(p.down<=0){ p.g.rotation.x=0; p.fall=0; }
       if(p.cop&&p.corpseT&&now>=p.corpseT) respawnCop(p);   // ФБ21/26: труп копа исчез — слот пула заселён новым (ресайкл 18 с, при 2★+ 10 с)
+      if(p.g.visible&&p.g.parent) pedrExtra.push(p);   // down также вне activePeds
       continue;
     }
     if(p.seated){
       const sdx=p.g.position.x-ps.x, sdz=p.g.position.z-ps.z;
       const sd2=sdx*sdx+sdz*sdz;
       setPedVisible(p, pedVisP(p, p.g.position.x,p.g.position.z,p.g.position.y,sd2));
+      if(p.g.visible&&p.g.parent) pedrExtra.push(p);
       if(!p.noSh && p.sh!==(sd2<625)) setPedShadow(p, sd2<625);
       if(sd2<1600){
         p.phase+=dt*7;
@@ -1433,6 +1442,7 @@ function frame(){
     if(p.idle){
       const sdx=p.g.position.x-ps.x, sdz=p.g.position.z-ps.z, sd2=sdx*sdx+sdz*sdz;
       setPedVisible(p, pedVisP(p, p.g.position.x,p.g.position.z,p.g.position.y,sd2));
+      if(p.g.visible&&p.g.parent) pedrExtra.push(p);
       if(!p.noSh && p.sh!==(sd2<625)) setPedShadow(p, sd2<625);
       if(sd2<1600){
         p.phase+=dt*1.7;
@@ -1725,12 +1735,12 @@ function frame(){
     if(officeHeli.shOn===undefined||_fl!==officeHeli.shOn){ officeHeli.shOn=_fl;
       officeHeli.g.traverse(o=>{ if(o.isMesh) o.castShadow=_fl; }); } }
   if(policeHeli) heliUpdate(dt,now);   // track / search / away — вертолёт теряет скрытого игрока и периодически улетает (07_police)
-  // Аудит-23: heliSpotHide вызывается ПОСЛЕ цикла фар трафика (он выше по кадру) —
-  // каждый кадровый вызов обнулял intensity второго прожектора (headLights[1]), который
-  // цикл фар только что поставил: ночью второй прожектор фар был погашен всегда.
-  // Вызов ОДИН раз на переход «был -> ушёл»: параметры вернулись, дальше цикл фар живёт.
-  if(!policeHeli&&_heliPrev) heliSpotHide();
-  _heliPrev=!!policeHeli;
+  // Аудит-23: heliSpotHide вызывается ПОСЛЕ цикла фар трафика (он выше по кадру) —
+  // каждый кадровый вызов обнулял intensity второго прожектора (headLights[1]), который
+  // цикл фар только что поставил: ночью второй прожектор фар был погашен всегда.
+  // Вызов ОДИН раз на переход «был -> ушёл»: параметры вернулись, дальше цикл фар живёт.
+  if(!policeHeli&&_heliPrev) heliSpotHide();
+  _heliPrev=!!policeHeli;
   const hitPrev=hitFlash;
   hitFlash=CL(hitFlash-dt*3,0,1);
   shake=Math.max(0,shake-dt*2.2);
@@ -1883,7 +1893,7 @@ function frame(){
   navUpdate();   // навигатор: пересчёт маршрута тем же тиком, что и миникарта
   drawMapDynamic(mtx,MM,base,ps.x,ps.z,52,false);   // угловая: КРУПНЫЙ масштаб (радиус 52 м, было 80)
   }
-  shadowTick++; renderer.shadowMap.needsUpdate=(shadowTick%shEvery===0);
+  shadowTick++; renderer.shadowMap.needsUpdate=((sunCastNow&&sunCastChanged)||(shadowTick%shEvery===0));
   touchFrame();   // кластер-подсказка (виден и на ПК) + тач-режимы: DOM — только при смене
   // фото-режим: орбита (стрелки/FOV) и камера поверх всей остальной логики
   if(PHOTO.on){
@@ -2146,6 +2156,7 @@ function drawMapDynamic(g,size,src,cxm,czm,mapR,labels){
   let d=null;
   try{ d=JSON.parse(localStorage.getItem('neongrid_save')||'null'); }catch(err){}
   if(!d||d.v!==1){ showMsg('СОХРАНЕНИЕ ПОВРЕЖДЕНО',3); return; }
+  if(typeof d.hp!=='number'||!isFinite(d.hp)||d.hp<=0){ showMsg('СОХРАНЕНИЕ ПОВРЕЖДЕНО: НОЛЬ HP',3); return; }
   money=d.money; hp=d.hp;
   pedKills=d.pedKills||0; copKills=d.copKills||0; wantedTimer=d.wantedTimer||0;
   copCarHits=d.copCarHits||0;   // ФБ51C: розыск за обстрел коп-машины переживает Ctrl+S/Ctrl+L (замысел «как убийство копа» — тот через copKills грузился)
@@ -2196,7 +2207,15 @@ function drawMapDynamic(g,size,src,cxm,czm,mapR,labels){
   playerState.x=d.x; playerState.y=d.y; playerState.z=d.z; playerState.yaw=d.yaw;
   if(typeof d.pitch==='number') playerState.pitch=CL(d.pitch,-1.42,1.35);   // №32: pitch едет в сейве — обзор возвращается сохранённым, а не дефолтом 0.16 (кламп как в mousemove)
   playerState.vy=0; playerState.spd=0;
-  startTime=d.startT;
+  // Фаза суток сохранена независимо от performance-источника старого документа.
+  // Старые сейвы без dayT читаем по startT как прежде; у новых raw startT не участвует.
+  const restoreNow=performance.now();
+  if(typeof d.dayT==='number'&&isFinite(d.dayT)){
+    const phase=((d.dayT%1)+1)%1;
+    startTime=restoreNow-phase*DAY_SECONDS*1000;
+  }else if(typeof d.startT==='number'&&isFinite(d.startT)) startTime=d.startT;
+  else startTime=restoreNow;
+  prevT=restoreNow;   // первый кадр после reload не получает чужой dt/rawDt
   if(d.rain&&!RAIN.on) rainToggle(); else if(!d.rain&&RAIN.on) rainToggle();
   if(typeof d.nshadow==='number') window.NIGHTSHADOW.on=!!d.nshadow;   // ФБ122: «ночные тени» из сейва
   if(d.story){
@@ -2212,7 +2231,10 @@ function drawMapDynamic(g,size,src,cxm,czm,mapR,labels){
       STORY.brief=st.brief||'';   // endTalk маршрутизирует по brief — спекся, но не восстанавливался (аудит-3)
       // сущности состояния: спавнеры заново (мир свежий — дублей нет)
       if(s0==='ch1') spawnCassette();
-      else if(s0==='ch3') spawnCourier();
+      else if(s0==='ch3'){
+        if(st.caseDrop&&isFinite(st.caseDrop.x)&&isFinite(st.caseDrop.z)) spawnCaseDrop(st.caseDrop.x,st.caseDrop.z);
+        else spawnCourier();
+      }
       else if(s0==='assault'){ spawnLobbyGuards();
         if(st.adamDead&&ADAM){ ADAM.dead=true; scene.remove(ADAM.g); }   // №10: добитый Адам остаётся мёртвым, тело снято со сцены ( adamFinisher 12_story:688-695; зеркало сброса storyDebug 12_story:532-538)
         if(!STORY.det) johnnyHoloShow(327.8,PLAT_H,234.2,-Math.PI/2); }   // снова встречает у входа
@@ -2256,6 +2278,11 @@ function drawMapDynamic(g,size,src,cxm,czm,mapR,labels){
 const WARM={on:false};
 function prewarmStart(){   // ФБ101: старт отложен на конец js/16 — одна волна компиляции (tilePrePatch уже отработал) и порядок бара лоадера
   const t0=performance.now(), base=startTime;
+  // Прогрев симулирует сутки, но не должен менять реальную фазу перед первым
+  // игровым кадром. basePhase — нормированная фаза до всех warmStep/tilePrewarm.
+  const basePhase=STORY.timeOn?STORY.t:((((t0-base)/1000%DAY_SECONDS)+DAY_SECONDS)%DAY_SECONDS)/DAY_SECONDS;
+  const baseStoryT=STORY.t, baseTimeOn=STORY.timeOn, baseStoryRate=STORY.rate;
+  const baseStoryOn=STORY.on, baseStoryState=STORY.state;
   const lbl=document.getElementById('bootlbl'), fill=document.getElementById('bootfill');
   const bs=window.__bootSteps||17;   // №17: число ступеней — из лоадера city.html (__bootSteps=BOOT_FILES.length+1); фолбэк 17 = 16 файлов + прогрев
   const say=function(s,p){ if(window.__bootFail) return;   // ФБ87w: при ошибке лоадера ярлык не перетираем
@@ -2304,7 +2331,18 @@ function prewarmStart(){   // ФБ101: старт отложен на конец
     // пишет стили при первой настоящей вспышке.
     setTimeout(function(){ try{ if(RAIN.on||THUNDER.shown) return; lflashEl.style.opacity='0.02'; lflashEl.style.display='block';
       setTimeout(function(){ if(!THUNDER.shown){ lflashEl.style.display='none'; lflashEl.style.opacity='0'; } },50); }catch(e110){} },800);
-    startTime=base; WARM.on=false; window.__warmDone=1; qHoldUntil=performance.now()+4000;   // ФБ108-2: флаг конца лоадера — js/15 включает tile по умолчанию
+    // Tile-прогрев идёт ПОСЛЕ фаз суток, но ДО завершения загрузки: отдельный
+    // двойной rAF из js/15 конкурировал с warmStep за GL-контекст и главный поток.
+    // __bootReady уже открыт, поэтому render-gate не глушит tileFrame.
+    if(typeof tilePrewarmNight==='function'&&!window.__tileWarmDone) tilePrewarmNight();
+    const finishNow=performance.now();
+    // warmStep менял startTime/STORY.t для симуляции суток: возвращаем исходную
+    // фазу от момента finish, а не от начала прогрева — иначе загрузка «съедает» время.
+    const storyChanged=STORY.on!==baseStoryOn||STORY.state!==baseStoryState||STORY.timeOn!==baseTimeOn;
+    if(!storyChanged){ STORY.timeOn=baseTimeOn; STORY.t=baseStoryT; STORY.rate=baseStoryRate; }
+    const finishPhase=STORY.timeOn?STORY.t:basePhase;
+    startTime=finishNow-finishPhase*DAY_SECONDS*1000; prevT=finishNow;
+    WARM.on=false; window.__warmDone=1; qHoldUntil=finishNow+4000;   // ФБ108-2: флаг конца лоадера — js/15 включает tile по умолчанию
     if(window.__bootDone) setTimeout(window.__bootDone,80);   // FB43: экран гаснет по готовности
     requestAnimationFrame(frame);
   }
