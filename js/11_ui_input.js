@@ -357,6 +357,28 @@ function collide(x,z,r,y){
   x=CL(x,MINX+0.5,(z>-16&&z<461)?EASTX-0.5:MAXX-0.5); z=CL(z,MINZ+0.5,MAXZ-0.5);
   return [x,z];
 }
+// Swept vertical collision for solid horizontal slabs. floorRects remain one-way
+// walkable floors; this separate pass stops upward ceiling crossings and downward slab landings.
+function verticalCollide(x,z,oldY,newY,r,height){
+  let y=newY, hit=false;
+  const rising=newY>oldY;
+  for(const s of slabRects){
+    if(s.open) continue;
+    if(x<=s.x0-r||x>=s.x1+r||z<=s.z0-r||z>=s.z1+r) continue;
+    let holed=false;
+    if(s.holes) for(const o of s.holes){ if(x>o.x0&&x<o.x1&&z>o.z0&&z<o.z1){ holed=true; break; } }
+    if(holed) continue;
+    if(rising){
+      const oldHead=oldY+height, newHead=newY+height;
+      if(oldHead<=s.bottom+0.001&&newHead>s.bottom){
+        const maxY=s.bottom-height;
+        if(maxY<y){ y=maxY; hit=true; }
+      }
+    }else if(oldY>=s.top-0.001&&newY<s.top&&s.top>y){ y=s.top; hit=true; }
+  }
+  return hit?y:null;
+}
+
 // ФБ52 (workflow «Оптимизация FPS», находка «groundY сканирует floorRects дважды
 // за вызов»): пространственный хеш floorRects. Линейный скан всего массива (~170
 // rect, ДВА скана на вызов) платился десятками вызовов за кадр — трафик 14:941,
