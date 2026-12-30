@@ -113,6 +113,8 @@ function arasakaDetonate(){
   { const fi=floorRects.indexOf(arasaka.crownFloor); if(fi>=0) floorRects.splice(fi,1); }   // АУДИТ-25a: крыша короны — невидимый пол над руинами после сноса башни
   { const fi=floorRects.indexOf(arasaka.wingRoof); if(fi>=0) floorRects.splice(fi,1); }   // ФБ95-2: крыши пристроек — тот же инвариант, что у crownFloor (АУДИТ-25a)
   { const fi=floorRects.indexOf(arasaka.slabRoof); if(fi>=0) floorRects.splice(fi,1); }
+  for(const s of arasaka.slabs){ const i=slabRects.indexOf(s); if(i>=0) slabRects.splice(i,1); }
+  arasaka.slabs.length=0;
   AELEV.shutdown();
   stopRock();
   if(ADAM&&!ADAM.dead){   // телохранитель гибнет вместе с башней: hp=0 обходит броню, dead — не воскресает.
@@ -746,17 +748,19 @@ function shotSound(){
 //     Своя фракция НЕ исключается: friendly-fire честный — бандит ляжет на 8 с
 //     и встанет, охрана холла умрёт навсегда (guard -> down=1e9). ---
 function shotAtPlayer(fx,fy,fz,dmg,acc){
-  const cdx=playerState.x-fx, cdz=playerState.z-fz, cd2=(cdx*cdx+cdz*cdz)||1;
+  const targetY=playerState.y+1.05;
+  const cdx=playerState.x-fx, cdy=targetY-fy, cdz=playerState.z-fz;
+  const cd2=(cdx*cdx+cdy*cdy+cdz*cdz)||1;   // полный 3D-отрезок стрелок -> грудь игрока
   let blocker=null, bt=0.98;   // ближайший к стрелку стоящий пед на линии огня
   for(const bp of activePeds){
     if(bp.down>0||bp.boss||bp.courier||bp.seated||!bp.vis) continue;
     const bx=bp.g.position.x-fx, bz=bp.g.position.z-fz;
-    const t=(bx*cdx+bz*cdz)/cd2;              // проекция на отрезок 0..1
+    const by=(bp.y===undefined?bp.g.position.y:bp.y)+1.1-fy;   // фолбэк: у коп-педов и периметральных поля y нет
+    const t=(bx*cdx+by*cdy+bz*cdz)/cd2;              // проекция на 3D-отрезок 0..1
     if(t<=0.02||t>=bt) continue;
-    const ox=bx-t*cdx, oz=bz-t*cdz;           // боковое смещение от линии
-    if(ox*ox+oz*oz>0.3) continue;             // радиус ~0.55 м
-    const by=bp.y===undefined?bp.g.position.y:bp.y;   // фолбэк: у коп-педов и периметральных поля y нет (NaN убивал гейт этажа)
-    if(Math.abs(by-fy)>3||Math.abs(by-playerState.y-1.05)>3) continue;   // другой этаж
+    const ox=bx-t*cdx, oy=by-t*cdy, oz=bz-t*cdz;   // боковое смещение от 3D-линии
+    if(ox*ox+oy*oy+oz*oz>0.3) continue;             // радиус ~0.55 м
+    if(Math.abs(by)>3||Math.abs(by-cdy)>3) continue;   // другой этаж
     blocker=bp; bt=t;
   }
   if(blocker){
@@ -765,16 +769,16 @@ function shotAtPlayer(fx,fy,fz,dmg,acc){
     shotSound();
     return;
   }
-  const dx=playerState.x-fx, dz=playerState.z-fz;
-  const dist=Math.hypot(dx,dz)||1;
+  if(Math.abs(cdy)>3) return;   // другой этаж: не стреляем сквозь плиту в игрока
+  const dist=Math.sqrt(cd2);
   const spd=driving?Math.abs(carSpeed):playerState.spd;
-  let hitP=acc*(1-dist*0.016);              // 40 м → ×0.36
+  let hitP=acc*(1-dist*0.016);              // 40 м → ×0.36; вертикаль тоже увеличивает дистанцию
   if(spd>4) hitP*=1-CL((spd-4)*0.03,0,0.45); // бег/езда по прямой — труднее попасть
   hitP=CL(hitP,0.12,0.85);
   let hit=Math.random()<hitP;
   const end=new THREE.Vector3(
     playerState.x+(hit?0:R(-2.4,2.4)),
-    playerState.y+1.05+(hit?0:R(-0.5,1.3)),
+    targetY+(hit?0:R(-0.5,1.3)),
     playerState.z+(hit?0:R(-2.4,2.4)));
   addTracer(new THREE.Vector3(fx,fy,fz), end);
   if(hit) damagePlayer(dmg,'cop');
@@ -1286,7 +1290,7 @@ const keys={};
 // ============================================================
 // СОХРАНЕНИЕ / ЗАГРУЗКА — только вручную (Ctrl+S / Ctrl+L), автосейва нет.
 // Хранит: деньги, hp, купленное оружие, розыск (счётчики убийств), позицию,
-// время суток (startTime), дождь и сюжет. СЮЖЕТ: состояние сохраняется вместе
+// время суток (нормированная фаза dayT), дождь и сюжет. СЮЖЕТ: состояние сохраняется вместе
 // с флагами (pass/det/кассета), при загрузке мир СВЕЖИЙ — спавнеры состояния
 // вызываются заново (кассета/курьер/Джонни на крыше/охрана холла). Диалог
 // «сворачивается» в состояние-родитель (talk → roof: поговорить можно заново).
@@ -1297,6 +1301,7 @@ const keys={};
 // ============================================================
 function saveGame(){
   if(arasaka.dead){ showMsg('СОХРАНЕНИЕ НЕДОСТУПНО ПОСЛЕ ВЗРЫВА',3); return; }
+  if(busted||hp<=0){ showMsg('СОХРАНЕНИЕ НЕДОСТУПНО ВО ВРЕМЯ РЕСПАВНА',2.5); return; }
   // аудит-11: гейты перенесены сюда из обработчика Ctrl+S (ниже по файлу) — меню SAVE (11_ui_input, menuAct)
   // зовёт saveGame напрямую и их обходило: сейв посреди разговора при загрузке сворачивал диалог в
   // родительское состояние, хвост сценария терялся (аудит-3). Теперь обе точки входа за одним гейтом.
@@ -1306,13 +1311,18 @@ function saveGame(){
   if(STORY.on){
     st={state:STORY.state,t:STORY.t,rate:STORY.rate,pass:!!STORY.pass,det:!!STORY.det,
         detDropped:!!STORY.detDropped,adamDead:!!(ADAM&&ADAM.dead),detPos:STORY.detDropAt||null,fuse:STORY.fuse||0,timeOn:STORY.timeOn!==false,
-        brief:STORY.brief||''};   // detPos — сырые координаты сброса ключа Адамом: на загрузке storyDropDet воссоздаёт меш (иначе ключ терялся бы навсегда — софтлок сюжета, аудит-3)
+        brief:STORY.brief||'',caseDrop:STORY.caseDrop?{x:STORY.caseDrop.m.position.x,z:STORY.caseDrop.m.position.z}:null};   // detPos — сырые координаты сброса ключа Адамом: на загрузке storyDropDet воссоздаёт меш (иначе ключ терялся бы навсегда — софтлок сюжета, аудит-3)
   } else if(STORY.finished){ st={finished:true}; }
+  // performance.now() принадлежит текущему документу: после location.reload() его
+  // источник нельзя восстановить старым startT. Сохраняем фазу суток 0..1 — она
+  // остаётся правильной независимо от времени жизни страницы и длительности сейва.
+  const nowS=performance.now(), elapsedS=(nowS-startTime)/1000;
+  const dayT=STORY.timeOn?STORY.t:(((elapsedS%DAY_SECONDS)+DAY_SECONDS)%DAY_SECONDS)/DAY_SECONDS;
   const d={v:1,money,hp,pedKills,copKills,copCarHits,wantedTimer,   // FB51C: + copCarHits (был потерян: после загрузки розыск 2★ за обстрел коп-машины сбрасывался в 0)
     curWeapon:WEAPONS[curWeapon].owned?curWeapon:0,
     owned:WEAPONS.map(w=>!!w.owned), grenades:WEAPONS[6].ammo||0,
     x:playerState.x,y:playerState.y,z:playerState.z,yaw:playerState.yaw,pitch:playerState.pitch,
-    startT:startTime,rain:RAIN.on?1:0,story:st,refl:(window.REFL?window.REFL.level:0),ultra:(window.__ULTRA?window.__ULTRA.on:1),nshadow:(window.NIGHTSHADOW?window.NIGHTSHADOW.on:1)?1:0,   // ФБ122: «ночные тени» (0/1; отсутствие поля в старом сейве = по умолчанию ВКЛ)   // ФБ87b: window-прокси — saveGame не зависит от порядка загрузки; ultra — ФБ97
+    dayT:dayT,rain:RAIN.on?1:0,story:st,refl:(window.REFL?window.REFL.level:0),ultra:(window.__ULTRA?window.__ULTRA.on:1),nshadow:(window.NIGHTSHADOW?window.NIGHTSHADOW.on:1)?1:0,   // ФБ122: «ночные тени» (0/1; отсутствие поля в старом сейве = по умолчанию ВКЛ)   // ФБ87b: window-прокси — saveGame не зависит от порядка загрузки; ultra — ФБ97
     garage:{pinned:garage.pinned,paint:garage.paint,glow:garage.glow,nitro:!!garage.nitro,coupe:!!garage.coupe},
     stash:stashes.map(s=>s.opened?1:0),   // AUDIT-MP-21: вскрытые тайники — иначе после Ctrl+L они СНОВА дают деньги (открытость жила только в сессии; мир при загрузке свежий)
     home:{owned:HOME.owned,car:(HOME.car&&!HOME.car.dead)?{paint:HOME.car.paintHex||0,glow:(HOME.car.glowIdx===undefined?-1:HOME.car.glowIdx),nitro:!!HOME.car.nitro,bike:!!HOME.car.bike,sport:!!HOME.car.sport,truck:!!HOME.car.truck}:null}};   // AUDIT-MP-21: sport/truck — идентичность своей тачки (иначе купе/грузовик из домашнего гаража возвращались СЛУЧАЙНЫМ трафиком)
