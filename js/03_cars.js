@@ -1036,9 +1036,10 @@ function updateCopCars(dt,now){
     // огонь из окон с 2★: LOS — сегментная проба segBlocked (дешевле, чем у охраны — цель одна и та же)
     c.shootCd-=dt;
     if(wanted>=2&&dist<24&&c.shootCd<=0){
-      const los=!segBlocked(c.g.position.x,c.g.position.z,ps.x,ps.z,1.15,true);
+      const fy=(c.g.position.y||0)+1.15;
+      const los=!segBlocked(c.g.position.x,c.g.position.z,ps.x,ps.z,fy,true);
       if(los){ c.shootCd=R(1.1,2.0);
-        shotAtPlayer(c.g.position.x,1.15,c.g.position.z,5,0.62);   // окно движущейся машины — попадает реже пеших
+        shotAtPlayer(c.g.position.x,fy,c.g.position.z,5,0.62);   // окно движущейся машины — попадает реже пеших
       }
     }
   }
