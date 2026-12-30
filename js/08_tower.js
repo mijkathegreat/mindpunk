@@ -269,11 +269,14 @@ const AELEV=(function(){
   }
   // простенки портала по бокам дверей + глухие стены шахты (запад над дверью, восток, север, юг);
   // простенки тоже до XK+0.12 — между этажами камера не должна выходить за створки кабины
-  for(const c of [{x0:XF-0.08,z0:SZ0,x1:XK+0.12,z1:DZ0,h:ARS.SHTOP},{x0:XF-0.08,z0:DZ1,x1:XK+0.12,z1:SZ1,h:ARS.SHTOP},
+  const shaftWallCols=[{x0:XF-0.08,z0:SZ0,x1:XK+0.12,z1:DZ0,h:ARS.SHTOP},{x0:XF-0.08,z0:DZ1,x1:XK+0.12,z1:SZ1,h:ARS.SHTOP},
                   {x0:SH1,z0:SZ0-0.2,x1:SH1+0.2,z1:SZ1+0.2,h:ARS.SHTOP},
                   {x0:SH0-0.2,z0:SZ1,x1:SH1+0.2,z1:SZ1+0.2,h:ARS.SHTOP},
-                  {x0:SH0-0.2,z0:SZ0-0.2,x1:SH1+0.2,z1:SZ0,h:ARS.SHTOP}]){
+                  {x0:SH0-0.2,z0:SZ0-0.2,x1:SH1+0.2,z1:SZ0,h:ARS.SHTOP}];
+  for(const c of shaftWallCols){
     colliderRects.push(c); arasaka.cols.push(c);
+    const upper=Object.assign({},c,{hy:ARS.SHTOP-0.3,h:ARS.CROWN_ROOF}); // upper shaft, aligned with the crown roof
+    colliderRects.push(upper); arasaka.cols.push(upper);
   }
   // стены САМОЙ кабины — свои коллайдеры на всю высоту шахты: кабина стоит в шахте,
   // снаружи её никто не обходит, поэтому полная высота никому не мешает; зато камера
@@ -383,7 +386,16 @@ const AELEV=(function(){
     req=i; drawDisp();
     return true;
   }
-  function carry(ps){ if(off||ps.vy>0) return false; if(!onPlate(ps.x,ps.z,ps.y)) return false; ps.y=walkY(); ps.vy=0; return true; }
+  function carry(ps){
+    if(off) return false;
+    if(ps.vy>0){
+      const maxY=walkY()+2.75-PLAYER_BODY_H; // cabin roof underside minus player body height
+      if(onPlate(ps.x,ps.z,ps.y)&&ps.y>maxY){ ps.y=maxY; ps.vy=0; return true; }
+      return false;
+    }
+    if(!onPlate(ps.x,ps.z,ps.y)) return false;
+    ps.y=walkY(); ps.vy=0; return true;
+  }
 
   function update(dt){
     if(off) return;   // после shutdown машина не должна переоткрывать col.open у створок
@@ -647,7 +659,7 @@ function updateRock(){
   const p=playerState;
   let inAr=AELEV.playerIn();
   if(!inAr&&!driving){
-    if(p.y>ARS.RFLOOR-2&&p.x>ARS.CR0&&p.x<ARS.CR1&&p.z>ARS.CRZ0&&p.z<ARS.CRZ1) inAr=true;          // пентхаус
+    if(p.y>ARS.RFLOOR-2&&p.y<ARS.RFLOOR+3.64&&p.x>ARS.CR0&&p.x<ARS.CR1&&p.z>ARS.CRZ0&&p.z<ARS.CRZ1) inAr=true; // пентхаус, не кровля короны
     else if(p.y<PLAT_H+2.5&&p.x>ARS.SL0&&p.x<ARS.SL1&&p.z>ARS.SLZ0&&p.z<ARS.SLZ1) inAr=true;       // холл
     else if(p.y<PLAT_H+2&&p.x>ARS.SL0-10&&p.x<ARS.SL0&&p.z>229&&p.z<239) inAr=true;                // подход по линии к входу
   }
