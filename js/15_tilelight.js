@@ -873,7 +873,8 @@ function tileBuildComp(){
       }
       // ФБ97 shafts: радиальный smear маски (небо по глубине + яркое альбедо) ОТ экрана светила
       // наружу через пиксель — лучи между зданиями от солнца/луны/неона. 10 тапов, затухание 0.78.
-      if(uShafts>0.5 && (uSunVis>0.5||uMoonVis>0.5)){
+      // Лучевые smear только на небе: на geometry depth-маска даёт треугольные пятна на фасадах.
+      if(uShafts>0.5 && (uSunVis>0.5||uMoonVis>0.5) && vz>=uFar*0.999){
         vec2 ss97=mix(uMoonSS,uSunSS,step(0.5,uSunVis));
         vec2 dirv=vUv-ss97; float sl=length(dirv);
         if(sl>0.002){
@@ -1030,8 +1031,12 @@ function tileFrame(nightK){
   // (вне инстанса кадра не воспроизводится); предварительный рендер ПУСТОЙ сцены в
   // маленький dummy RT (ноль draw calls, один clear) сбрасывает состояние — листа нет и
   // БЕЗ dup-пасса: прежний dup-рендер пасса A удалён (dup стоил ~4 мс/кадр, temp/fb89_dupcost).
+  // Empty warm-up scene must not consume the sun shadow update: the real scene pass below needs it.
+  const _shadowAuto=renderer.shadowMap.autoUpdate, _shadowNeeds=renderer.shadowMap.needsUpdate;
+  renderer.shadowMap.autoUpdate=false; renderer.shadowMap.needsUpdate=false;
   renderer.setRenderTarget(window.__warmRT||(window.__warmRT=new THREE.WebGLRenderTarget(4,4)));
   renderer.render(window.__warmScene||(window.__warmScene=new THREE.Scene()),camera);
+  renderer.shadowMap.autoUpdate=_shadowAuto; renderer.shadowMap.needsUpdate=_shadowNeeds;
   // ФБ93-33: blend-off прозрачных lit-материалов на оба G-buffer пасса (MRT и двухпроходную ветку)
   tileBlendOff();
   if(TILE_G3&&TILE.fboOK){   // ПЕРФ-P4: ОДИН проход сцены — альбедо в attachment0, нормали в attachment1, глубина общая.
@@ -1090,7 +1095,7 @@ function tileFrame(nightK){
   u.uHemiDirV.value.copy(hemi.position).transformDirection(mwi);   // ФБ54r: как в r128 (normalize(position) в view-space)
   u.uFogCol.value.copy(scene.fog.color); u.uFogD.value=scene.fog.density;
   // ФБ54d: тени солнца из карты форварда (обновляется штатным shadowTick-циклом frame())
-  u.uShadowOn.value=(sun.shadow.map?1:0);
+  u.uShadowOn.value=(sun.castShadow&&sun.shadow.map)?1:0;
   if(sun.shadow.map) u.uShadowMap.value=sun.shadow.map.texture;
   u.uShadowMat.value.copy(sun.shadow.matrix);
   u.uShadowTexel.value.set(1/(sun.shadow.mapSize.x||2048), 1/(sun.shadow.mapSize.y||2048));
@@ -1301,7 +1306,6 @@ function tilePrewarmNight(){
     frame();   // ночное состояние (lightsOn=1, glE=1) ГЛОБАЛЬНО + tile-рендер с текущей камеры
     camera.position.set(CX,430,CZ+2); camera.lookAt(CX,0,CZ); camera.fov=72;   // обзор: весь город в кадре (как WARM overview)
     camera.updateProjectionMatrix(); camera.updateMatrixWorld();
-    let _umb110=null;
     // ФБ110-2: ЗОНТЫ — купол (canopyMat: MeshStandard + vertexColors + DoubleSide, tile-патч) впервые
     // рисуется только с первым дождём, и обе его MRT-программы (с тенью/без) собирались В ИГРЕ: один
     // дешёвый HLSL (7 мс в тихом лоадере) ждал очередь драйвера первого дождевого кадра 1.2-2.3 с =
@@ -1346,8 +1350,8 @@ function tilePrewarmNight(){
 // MRT (~36-70, в очереди драйвера по 0.1-1.2 с) собирались ПЕРВЫМИ КАДРАМИ ИГРЫ за лоадером. В бандле
 // файлы идут синхронно — там gating не мешал. Теперь ждём __bootReady, затем те же два rAF: фазы warmStep
 // идут своими rAF-тиками, прегрев включает TILE.on/WARM.on только вокруг своих вызовов и возвращает.
-(function tileWarmWait(){ if(!window.__bootReady){ requestAnimationFrame(tileWarmWait); return; }
-  requestAnimationFrame(function(){ requestAnimationFrame(function(){ tilePrewarmNight(); }); }); })();
+// tilePrewarmNight вызывается из finish() js/14 после всех фаз суток и до
+// __bootDone: отдельный двойной rAF здесь создавал конкурирующий warmStep/GL-пасс.
 // ФБ108-2: tile ПО УМОЛЧАНИЮ (команда юзера 2026-12-25): во время лоадера и прегрева tile ВЫКЛ (отработанный
 // путь: прегрев компилирует tile-программы при sTile=false, warm-фазы не натыкаются на запатченные
 // tileAuxPatch материалы); после finish() warmStep — ровно то же состояние, что mid-game тумблер T.
